@@ -7,6 +7,9 @@ import {
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 import FileUploader from '../../components/FileUploader';
+import NotificationBell from '../../components/NotificationBell'; // NEW
+import StudentProfile from './StudentProfile';
+import StudentMaterialsTab from './StudentMaterialsTab';   // NEW
 
 const dateText = (value) => value ? new Date(value).toLocaleString() : 'Never';
 const durationText = (seconds) => { 
@@ -15,6 +18,13 @@ const durationText = (seconds) => {
   return h ? `${h}h ${m}m` : m ? `${m}m ${t % 60}s` : `${t}s`; 
 };
 const json = (r) => r.json().catch(() => ({}));
+
+// NEW: student learning content fetcher
+const fetchStudentContent = async () => {
+  const res = await secureFetch('/api/student-materials/materials');
+  if (!res.ok) return { classSubjects: [], topics: [] };
+  return await res.json();
+};
 
 export default function StudentDashboard() {
   const [user, setUser] = useState(null);
@@ -40,6 +50,18 @@ export default function StudentDashboard() {
   const [enrollmentData, setEnrollmentData] = useState(null);
   const [choices, setChoices] = useState({});
   const [isEnrolling, setIsEnrolling] = useState(false);
+
+  // NEW: Academic data (grades, attendance)
+  const [gradesData, setGradesData] = useState(null);
+  const [attendanceData, setAttendanceData] = useState(null);
+
+  // NEW: Learning content (materials + assignments)
+  const [contentData, setContentData] = useState(null);
+  const [loadingContent, setLoadingContent] = useState(false);
+  const [activeContent, setActiveContent] = useState('materials'); // 'materials' | 'assignments'
+  const [submitFor, setSubmitFor] = useState(null); // assignment object being submitted
+  const [submitText, setSubmitText] = useState('');
+  const [submitFile, setSubmitFile] = useState(null); // { url, originalName, fileSize, mimeType }
 
   const load = async () => {
     setError('');
@@ -72,6 +94,33 @@ export default function StudentDashboard() {
     if (isDark) document.documentElement.classList.add('dark-theme');
     else document.documentElement.classList.remove('dark-theme');
   }, [isDark]);
+
+  // NEW: Academic data loaders
+  const loadGrades = async () => {
+    try {
+      const res = await secureFetch('/api/student/grades');
+      if (res.ok) setGradesData(await json(res));
+    } catch (_) { /* silent */ }
+  };
+  const loadAttendance = async () => {
+    try {
+      const res = await secureFetch('/api/student/attendance');
+      if (res.ok) setAttendanceData(await json(res));
+    } catch (_) { /* silent */ }
+  };
+
+  // NEW: Optimistic content loader — keep old data visible on refresh
+  const loadContent = async () => {
+    if (!contentData) setLoadingContent(true); // only spinner on very first load
+    try { setContentData(await fetchStudentContent()); }
+    finally { setLoadingContent(false); }
+  };
+
+  // NEW: Prefetch learning content on mount (optimistic)
+  useEffect(() => {
+    void loadContent();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const logout = async () => {
     try {
@@ -136,7 +185,6 @@ export default function StudentDashboard() {
   const handleSubmitEnrollment = async () => {
     if (!enrollmentData) return;
 
-    // Validate that every cluster has a choice
     for (const cluster of enrollmentData.optionalClusters) {
       if (!choices[cluster.clusterId]) {
         return alert(`Please select a subject for ${cluster.clusterName}`);
@@ -173,13 +221,13 @@ export default function StudentDashboard() {
   const handleNav = (targetTab) => {
     setTab(targetTab);
     setSidebarOpen(false);
+    if (targetTab === 'grades') loadGrades();
+    if (targetTab === 'attendance') loadAttendance();
+    if (targetTab === 'content' || targetTab === 'assignments') loadContent();
   };
 
   if (loading) return <div className="dash-loading">Loading student portal…<style>{styles}</style></div>;
 
-  // =========================================================
-  // NEW: ENROLLMENT GATE
-  // =========================================================
   if (user?.role === 'student' && user?.hasCompletedEnrollment === false) {
     return (
       <div className="enroll-wrapper">
@@ -249,9 +297,6 @@ export default function StudentDashboard() {
     );
   }
 
-  // =========================================================
-  // NORMAL DASHBOARD
-  // =========================================================
   const activity = user?.activity || {}; 
   const first = (user?.name || 'Student').split(' ')[0];
 
@@ -259,10 +304,8 @@ export default function StudentDashboard() {
     <div className="dash-shell">
       <style>{styles}</style>
       
-      {/* Mobile Backdrop */}
       {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
 
-      {/* Sidebar */}
       <aside className={`dash-side ${sidebarOpen ? 'open' : ''}`}>
         <button className="mobile-close-btn" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
           <X size={20} />
@@ -275,6 +318,8 @@ export default function StudentDashboard() {
           <nav>
             <Nav active={tab === 'overview'} onClick={() => handleNav('overview')} icon={<CheckCircle2 size={17}/>} text="Overview"/>
             <Nav active={tab === 'learning'} onClick={() => handleNav('learning')} icon={<BookOpen size={17}/>} text="My Learning"/>
+            <Nav active={tab === 'grades'} onClick={() => handleNav('grades')} icon={<FileText size={17}/>} text="Grades"/>
+            <Nav active={tab === 'attendance'} onClick={() => handleNav('attendance')} icon={<Clock3 size={17}/>} text="Attendance"/>
             <Nav active={tab === 'labs'} onClick={() => handleNav('labs')} icon={<FlaskConical size={17}/>} text="Virtual Labs"/>
             <Nav active={tab === 'content'} onClick={() => handleNav('content')} icon={<FileText size={17}/>} text="Materials"/>
             <Nav active={tab === 'assignments'} onClick={() => handleNav('assignments')} icon={<FileText size={17}/>} text="Assignments"/>
@@ -293,7 +338,6 @@ export default function StudentDashboard() {
         </div>
       </aside>
 
-      {/* Main Content */}
       <main className="dash-main">
         <header className="dash-top">
           <div className="dash-top-left">
@@ -305,6 +349,8 @@ export default function StudentDashboard() {
               <h1>
                 {tab === 'overview' ? `Good to see you, ${first}`
                  : tab === 'learning' ? 'My Learning'
+                 : tab === 'grades' ? 'Grades & Results'
+                 : tab === 'attendance' ? 'Attendance'
                  : tab === 'labs' ? 'Virtual Labs'
                  : tab === 'content' ? 'Learning Materials'
                  : tab === 'assignments' ? 'Assignments'
@@ -318,6 +364,7 @@ export default function StudentDashboard() {
           </div>
           <div className="dash-actions">
             <span className="secure-badge">● Secure session</span>
+            <NotificationBell onNavigate={(link) => handleNav(link)} />
             <button className="secondary theme-toggle-btn" onClick={() => setIsDark(!isDark)} title="Toggle theme">
               {!isDark ? <Moon size={15} /> : <Sun size={15} />}
             </button>
@@ -332,7 +379,6 @@ export default function StudentDashboard() {
         
         {error && <div className="alert">{error}</div>}
 
-        {/* TABS */}
         {tab === 'overview' && (
           <>
             <section className="hero">
@@ -388,6 +434,100 @@ export default function StudentDashboard() {
           </Panel>
         )}
 
+        {tab === 'grades' && (
+          <Panel title="Grades & Results" subtitle="Your published exam results.">
+            {!gradesData ? (
+              <div className="empty"><FileText size={24}/><b>Loading…</b></div>
+            ) : gradesData.grades?.length === 0 ? (
+              <div className="empty">
+                <FileText size={24}/>
+                <b>No grades yet.</b>
+                <p>Your exam results will appear here once published by your instructor.</p>
+              </div>
+            ) : (
+              <>
+                <div className="acad-stat-grid">
+                  <div className="acad-stat blue">
+                    <small>Total Exams</small>
+                    <strong>{gradesData.summary.total}</strong>
+                  </div>
+                  <div className="acad-stat green">
+                    <small>Average</small>
+                    <strong>{gradesData.summary.averagePercentage}%</strong>
+                  </div>
+                  <div className="acad-stat amber">
+                    <small>Best Grade</small>
+                    <strong>{gradesData.summary.bestGrade}</strong>
+                  </div>
+                </div>
+                <div className="acad-table-wrap">
+                  <table className="acad-table">
+                    <thead>
+                      <tr>
+                        <th>Exam</th><th>Subject</th><th>Date</th><th>Marks</th><th>Grade</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {gradesData.grades.map((g, i) => (
+                        <tr key={i}>
+                          <td style={{ fontWeight: 600 }}>{g.examTitle}</td>
+                          <td className="muted">{g.subject}</td>
+                          <td className="muted" style={{ fontSize: '11px' }}>{new Date(g.date).toLocaleDateString()}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 700 }}>{g.marksObtained}/{g.maxMarks}</td>
+                          <td style={{ textAlign: 'center' }}>
+                            <span className="grade-badge">{g.grade}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </Panel>
+        )}
+
+        {tab === 'attendance' && (
+          <Panel title="Attendance" subtitle="Your class attendance record.">
+            {!attendanceData ? (
+              <div className="empty"><Clock3 size={24}/><b>Loading…</b></div>
+            ) : attendanceData.records?.length === 0 ? (
+              <div className="empty">
+                <Clock3 size={24}/>
+                <b>No attendance records yet.</b>
+                <p>Your instructor will mark attendance during class.</p>
+              </div>
+            ) : (
+              <>
+                <div className="acad-stat-grid">
+                  <div className="acad-stat green"><small>Present</small><strong>{attendanceData.summary.present}</strong></div>
+                  <div className="acad-stat red"><small>Absent</small><strong>{attendanceData.summary.absent}</strong></div>
+                  <div className="acad-stat amber"><small>Excused</small><strong>{attendanceData.summary.excused}</strong></div>
+                  <div className="acad-stat blue"><small>Rate</small><strong>{attendanceData.summary.attendanceRate}%</strong></div>
+                </div>
+                <div className="acad-table-wrap">
+                  <table className="acad-table">
+                    <thead>
+                      <tr><th>Date</th><th>Status</th><th>Marked by</th></tr>
+                    </thead>
+                    <tbody>
+                      {attendanceData.records.map((r, i) => (
+                        <tr key={i}>
+                          <td style={{ fontWeight: 600 }}>{new Date(r.date).toLocaleDateString()}</td>
+                          <td>
+                            <span className={`status-badge ${r.status.toLowerCase()}`}>{r.status}</span>
+                          </td>
+                          <td className="muted">{r.instructor}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </Panel>
+        )}
+
         {tab === 'labs' && (
           <Panel title="Virtual Labs" subtitle="Virtual experiments and hands-on practicals.">
             <div className="empty" style={{ minHeight: '300px' }}>
@@ -399,55 +539,90 @@ export default function StudentDashboard() {
         )}
 
         {tab === 'content' && (
-          <Panel title="Learning Materials" subtitle="Videos and images shared by your instructors.">
-            <div className="empty" style={{ minHeight: '300px' }}>
-              <FileText size={32} style={{ opacity: 0.5, marginBottom: '10px' }}/>
-              <b>Content Library</b>
-              <p>No materials have been shared yet. Check back later for notes, videos and resources.</p>
-            </div>
+          <Panel title="Learning Materials" subtitle="Browse materials and assignments by subject and topic.">
+            <StudentMaterialsTab
+              data={contentData}
+              loading={loadingContent}
+              onSubmitAssignment={(a) => { setSubmitFor(a); setSubmitText(''); setSubmitFile(null); }}
+            />
           </Panel>
         )}
 
-        {/* ASSIGNMENTS TAB */}
         {tab === 'assignments' && (
-          <Panel title="Assignments" subtitle="Plan, submit and review academic work.">
-            <div className="feature-grid">
-              <Feature icon={<FileText size={18}/>} title="To do" text="Upcoming assignments and deadlines."/>
-              <Feature icon={<CheckCircle2 size={18}/>} title="Submitted" text="Submission status and instructor feedback."/>
-              <Feature icon={<CalendarDays size={18}/>} title="Calendar" text="Deadline reminders and workload planning."/>
-            </div>
-            
-            <div style={{ padding: '0 18px 18px' }}>
-              <h3 style={{ fontSize: '14px', marginBottom: '12px', color: 'var(--text)' }}>Submit Assignment</h3>
-              
-              <div style={{ maxWidth: '600px' }}>
-                {submissionUrl ? (
-                  <div style={{ padding: '16px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                    <span style={{ fontSize: '13px', fontWeight: '600', color: '#065f46', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {submissionFileName}
-                    </span>
-                    <button type="button" onClick={() => { setSubmissionUrl(''); setSubmissionFileName(''); }} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}>
-                      <X size={18} />
-                    </button>
-                  </div>
-                ) : (
-                  <FileUploader 
-                    context="ASSIGNMENT_SUBMIT" 
-                    label="Upload your completed work (PDF, Image)"
-                    onUploadSuccess={(file) => { setSubmissionUrl(file.url); setSubmissionFileName(file.originalName); }} 
-                  />
-                )}
-
-                <button 
-                  onClick={() => handleSubmitAssignment('current-active-id')} 
-                  disabled={isSubmitting || !submissionUrl}
-                  className="primary"
-                  style={{ width: '100%', marginTop: '16px', opacity: (isSubmitting || !submissionUrl) ? 0.5 : 1 }}
-                >
-                  {isSubmitting ? 'Submitting...' : 'Submit Assignment'}
-                </button>
+          <Panel title="Assignments" subtitle="Submit your work here.">
+            {loadingContent ? (
+              <div className="empty"><RefreshCw className="spin" size={24}/><b>Loading…</b></div>
+            ) : !contentData || contentData.topics.filter(t => t.assignments.length > 0).length === 0 ? (
+              <div className="empty">
+                <FileText size={24}/>
+                <b>No assignments yet.</b>
+                <p>Your instructors haven’t published any assignments for your subjects yet.</p>
               </div>
-            </div>
+            ) : (
+              contentData.topics.map((topic) => topic.assignments.length === 0 ? null : (
+                <div key={topic._id} style={{ padding: '16px 18px', borderBottom: '1px solid var(--border, #e2e8f0)' }}>
+                  <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>{topic.title}</h3>
+                  {topic.assignments.map((a) => {
+                    const submitted = a.mySubmission;
+                    return (
+                      <div key={a._id} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px', marginTop: '8px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <b style={{ fontSize: '13px' }}>{a.title}</b>
+                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                              {a.dueDate ? `Due ${new Date(a.dueDate).toLocaleDateString()} · ` : ''}
+                              Max {a.maxScore} · Submission: {a.submissionType}
+                            </div>
+                          </div>
+                          {submitted ? (
+                            <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', background: submitted.status === 'graded' ? '#d1fae5' : '#fef3c7', color: submitted.status === 'graded' ? '#065f46' : '#92400e' }}>
+                              {submitted.status === 'graded' ? `Graded · ${submitted.score}/${a.maxScore}` : 'Submitted'}
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', background: '#fee2e2', color: '#991b1b' }}>Not submitted</span>
+                          )}
+                        </div>
+
+                        {a.instructions && (
+                          <p style={{ fontSize: '12px', color: '#475569', marginTop: '8px', whiteSpace: 'pre-wrap' }}>{a.instructions}</p>
+                        )}
+
+                        {/* NEW: Questions render */}
+                        {a.questions?.length > 0 && (
+                          <AssignmentQuestionsView questions={a.questions} />
+                        )}
+
+                        {a.attachments?.length > 0 && (
+                          <div style={{ marginTop: '8px' }}>
+                            {a.attachments.map((f, i) => (
+                              <a key={i} href={f.fileUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#2563eb', marginRight: '12px' }}>
+                                <FileText size={12} /> {f.fileName}
+                              </a>
+                            ))}
+                          </div>
+                        )}
+
+                        {submitted?.feedback && (
+                          <div style={{ marginTop: '8px', padding: '8px 10px', background: '#f8fafc', borderRadius: '8px', fontSize: '12px' }}>
+                            <b>Feedback:</b> {submitted.feedback}
+                          </div>
+                        )}
+
+                        {!submitted && (
+                          <button
+                            className="primary"
+                            style={{ marginTop: '10px' }}
+                            onClick={() => { setSubmitFor(a); setSubmitText(''); setSubmitFile(null); }}
+                          >
+                            Submit Assignment
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))
+            )}
           </Panel>
         )}
 
@@ -498,6 +673,7 @@ export default function StudentDashboard() {
                 ["First seen", dateText(activity.firstSeenAt)]
               ]}/>
             </div>
+            <StudentProfile user={user} />
             <button className="primary full" onClick={() => setPasswordOpen(true)}>
               <KeyRound size={15}/>Change password
             </button>
@@ -505,7 +681,101 @@ export default function StudentDashboard() {
         )}
       </main>
 
-      {/* Password Modal */}
+      {/* NEW: Submit Assignment Modal */}
+      {submitFor && (
+        <div className="modal-back">
+          <div className="modal" style={{ maxWidth: 560 }}>
+            <div className="modal-head">
+              <div>
+                <div className="eyebrow">SUBMIT ASSIGNMENT</div>
+                <h2>{submitFor.title}</h2>
+              </div>
+              <button className="icon" type="button" onClick={() => setSubmitFor(null)}><X size={18}/></button>
+            </div>
+
+            {/* NEW: questions in submit modal */}
+            {submitFor.questions?.length > 0 && (
+              <div style={{ maxHeight: 260, overflowY: 'auto', marginBottom: 8 }}>
+                <AssignmentQuestionsView questions={submitFor.questions} />
+              </div>
+            )}
+
+            {(submitFor.submissionType === 'text' || submitFor.submissionType === 'either') && (
+              <>
+                <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Your answer</label>
+                <textarea
+                  rows={6}
+                  value={submitText}
+                  onChange={(e) => setSubmitText(e.target.value)}
+                  placeholder={submitFor.questions?.length > 0 ? 'Type your answers here (e.g. 1: …, 2: (a) …, 3: blank = …)' : 'Type your answer here…'}
+                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontFamily: 'inherit', fontSize: '13px' }}
+                />
+              </>
+            )}
+
+            {(submitFor.submissionType === 'file' || submitFor.submissionType === 'either') && (
+              <>
+                <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginTop: '10px', display: 'block' }}>
+                  Attach a file {submitFor.submissionType === 'either' ? '(or fill the text above)' : ''}
+                </label>
+                {submitFile ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', marginTop: '6px' }}>
+                    <FileText size={14} />
+                    <span style={{ flex: 1, fontSize: '12px', fontWeight: 600, color: '#065f46' }}>{submitFile.originalName}</span>
+                    <button type="button" onClick={() => setSubmitFile(null)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={16}/></button>
+                  </div>
+                ) : (
+                  <FileUploader
+                    context="ASSIGNMENT_SUBMIT"
+                    label="Upload your work (PDF, DOCX, image)"
+                    onUploadSuccess={(data) => setSubmitFile(data)}
+                  />
+                )}
+              </>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '18px' }}>
+              <button className="secondary" onClick={() => setSubmitFor(null)} disabled={isSubmitting}>Cancel</button>
+              <button
+                className="primary"
+                disabled={isSubmitting}
+                onClick={async () => {
+                  const textAnswer = submitText.trim();
+                  const files = submitFile ? [{
+                    fileUrl: submitFile.url,
+                    fileName: submitFile.originalName,
+                    fileSize: submitFile.fileSize,
+                    mimeType: submitFile.mimeType,
+                  }] : [];
+                  if (submitFor.submissionType === 'file' && files.length === 0) return alert('Please upload a file.');
+                  if (submitFor.submissionType === 'text' && !textAnswer) return alert('Please enter your answer.');
+
+                  setIsSubmitting(true);
+                  try {
+                    const res = await secureFetch(`/api/student-materials/assignments/${submitFor._id}/submit`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ textAnswer, files }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.message || 'Failed to submit.');
+                    alert('Submitted successfully.');
+                    setSubmitFor(null);
+                    await loadContent();
+                  } catch (err) {
+                    alert(err.message);
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                }}
+              >
+                {isSubmitting ? 'Submitting…' : 'Submit'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {passwordOpen && (
         <div className="modal-back">
           <form className="modal" onSubmit={changePassword}>
@@ -584,6 +854,48 @@ function Rows({items}) {
       ))}
     </div>
   )
+}
+
+// NEW: assignment question view (used on the card and inside the submit modal)
+function AssignmentQuestionsView({ questions }) {
+  if (!Array.isArray(questions) || questions.length === 0) return null;
+  const total = questions.reduce((s, q) => s + (Number(q.points) || 0), 0);
+
+  return (
+    <div className="aq-view">
+      <div className="aq-view-head">
+        <h4>Questions</h4>
+        <span className="aq-view-total">
+          {questions.length} question{questions.length === 1 ? '' : 's'} · {total} pt{total === 1 ? '' : 's'} total
+        </span>
+      </div>
+      {questions.map((q, idx) => (
+        <div key={q._id || idx} className="aq-item">
+          <div className="aq-item-head">
+            <b>Q{idx + 1}.</b>
+            <span className="aq-item-points">{Number(q.points) || 0} pt{Number(q.points) === 1 ? '' : 's'}</span>
+            <span className="aq-item-type">{String(q.type || '').replace(/_/g, ' ')}</span>
+          </div>
+          <p className="aq-item-text">{q.text}</p>
+          {q.type === 'multiple_choice' && Array.isArray(q.options) && q.options.length > 0 && (
+            <ul className="aq-item-options">
+              {q.options.map((opt, oIdx) => (
+                <li key={oIdx}>
+                  <span className="aq-opt-letter">{String.fromCharCode(65 + oIdx)}.</span> {opt.text}
+                </li>
+              ))}
+            </ul>
+          )}
+          {q.type === 'fill_in_blank' && (
+            <p className="aq-item-hint">
+              Fill in the blank
+              {Array.isArray(q.blankAnswers) && q.blankAnswers.length > 1 ? 's' : ''} in your answer below.
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const styles = `
@@ -739,4 +1051,62 @@ html.dark-theme .empty b { color: #cbd5e1; }
 .enroll-btn:hover { background: #1d4ed8; }
 .enroll-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .enroll-error { text-align: center; padding: 32px; color: #ef4444; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-`; 
+
+/* NEW: Grades & Attendance */
+.acad-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; padding: 0 18px 18px; }
+.acad-stat { padding: 16px; border-radius: 12px; border: 1px solid; }
+.acad-stat small { font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; display: block; }
+.acad-stat strong { font-size: 24px; font-weight: 800; margin-top: 4px; display: block; }
+.acad-stat.blue { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+.acad-stat.blue small { color: #2563eb; }
+.acad-stat.green { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+.acad-stat.green small { color: #059669; }
+.acad-stat.red { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.acad-stat.red small { color: #dc2626; }
+.acad-stat.amber { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+.acad-stat.amber small { color: #b45309; }
+.acad-table-wrap { overflow-x: auto; }
+.acad-table { width: 100%; border-collapse: collapse; }
+.acad-table th { padding: 10px 14px; text-align: left; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #475569; background: #f1f5f9; }
+.acad-table td { padding: 12px 14px; border-top: 1px solid #eef2f7; font-size: 12px; color: #0f172a; }
+.acad-table td.muted { color: #64748b; }
+.acad-table .grade-badge { padding: 4px 10px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-size: 11px; font-weight: 800; }
+.acad-table .status-badge { padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; }
+.acad-table .status-badge.present { background: #ecfdf5; color: #047857; }
+.acad-table .status-badge.absent { background: #fef2f2; color: #b91c1c; }
+.acad-table .status-badge.excused { background: #fffbeb; color: #92400e; }
+html.dark-theme .acad-table th { background: #0f172a; color: #cbd5e1; }
+html.dark-theme .acad-table td { border-top-color: #334155; color: #f8fafc; }
+html.dark-theme .acad-table td.muted { color: #94a3b8; }
+html.dark-theme .acad-stat.blue { background: #1e3a8a; border-color: #1d4ed8; color: #93c5fd; }
+html.dark-theme .acad-stat.green { background: #064e3b; border-color: #047857; color: #34d399; }
+html.dark-theme .acad-stat.red { background: #7f1d1d; border-color: #991b1b; color: #fca5a5; }
+html.dark-theme .acad-stat.amber { background: #422006; border-color: #78350f; color: #fbbf24; }
+
+/* =========================================================
+   NEW: Assignment questions view (student side)
+   ========================================================= */
+.aq-view { margin: 12px 0 4px; padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+.aq-view-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.aq-view-head h4 { margin: 0; font-size: 12px; font-weight: 800; color: #0f172a; }
+.aq-view-total { font-size: 11px; color: #64748b; }
+.aq-item { padding: 8px 0; border-top: 1px solid #e2e8f0; }
+.aq-item:first-child { border-top: 0; padding-top: 0; }
+.aq-item-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+.aq-item-head b { font-size: 12px; color: #2563eb; }
+.aq-item-points { font-size: 10px; font-weight: 700; color: #475569; padding: 2px 6px; background: #e2e8f0; border-radius: 999px; }
+.aq-item-type { font-size: 10px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .04em; }
+.aq-item-text { margin: 0; font-size: 12px; color: #0f172a; line-height: 1.5; white-space: pre-wrap; }
+.aq-item-options { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.aq-item-options li { font-size: 12px; color: #334155; line-height: 1.5; }
+.aq-opt-letter { font-weight: 700; color: #475569; }
+.aq-item-hint { margin: 4px 0 0; font-size: 11px; color: #64748b; font-style: italic; }
+html.dark-theme .aq-view { border-color: #334155; background: #0f172a; }
+html.dark-theme .aq-view-head h4 { color: #f8fafc; }
+html.dark-theme .aq-view-total { color: #94a3b8; }
+html.dark-theme .aq-item { border-top-color: #334155; }
+html.dark-theme .aq-item-points { background: #334155; color: #cbd5e1; }
+html.dark-theme .aq-item-text { color: #f8fafc; }
+html.dark-theme .aq-item-options li { color: #cbd5e1; }
+html.dark-theme .aq-item-hint { color: #94a3b8; }
+`;

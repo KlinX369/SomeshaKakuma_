@@ -20,6 +20,17 @@ const staffSchema = new mongoose.Schema(
     name:       { type: String, default: 'New User', trim: true, maxlength: 120 },
     avatar:     { type: String, default: '', maxlength: 2048 },
     department: { type: String, default: 'Unassigned', trim: true, maxlength: 120 },
+    departmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Department',
+      default: null,
+      index: true,
+    },
+
+    // ── Organization metadata (populated only when role='org-admin') ──
+    orgName:    { type: String, default: '', trim: true, maxlength: 200 },
+    orgLogo:    { type: String, default: '', maxlength: 2048 },
+    orgAddress: { type: String, default: '', trim: true, maxlength: 500 },
     
     studentId:  { type: String, default: '', trim: true, maxlength: 120, index: true },
 
@@ -58,6 +69,53 @@ const staffSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+
+    // =========================================================
+    // NEW: INSTRUCTOR — CLASS TEACHER
+    // An instructor optionally oversees one class+stream for
+    // daily attendance marking and daily attendance reports.
+    // =========================================================
+    isClassTeacher: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    classTeacherClassId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Class',
+      default: null,
+    },
+    classTeacherStreamId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ClassStream',
+      default: null,
+    },
+
+    // =========================================================
+    // STUDENT-SPECIFIC FIELDS (populated only when role='student')
+    // =========================================================
+    dateOfBirth:   { type: Date, default: null },
+    gender:        {
+      type: String,
+      enum: ['Male', 'Female', 'Other', 'Prefer not to say', null],
+      default: null,
+    },
+    nationality:   { type: String, default: '', trim: true, maxlength: 60 },
+
+    studentPhone:  { type: String, default: '', trim: true, maxlength: 20 },
+    personalEmail: { type: String, default: '', lowercase: true, trim: true, maxlength: 254 },
+
+    guardianName:         { type: String, default: '', trim: true, maxlength: 120 },
+    guardianPhone:        { type: String, default: '', trim: true, maxlength: 20 },
+    guardianEmail:        { type: String, default: '', lowercase: true, trim: true, maxlength: 254 },
+    guardianRelationship: { type: String, default: 'Guardian', trim: true, maxlength: 40 },
+
+    admissionDate:         Date,
+    medicalCondition:      { type: String, default: '', trim: true, maxlength: 1000 },
+    medicalRecommendation: { type: String, default: '', trim: true, maxlength: 1000 },
+    photoUrl:              { type: String, default: '', maxlength: 2048 },
+
+    isSystemGeneratedEmail: { type: Boolean, default: false },
 
     role: {
       type: String,

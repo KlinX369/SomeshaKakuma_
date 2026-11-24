@@ -27,6 +27,10 @@ const academicRoutes = require('./routes/academicRoutes');
 const instructorRoutes = require('./routes/instructorRoutes'); 
 const studentRoutes = require('./routes/studentRoutes'); // <-- ADDED
 const uploadRoutes = require('./routes/uploadRoutes'); 
+const systemAdminRoutes = require('./routes/systemAdminRoutes');
+const instructorMaterialsRoutes = require('./routes/instructorMaterialsRoutes'); // NEW
+const studentMaterialsRoutes = require('./routes/studentMaterialsRoutes');       // NEW
+const notificationRoutes = require('./routes/notifications');                    // NEW (notifications)
 const Staff = require('./models/Schema');
 
 const app = express();
@@ -159,7 +163,11 @@ app.use('/api/finance', financeRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/instructor', instructorRoutes); 
 app.use('/api/student', studentRoutes); // <-- ADDED
-app.use('/api/upload', uploadRoutes); 
+app.use('/api/uploads', uploadRoutes); 
+app.use('/api/system-admin', systemAdminRoutes);
+app.use('/api/instructor-materials', instructorMaterialsRoutes); // NEW
+app.use('/api/student-materials', studentMaterialsRoutes);       // NEW
+app.use('/api/notifications', notificationRoutes);               // NEW (notifications)
 
 /* =========================================================
    GOOGLE OAUTH

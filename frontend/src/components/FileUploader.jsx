@@ -24,7 +24,7 @@ export default function FileUploader({ context, onUploadSuccess, label = "Upload
     formData.append('context', context);
 
     try {
-      const res = await secureFetch('/api/upload', {
+      const res = await secureFetch('/api/uploads', {
         method: 'POST',
         body: formData, // secureFetch handles the headers now
       });
@@ -32,7 +32,7 @@ export default function FileUploader({ context, onUploadSuccess, label = "Upload
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Upload failed');
       
-      onUploadSuccess(data.file); // Passes { url, originalName, size } back to parent
+      onUploadSuccess(data); // returns { url, relativeUrl, fileName, originalName, mimeType, fileSize }
       setFile(null);
     } catch (err) {
       setError(err.message);

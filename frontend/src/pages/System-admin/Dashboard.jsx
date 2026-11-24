@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock3,
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Moon,
+  Network,
+  Plus,
   RefreshCw,
   ShieldCheck,
+  School,
   Sun,
   Users,
   X,
@@ -85,17 +92,30 @@ export default function SystemAdminDashboard() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [now, setNow] = useState(() => Date.now());
-  
+
   // Sidebar & Theme (built-in to replace external hooks for simplicity)
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [theme, setTheme] = useState('light');
-  
+
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwords, setPasswords] = useState({
     currentPassword: '',
     newPassword: '',
     confirmPassword: '',
   });
+
+  // ── NEW: Networks & Institutions state (additive) ──
+  const [networkTab, setNetworkTab] = useState('organizations');
+  const [organizations, setOrganizations] = useState([]);
+  const [schools, setSchools] = useState([]);
+  const [networkStats, setNetworkStats] = useState(null);
+  const [networkLoading, setNetworkLoading] = useState(false);
+  const [networkSearch, setNetworkSearch] = useState('');
+  const [expandedOrgs, setExpandedOrgs] = useState({});
+  const [createModal, setCreateModal] = useState(null);
+  const [createForm, setCreateForm] = useState({});
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
@@ -136,6 +156,26 @@ export default function SystemAdminDashboard() {
     }
   };
 
+  // ── NEW: dedicated networks loader (does not touch main load) ──
+  const loadNetwork = async () => {
+    setNetworkLoading(true);
+    try {
+      const [oRes, sRes, nRes] = await Promise.all([
+        secureFetch('/api/system-admin/organizations'),
+        secureFetch('/api/system-admin/schools'),
+        secureFetch('/api/system-admin/stats'),
+      ]);
+      const [o, s, n] = await Promise.all([json(oRes), json(sRes), json(nRes)]);
+      if (oRes.ok) setOrganizations(Array.isArray(o) ? o : []);
+      if (sRes.ok) setSchools(Array.isArray(s) ? s : []);
+      if (nRes.ok) setNetworkStats(n || null);
+    } catch (_) {
+      /* silent — networks tab is independent of main load */
+    } finally {
+      setNetworkLoading(false);
+    }
+  };
+
   useEffect(() => {
     const t = window.setTimeout(() => { void load(); }, 0);
     const r = setInterval(() => { void load(); }, 10000); // Poll every 10s
@@ -146,6 +186,11 @@ export default function SystemAdminDashboard() {
       clearInterval(c);
     };
   }, []);
+
+  // Load network data only when the tab is opened (initial boot unchanged)
+  useEffect(() => {
+    if (tab === 'network') void loadNetwork();
+  }, [tab]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -163,6 +208,24 @@ export default function SystemAdminDashboard() {
       return m1 && m2 && m3;
     });
   }, [users, search, roleFilter, statusFilter, now]);
+
+  // ── NEW: filtered institutions ──
+  const filteredSchools = useMemo(() => {
+    const q = networkSearch.trim().toLowerCase();
+    if (!q) return schools;
+    return schools.filter((s) =>
+      [
+        s.name,
+        s.code,
+        s.organization?.name || 'independent',
+        s.schAdmin?.name || '',
+        s.schAdmin?.email || '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [schools, networkSearch]);
 
   const adminStats = stats || {
     total: users.length,
@@ -232,6 +295,59 @@ export default function SystemAdminDashboard() {
     setSidebarOpen(false);
   };
 
+  // ── NEW: create-handlers for Organizations / Institutions ──
+  const openCreate = (type) => {
+    setCreateError('');
+    if (type === 'org') {
+      setCreateForm({ orgName: '', adminName: '', adminEmail: '', orgAddress: '' });
+    } else {
+      setCreateForm({ schoolName: '', schoolCode: '', address: '', adminName: '', adminEmail: '', orgId: '' });
+    }
+    setCreateModal(type);
+  };
+
+  const submitCreate = async (e) => {
+    e.preventDefault();
+    setCreating(true);
+    setCreateError('');
+    try {
+      const url = createModal === 'org' ? '/api/system-admin/organizations' : '/api/system-admin/schools';
+      const body =
+        createModal === 'org'
+          ? {
+              orgName: createForm.orgName,
+              adminName: createForm.adminName,
+              adminEmail: createForm.adminEmail,
+              orgAddress: createForm.orgAddress,
+            }
+          : {
+              schoolName: createForm.schoolName,
+              schoolCode: createForm.schoolCode,
+              address: createForm.address,
+              adminName: createForm.adminName,
+              adminEmail: createForm.adminEmail,
+              orgId: createForm.orgId || null,
+            };
+      const res = await secureFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await json(res);
+      if (!res.ok) throw new Error(d.message || 'Creation failed.');
+      alert(d.message || 'Created. Credentials emailed.');
+      setCreateModal(null);
+      await loadNetwork();
+      await load(true);
+    } catch (err) {
+      setCreateError(err.message || 'Failed to create.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const toggleOrg = (id) => setExpandedOrgs((prev) => ({ ...prev, [id]: !prev[id] }));
+
   if (loading) return <Loading />;
 
   return (
@@ -255,6 +371,9 @@ export default function SystemAdminDashboard() {
           <nav>
             <button className={tab === 'overview' ? 'nav active' : 'nav'} onClick={() => handleNav('overview')}>
               <LayoutDashboard size={17} /> Overview
+            </button>
+            <button className={tab === 'network' ? 'nav active' : 'nav'} onClick={() => handleNav('network')}>
+              <Network size={17} /> Networks & Schools
             </button>
             <button className={tab === 'users' ? 'nav active' : 'nav'} onClick={() => handleNav('users')}>
               <Users size={17} /> User Management
@@ -287,9 +406,19 @@ export default function SystemAdminDashboard() {
             <div>
               <div className="eyebrow">SYSTEM ADMINISTRATION</div>
               <h1>
-                {tab === 'users' ? 'User Management' : tab === 'security' ? 'Security Audit' : 'System Overview'}
+                {tab === 'users'
+                  ? 'User Management'
+                  : tab === 'security'
+                  ? 'Security Audit'
+                  : tab === 'network'
+                  ? 'Networks & Institutions'
+                  : 'System Overview'}
               </h1>
-              <p>Monitor identity, access, sessions and platform activity.</p>
+              <p>
+                {tab === 'network'
+                  ? 'Organizations, schools, and independent institutions on the platform.'
+                  : 'Monitor identity, access, sessions and platform activity.'}
+              </p>
             </div>
           </div>
           <div className="top-actions">
@@ -299,8 +428,15 @@ export default function SystemAdminDashboard() {
             <button className="secondary theme-toggle-btn" onClick={toggleTheme} title="Toggle theme">
               {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
             </button>
-            <button className="secondary" onClick={() => load(true)} disabled={refreshing}>
-              <RefreshCw size={15} /> {refreshing ? 'Refreshing…' : 'Refresh'}
+            <button
+              className="secondary"
+              onClick={() => {
+                load(true);
+                if (tab === 'network') loadNetwork();
+              }}
+              disabled={refreshing || networkLoading}
+            >
+              <RefreshCw size={15} /> {refreshing || networkLoading ? 'Refreshing…' : 'Refresh'}
             </button>
             <button className="secondary" onClick={() => setPasswordOpen(true)}>
               <KeyRound size={15} /> Password
@@ -378,6 +514,154 @@ export default function SystemAdminDashboard() {
                   </div>
                 ))}
               </div>
+            </section>
+          </>
+        )}
+
+        {/* ── NEW: NETWORKS & INSTITUTIONS ── */}
+        {tab === 'network' && (
+          <>
+            <section className="stat-grid">
+              <Stat title="Organizations" value={networkStats?.totalOrganizations ?? 0} note="Networks on the platform" icon={<Building2 size={18} />} />
+              <Stat title="Total Schools" value={networkStats?.totalSchools ?? 0} note="All institutions" icon={<School size={18} />} />
+              <Stat title="Independent" value={networkStats?.independentSchools ?? 0} note="Standalone institutions" icon={<School size={18} />} />
+              <Stat title="Networked" value={networkStats?.networkedSchools ?? 0} note="Part of an organization" icon={<Network size={18} />} />
+              <Stat title="Students" value={networkStats?.totalStudents ?? 0} note="Across all schools" icon={<Users size={18} />} />
+            </section>
+
+            <section className="panel">
+              <div className="network-head">
+                <div className="network-tabs">
+                  <button
+                    className={networkTab === 'organizations' ? 'network-tab active' : 'network-tab'}
+                    onClick={() => setNetworkTab('organizations')}
+                  >
+                    <Building2 size={14} /> Organizations ({organizations.length})
+                  </button>
+                  <button
+                    className={networkTab === 'institutions' ? 'network-tab active' : 'network-tab'}
+                    onClick={() => setNetworkTab('institutions')}
+                  >
+                    <School size={14} /> Institutions ({schools.length})
+                  </button>
+                </div>
+                <button
+                  className="primary create-btn"
+                  onClick={() => openCreate(networkTab === 'organizations' ? 'org' : 'school')}
+                >
+                  <Plus size={14} /> {networkTab === 'organizations' ? 'Create Organization' : 'Create Institution'}
+                </button>
+              </div>
+
+              {networkLoading && <div className="empty">Loading networks…</div>}
+
+              {!networkLoading && networkTab === 'organizations' && (
+                <div className="org-list">
+                  {organizations.length === 0 && (
+                    <div className="empty">
+                      No organizations yet. Create your first network to get started.
+                    </div>
+                  )}
+                  {organizations.map((org) => {
+                    const expanded = expandedOrgs[org.id];
+                    return (
+                      <div className="org-card" key={org.id}>
+                        <div className="org-card-head">
+                          <div className="org-icon"><Building2 size={18} /></div>
+                          <div className="org-main">
+                            <b>{org.name}</b>
+                            <span>{org.adminName} · {org.adminEmail}</span>
+                          </div>
+                          <div className="org-counts">
+                            <div><strong>{org.schoolCount}</strong><small>schools</small></div>
+                            <div><strong>{org.studentCount}</strong><small>students</small></div>
+                            <div><strong>{org.staffCount}</strong><small>staff</small></div>
+                          </div>
+                          <button className="org-expand" onClick={() => toggleOrg(org.id)}>
+                            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                            {expanded ? 'Hide' : 'View'} schools
+                          </button>
+                        </div>
+                        {expanded && (
+                          <div className="org-schools">
+                            {org.schools.length === 0 ? (
+                              <div className="empty small">No schools under this organization yet.</div>
+                            ) : (
+                              org.schools.map((sc) => (
+                                <div className="org-school-row" key={sc.id}>
+                                  <School size={14} />
+                                  <b>{sc.name}</b>
+                                  <span className="muted">({sc.code})</span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!networkLoading && networkTab === 'institutions' && (
+                <>
+                  <div className="filters" style={{ paddingBottom: '14px' }}>
+                    <input
+                      value={networkSearch}
+                      onChange={(e) => setNetworkSearch(e.target.value)}
+                      placeholder="Search school name, code, org, or admin email…"
+                      style={{ gridColumn: '1 / -1' }}
+                    />
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>School</th>
+                          <th>Code</th>
+                          <th>Type</th>
+                          <th>Organization</th>
+                          <th>School Admin</th>
+                          <th>Students</th>
+                          <th>Staff</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSchools.map((sc) => (
+                          <tr key={sc.id}>
+                            <td><b>{sc.name}</b></td>
+                            <td>{sc.code}</td>
+                            <td>
+                              <span className={sc.isIndependent ? 'pill bad' : 'pill good'}>
+                                {sc.isIndependent ? 'Independent' : 'Networked'}
+                              </span>
+                            </td>
+                            <td>{sc.organization ? sc.organization.name : '—'}</td>
+                            <td>
+                              {sc.schAdmin ? (
+                                <div className="user-cell">
+                                  <Avatar user={{ name: sc.schAdmin.name }} />
+                                  <div>
+                                    <b>{sc.schAdmin.name}</b>
+                                    <span>{sc.schAdmin.email}</span>
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="muted">Unassigned</span>
+                              )}
+                            </td>
+                            <td>{sc.studentCount}</td>
+                            <td>{sc.staffCount}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!filteredSchools.length && (
+                    <div className="empty">No institutions match your search.</div>
+                  )}
+                </>
+              )}
             </section>
           </>
         )}
@@ -511,7 +795,7 @@ export default function SystemAdminDashboard() {
             {!filtered.length && <div className="empty">No accounts match your filters.</div>}
             <div className="note">
               <b>System Administrator Protection:</b> the configured sole system administrator cannot be reassigned or
-              deactivated from this dashboard. Role changes invalidate that account’s existing sessions immediately.
+              deactivated from this dashboard. Role changes invalidate that account's existing sessions immediately.
             </div>
           </section>
         )}
@@ -576,6 +860,145 @@ export default function SystemAdminDashboard() {
             />
             <p>Changing the password revokes all current sessions.</p>
             <button className="primary" type="submit">Change password</button>
+          </form>
+        </div>
+      )}
+
+      {/* ── NEW: CREATE MODALS (Organization / Institution) ── */}
+      {createModal && (
+        <div className="modal-back">
+          <form className="modal create-modal" onSubmit={submitCreate}>
+            <div className="modal-head">
+              <div>
+                <div className="eyebrow">{createModal === 'org' ? 'NEW ORGANIZATION' : 'NEW INSTITUTION'}</div>
+                <h2>{createModal === 'org' ? 'Create Organization' : 'Create Institution'}</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setCreateModal(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {createError && <div className="alert">{createError}</div>}
+
+            {createModal === 'org' && (
+              <>
+                <label className="form-field">
+                  <span>Organization Name</span>
+                  <input
+                    required
+                    value={createForm.orgName || ''}
+                    onChange={(e) => setCreateForm({ ...createForm, orgName: e.target.value })}
+                    placeholder="e.g. Nairobi Education Network"
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Organization Address (optional)</span>
+                  <input
+                    value={createForm.orgAddress || ''}
+                    onChange={(e) => setCreateForm({ ...createForm, orgAddress: e.target.value })}
+                    placeholder="e.g. Upper Hill, Nairobi"
+                  />
+                </label>
+                <div className="form-grid">
+                  <label className="form-field">
+                    <span>Org Admin Full Name</span>
+                    <input
+                      required
+                      value={createForm.adminName || ''}
+                      onChange={(e) => setCreateForm({ ...createForm, adminName: e.target.value })}
+                      placeholder="e.g. Jane Doe"
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>Org Admin Email</span>
+                    <input
+                      type="email"
+                      required
+                      value={createForm.adminEmail || ''}
+                      onChange={(e) => setCreateForm({ ...createForm, adminEmail: e.target.value })}
+                      placeholder="admin@network.co.ke"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+
+            {createModal === 'school' && (
+              <>
+                <div className="form-grid">
+                  <label className="form-field">
+                    <span>School Name</span>
+                    <input
+                      required
+                      value={createForm.schoolName || ''}
+                      onChange={(e) => setCreateForm({ ...createForm, schoolName: e.target.value })}
+                      placeholder="e.g. Riverside High"
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>School Code</span>
+                    <input
+                      required
+                      value={createForm.schoolCode || ''}
+                      onChange={(e) => setCreateForm({ ...createForm, schoolCode: e.target.value })}
+                      placeholder="e.g. RH01"
+                    />
+                  </label>
+                </div>
+                <label className="form-field">
+                  <span>Address (optional)</span>
+                  <input
+                    value={createForm.address || ''}
+                    onChange={(e) => setCreateForm({ ...createForm, address: e.target.value })}
+                    placeholder="e.g. Kakuma, Turkana"
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Attach to Organization (optional)</span>
+                  <select
+                    value={createForm.orgId || ''}
+                    onChange={(e) => setCreateForm({ ...createForm, orgId: e.target.value })}
+                  >
+                    <option value="">— Independent Institution —</option>
+                    {organizations.map((org) => (
+                      <option key={org.id} value={org.id}>{org.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="form-grid">
+                  <label className="form-field">
+                    <span>School Admin Full Name</span>
+                    <input
+                      required
+                      value={createForm.adminName || ''}
+                      onChange={(e) => setCreateForm({ ...createForm, adminName: e.target.value })}
+                      placeholder="e.g. John Smith"
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>School Admin Email</span>
+                    <input
+                      type="email"
+                      required
+                      value={createForm.adminEmail || ''}
+                      onChange={(e) => setCreateForm({ ...createForm, adminEmail: e.target.value })}
+                      placeholder="principal@school.ac.ke"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+
+            <p className="form-note">
+              <Mail size={13} /> The administrator will receive an email with their generated login credentials.
+            </p>
+
+            <div className="modal-footer">
+              <button type="button" className="secondary" onClick={() => setCreateModal(null)}>Cancel</button>
+              <button className="primary" type="submit" disabled={creating}>
+                {creating ? 'Creating…' : `Create ${createModal === 'org' ? 'Organization' : 'Institution'}`}
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -683,7 +1106,7 @@ const styles = `
 .muted{color:#475569}
 .block{display:block;margin-top:3px;font-size:9px;color:#475569}
 .filters{display:grid;grid-template-columns:minmax(0,1fr) 170px 170px;gap:9px;padding:0 18px 14px}
-.filters input,.filters select,.role-select,.modal input{height:40px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;padding:0 10px;outline:0;color:#0f172a;font-size:11px;transition:background 0.2s, color 0.2s, border-color 0.2s;}
+.filters input,.filters select,.role-select,.modal input,.modal select{height:40px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;padding:0 10px;outline:0;color:#0f172a;font-size:11px;transition:background 0.2s, color 0.2s, border-color 0.2s;}
 .filters input::placeholder{color:#64748b}
 .table-wrap{overflow:auto}
 table{width:100%;min-width:900px;border-collapse:collapse}
@@ -702,6 +1125,7 @@ th{background:#f1f5f9;color:#334155;font-size:9px;text-transform:uppercase;lette
 .action-list button:disabled{opacity:.5;cursor:not-allowed}
 .note{margin:16px 18px 18px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;padding:11px;color:#334155;font-size:10px;line-height:1.6}
 .empty{padding:32px;text-align:center;color:#64748b;font-size:11px}
+.empty.small{padding:18px;font-size:10px}
 .audit-list{padding:0 18px 18px}
 .audit-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:9px;align-items:center;padding:11px 0;border-top:1px solid #eef2f7}
 .audit-icon{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-weight:900}
@@ -710,17 +1134,50 @@ th{background:#f1f5f9;color:#334155;font-size:9px;text-transform:uppercase;lette
 .audit-row b,.audit-row span{display:block}
 .audit-row b{font-size:11px;text-transform:capitalize;color:#0f172a}
 .audit-row span,.audit-row time{font-size:10px;color:#475569;margin-top:2px}
-.modal-back{position:fixed;inset:0;background:rgba(15,23,42,.45);backdrop-filter:blur(5px);display:grid;place-items:center;padding:18px;z-index:100}
+.modal-back{position:fixed;inset:0;background:rgba(15,23,42,.45);backdrop-filter:blur(5px);display:grid;place-items:center;padding:18px;z-index:100;overflow-y:auto}
 .modal{width:min(100%,430px);background:#fff;border-radius:18px;padding:20px;display:grid;gap:11px;transition:background 0.2s;}
+.modal.create-modal{width:min(100%,560px);max-height:calc(100vh - 36px);overflow-y:auto}
 .modal-head{display:flex;justify-content:space-between}
 .modal h2{margin:5px 0 0;font-size:20px;color:#0f172a}
 .modal p{font-size:10px;color:#475569}
 .modal input{width:100%}
 .primary{border:0;background:#2563eb;color:#fff;padding:11px}
+.primary:disabled{opacity:.6;cursor:not-allowed}
 .icon-btn{width:34px;height:34px;border:1px solid #cbd5e1;background:#fff;color:#1e293b}
 .loading{min-height:100vh;display:grid;place-items:center;align-content:center;gap:12px;background:#f6f8fb;color:#334155;font-family:Inter,system-ui,sans-serif}
 .spinner{width:34px;height:34px;border:3px solid #e2e8f0;border-top-color:#2563eb;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── NEW: Networks & Institutions styles (added only) ── */
+.network-head{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:17px 18px;flex-wrap:wrap;border-bottom:1px solid #eef2f7}
+.network-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.network-tab{display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:800;cursor:pointer;transition:all .15s}
+.network-tab.active{background:#2563eb;color:#fff;border-color:#2563eb}
+.network-tab:hover:not(.active){background:#f1f5f9}
+.create-btn{padding:9px 13px;font-size:11px;display:inline-flex;align-items:center;gap:6px}
+.org-list{padding:14px 18px 18px;display:grid;gap:12px}
+.org-card{border:1px solid #e2e8f0;border-radius:14px;background:#fbfdff;overflow:hidden;transition:background .2s, border-color .2s}
+.org-card-head{display:grid;grid-template-columns:40px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:14px}
+.org-icon{width:40px;height:40px;border-radius:11px;background:#eff6ff;color:#1d4ed8;display:grid;place-items:center}
+.org-main b{display:block;font-size:13px;color:#0f172a}
+.org-main span{display:block;font-size:10px;color:#475569;margin-top:2px}
+.org-counts{display:flex;gap:14px}
+.org-counts div{text-align:center;min-width:52px}
+.org-counts strong{display:block;font-size:13px;color:#0f172a}
+.org-counts small{display:block;font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:.05em}
+.org-expand{display:inline-flex;align-items:center;gap:4px;padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;font-size:10px;font-weight:800;cursor:pointer}
+.org-expand:hover{background:#f1f5f9}
+.org-schools{padding:4px 14px 14px 60px;border-top:1px solid #eef2f7;display:grid;gap:6px}
+.org-school-row{display:flex;align-items:center;gap:8px;padding:7px 9px;background:#fff;border:1px solid #eef2f7;border-radius:8px;font-size:11px;color:#0f172a}
+.org-school-row svg{color:#1d4ed8}
+.org-school-row .muted{color:#475569;font-size:10px}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.form-field{display:grid;gap:5px}
+.form-field span{font-size:10px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:.05em}
+.form-field input,.form-field select{height:38px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;padding:0 10px;outline:0;color:#0f172a;font-size:11px;width:100%}
+.form-field input:focus,.form-field select:focus{border-color:#2563eb}
+.form-note{display:flex;align-items:flex-start;gap:6px;font-size:10px;color:#475569;background:#f8fafc;padding:9px;border-radius:9px;border:1px solid #e2e8f0;margin:4px 0}
+.modal-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 
 /* MOBILE SIDEBAR */
 .hamburger-btn { display: none; background: transparent; border: 0; color: #0f172a; cursor: pointer; padding: 4px; margin-top: 4px; }
@@ -740,11 +1197,11 @@ html.dark-theme .topbar h1 { color: #f8fafc; }
 html.dark-theme .topbar p { color: #94a3b8; }
 html.dark-theme .stat, html.dark-theme .panel { background: #1e293b; border-color: #334155; box-shadow: 0 12px 32px rgba(0,0,0,.2); }
 html.dark-theme .stat small { color: #cbd5e1; }
-html.dark-theme .stat strong, html.dark-theme .panel-head h2, html.dark-theme .grow b, html.dark-theme .user-cell b, html.dark-theme .audit-row b, html.dark-theme .modal h2 { color: #f8fafc; }
-html.dark-theme .stat span, html.dark-theme .panel-head p, html.dark-theme .grow span, html.dark-theme .user-cell span, html.dark-theme .audit-row span, html.dark-theme .audit-row time, html.dark-theme .modal p, html.dark-theme .note { color: #94a3b8; }
+html.dark-theme .stat strong, html.dark-theme .panel-head h2, html.dark-theme .grow b, html.dark-theme .user-cell b, html.dark-theme .audit-row b, html.dark-theme .modal h2, html.dark-theme .org-main b, html.dark-theme .org-counts strong { color: #f8fafc; }
+html.dark-theme .stat span, html.dark-theme .panel-head p, html.dark-theme .grow span, html.dark-theme .user-cell span, html.dark-theme .audit-row span, html.dark-theme .audit-row time, html.dark-theme .modal p, html.dark-theme .note, html.dark-theme .org-main span { color: #94a3b8; }
 html.dark-theme .secondary { background: #1e293b; border-color: #334155; color: #f8fafc; }
 html.dark-theme .secondary:hover:not(:disabled) { background: #334155; }
-html.dark-theme .filters input, html.dark-theme .filters select, html.dark-theme .role-select, html.dark-theme .modal input { background: #0f172a; border-color: #334155; color: #f8fafc; }
+html.dark-theme .filters input, html.dark-theme .filters select, html.dark-theme .role-select, html.dark-theme .modal input, html.dark-theme .modal select, html.dark-theme .form-field input, html.dark-theme .form-field select { background: #0f172a; border-color: #334155; color: #f8fafc; }
 html.dark-theme .filters input::placeholder { color: #64748b; }
 html.dark-theme th { background: #0f172a; color: #cbd5e1; border-top-color: #334155; }
 html.dark-theme th, html.dark-theme td { border-top-color: #334155; color: #cbd5e1; }
@@ -760,10 +1217,25 @@ html.dark-theme .audit-icon.good-bg { background: #064e3b; color: #34d399; }
 html.dark-theme .audit-icon.bad-bg { background: #7f1d1d; color: #f87171; }
 html.dark-theme .hamburger-btn { color: #f8fafc; }
 html.dark-theme .loading { background: #0b1220; color: #cbd5e1; }
+html.dark-theme .network-head { border-bottom-color: #334155; }
+html.dark-theme .network-tab { background: #0f172a; border-color: #334155; color: #cbd5e1; }
+html.dark-theme .network-tab.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+html.dark-theme .network-tab:hover:not(.active) { background: #1e293b; }
+html.dark-theme .org-card { background: #0f172a; border-color: #334155; }
+html.dark-theme .org-schools { border-top-color: #334155; }
+html.dark-theme .org-school-row { background: #111c33; border-color: #1e293b; color: #cbd5e1; }
+html.dark-theme .org-expand { background: #0f172a; border-color: #334155; color: #cbd5e1; }
+html.dark-theme .org-expand:hover { background: #1e293b; }
+html.dark-theme .org-icon { background: #1e3a8a; color: #93c5fd; }
+html.dark-theme .form-field span { color: #cbd5e1; }
+html.dark-theme .form-note { background: #0f172a; border-color: #334155; color: #94a3b8; }
 
 @media(max-width:1100px){
   .stat-grid{grid-template-columns:repeat(3,1fr)}
   .two-col{grid-template-columns:1fr}
+  .org-card-head{grid-template-columns:40px 1fr}
+  .org-counts{grid-column:1/-1;justify-content:space-around;padding-top:6px;border-top:1px solid #eef2f7}
+  .org-expand{grid-column:1/-1;justify-self:start}
 }
 @media(max-width:850px){
   .hamburger-btn { display: block; }
@@ -778,6 +1250,8 @@ html.dark-theme .loading { background: #0b1220; color: #cbd5e1; }
   .stat-grid{grid-template-columns:repeat(2,1fr)}
   .filters{grid-template-columns:1fr}
   .presence-row{grid-template-columns:36px 1fr 70px}
+  .network-head{flex-direction:column;align-items:stretch}
+  .form-grid{grid-template-columns:1fr}
 }
 @media(max-width:560px){
   .stat-grid{grid-template-columns:1fr}

@@ -1,0 +1,459 @@
+import React, { useState, useEffect } from 'react';
+import {
+  FileText, Video, Image as ImageIcon, Link as LinkIcon,
+  ChevronRight, ClipboardList, AlertCircle,
+} from 'lucide-react';
+
+const formatBytes = (bytes) => {
+  if (!bytes) return '';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0, n = bytes;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(1)} ${u[i]}`;
+};
+
+const formatDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
+const totalPoints = (qs) => (qs || []).reduce((s, q) => s + (Number(q.points) || 0), 0);
+
+export default function StudentMaterialsTab({ data, loading, onSubmitAssignment }) {
+  const [selectedCS, setSelectedCS] = useState('');
+  const [expanded, setExpanded] = useState({});
+
+  useEffect(() => {
+    if (!data?.classSubjects?.length) return;
+    const ids = data.classSubjects.map((cs) => String(cs.classSubjectId));
+    if (!ids.includes(selectedCS)) setSelectedCS(ids[0]);
+  }, [data, selectedCS]);
+
+  const toggle = (id) => setExpanded((e) => ({ ...e, [id]: !e[id] }));
+
+  if (loading || !data) {
+    return (
+      <div className="smt-wrap">
+        <style>{smtCSS}</style>
+        <div className="smt-loading">
+          <div className="smt-spinner" />
+          <p>Loading materials…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data.classSubjects?.length) {
+    return (
+      <div className="smt-wrap">
+        <style>{smtCSS}</style>
+        <div className="smt-empty-card">
+          <AlertCircle size={40} />
+          <h4>No subjects enrolled</h4>
+          <p>Once you're enrolled in subjects, materials and assignments will appear here.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const visibleTopics = (data.topics || []).filter((t) => String(t.classSubjectId) === selectedCS);
+  const activeSubject = data.classSubjects.find((cs) => String(cs.classSubjectId) === selectedCS);
+
+  return (
+    <div className="smt-wrap">
+      <style>{smtCSS}</style>
+
+      <div className="smt-subjects" role="tablist">
+        {data.classSubjects.map((cs) => {
+          const active = String(cs.classSubjectId) === selectedCS;
+          return (
+            <button
+              key={cs.classSubjectId}
+              role="tab"
+              aria-selected={active}
+              className={`smt-subject-pill ${active ? 'active' : ''}`}
+              onClick={() => setSelectedCS(String(cs.classSubjectId))}
+            >
+              <span className="smt-subject-name">{cs.subjectName}</span>
+              {cs.subjectCode && <span className="smt-subject-code">{cs.subjectCode}</span>}
+              <span className="smt-subject-count">{cs.topicCount}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {visibleTopics.length === 0 ? (
+        <div className="smt-empty-card">
+          <ClipboardList size={40} />
+          <h4>No topics yet</h4>
+          <p>{activeSubject?.subjectName || 'This subject'} has no published topics yet. Check back later.</p>
+        </div>
+      ) : (
+        <div className="smt-topic-list">
+          {visibleTopics.map((topic) => {
+            const isOpen = !!expanded[topic._id];
+            const materials = topic.materials || [];
+            const assignments = topic.assignments || [];
+            const docs = materials.filter((m) => m.kind === 'document');
+            const videos = materials.filter((m) => m.kind === 'video');
+            const images = materials.filter((m) => m.kind === 'image');
+            const links = materials.filter((m) => m.kind === 'link');
+            const totalItems = materials.length + assignments.length;
+
+            return (
+              <div key={topic._id} className="smt-topic">
+                <button
+                  className="smt-topic-head"
+                  aria-expanded={isOpen}
+                  onClick={() => toggle(topic._id)}
+                >
+                  <span className={`smt-chevron ${isOpen ? 'open' : ''}`}>
+                    <ChevronRight size={18} />
+                  </span>
+                  <div className="smt-topic-title">
+                    <h3>{topic.title}</h3>
+                    <span className="smt-topic-meta">
+                      {assignments.length} assignment{assignments.length === 1 ? '' : 's'} ·{' '}
+                      {materials.length} material{materials.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <span className="smt-topic-count">{totalItems}</span>
+                </button>
+
+                {isOpen && (
+                  <div className="smt-topic-body">
+                    {topic.description && <p className="smt-topic-desc">{topic.description}</p>}
+
+                    {assignments.length > 0 && (
+                      <Section title="Assignments" Icon={ClipboardList} color="amber" count={assignments.length}>
+                        {assignments.map((a) => {
+                          const submitted = a.mySubmission;
+                          const isGraded = submitted?.status === 'graded';
+                          const pts = totalPoints(a.questions);
+                          return (
+                            <div className="smt-row assignment" key={a._id}>
+                              <div className="smt-row-icon kind-assignment"><ClipboardList size={16} /></div>
+                              <div className="smt-row-main">
+                                <b>{a.title}</b>
+                                <span>
+                                  {a.dueDate ? `Due ${formatDate(a.dueDate)} · ` : ''}
+                                  Max {a.maxScore}
+                                  {a.questions?.length > 0 && ` · ${a.questions.length} question${a.questions.length === 1 ? '' : 's'} · ${pts} pt${pts === 1 ? '' : 's'}`}
+                                </span>
+                              </div>
+                              <div className="smt-row-action">
+                                {submitted ? (
+                                  <span className={`smt-status ${isGraded ? 'graded' : 'submitted'}`}>
+                                    {isGraded ? `Graded ${submitted.score}/${a.maxScore}` : 'Submitted'}
+                                  </span>
+                                ) : (
+                                  <button
+                                    className="smt-btn primary small"
+                                    onClick={() => onSubmitAssignment(a)}
+                                  >
+                                    Submit
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </Section>
+                    )}
+
+                    {docs.length > 0 && (
+                      <Section title="Documents" Icon={FileText} color="green" count={docs.length}>
+                        {docs.map((m) => <MaterialRow key={m._id} material={m} />)}
+                      </Section>
+                    )}
+
+                    {videos.length > 0 && (
+                      <Section title="Videos" Icon={Video} color="red" count={videos.length}>
+                        <div className="smt-video-grid">
+                          {videos.map((m) => (
+                            <div className="smt-video-card" key={m._id}>
+                              <video src={m.fileUrl} controls preload="metadata" playsInline />
+                              <div className="smt-video-meta">
+                                <b>{m.title}</b>
+                                {m.fileSize ? <span>{formatBytes(m.fileSize)}</span> : null}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </Section>
+                    )}
+
+                    {images.length > 0 && (
+                      <Section title="Images" Icon={ImageIcon} color="indigo" count={images.length}>
+                        {images.map((m) => <MaterialRow key={m._id} material={m} />)}
+                      </Section>
+                    )}
+
+                    {links.length > 0 && (
+                      <Section title="Links" Icon={LinkIcon} color="blue" count={links.length}>
+                        {links.map((m) => <MaterialRow key={m._id} material={m} />)}
+                      </Section>
+                    )}
+
+                    {totalItems === 0 && (
+                      <p className="smt-topic-empty">This topic has no content yet.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, Icon, color, count, children }) {
+  return (
+    <div className="smt-section">
+      <div className="smt-section-head">
+        <span className={`smt-section-icon ${color}`}><Icon size={14} /></span>
+        <span className="smt-section-title">{title}</span>
+        <span className="smt-section-count">{count}</span>
+      </div>
+      <div className="smt-section-body">{children}</div>
+    </div>
+  );
+}
+
+function MaterialRow({ material }) {
+  const url = material.kind === 'link' ? material.externalUrl : material.fileUrl;
+  const Icon = material.kind === 'image' ? ImageIcon
+    : material.kind === 'link' ? LinkIcon
+    : material.kind === 'video' ? Video
+    : FileText;
+  return (
+    <a className="smt-row material" href={url} target="_blank" rel="noopener noreferrer">
+      <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
+      <div className="smt-row-main">
+        <b>{material.title}</b>
+        <span>
+          {material.kind}
+          {material.fileName ? ` · ${material.fileName}` : ''}
+          {material.fileSize ? ` · ${formatBytes(material.fileSize)}` : ''}
+        </span>
+      </div>
+      <span className="smt-row-open">Open →</span>
+    </a>
+  );
+}
+
+const smtCSS = `
+  .smt-wrap {
+    --smt-text: #0f172a;
+    --smt-muted: #64748b;
+    --smt-border: #e2e8f0;
+    --smt-surface: #ffffff;
+    --smt-bg: #f8fafc;
+    --smt-primary: #2563eb;
+    --smt-primary-hover: #1d4ed8;
+    padding: 16px 18px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    color: var(--smt-text);
+    font-family: Inter, system-ui, sans-serif;
+  }
+  html.dark-theme .smt-wrap {
+    --smt-text: #f8fafc;
+    --smt-muted: #94a3b8;
+    --smt-border: #334155;
+    --smt-surface: #1e293b;
+    --smt-bg: #0f172a;
+  }
+
+  /* Subject pills */
+  .smt-subjects { display: flex; gap: 8px; flex-wrap: wrap; }
+  .smt-subject-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 14px; border-radius: 999px;
+    background: var(--smt-surface); border: 1px solid var(--smt-border);
+    color: var(--smt-text); font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s; font-family: inherit;
+  }
+  .smt-subject-pill:hover { border-color: var(--smt-primary); }
+  .smt-subject-pill.active { background: var(--smt-primary); color: #fff; border-color: var(--smt-primary); }
+  .smt-subject-name { font-weight: 700; }
+  .smt-subject-code {
+    font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px;
+    background: var(--smt-bg); color: var(--smt-muted);
+    border: 1px solid var(--smt-border);
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .smt-subject-count {
+    font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+    background: var(--smt-bg); color: var(--smt-muted);
+    border: 1px solid var(--smt-border);
+  }
+  .smt-subject-pill.active .smt-subject-code,
+  .smt-subject-pill.active .smt-subject-count {
+    background: rgba(255, 255, 255, 0.18);
+    color: rgba(255, 255, 255, 0.9);
+    border-color: transparent;
+  }
+
+  /* Topic accordion */
+  .smt-topic-list { display: flex; flex-direction: column; gap: 12px; }
+  .smt-topic {
+    background: var(--smt-surface); border: 1px solid var(--smt-border);
+    border-radius: 14px; overflow: hidden;
+  }
+  .smt-topic-head {
+    display: flex; align-items: center; gap: 12px;
+    width: 100%; text-align: left; padding: 14px 16px;
+    background: transparent; border: 0; cursor: pointer;
+    color: var(--smt-text); font-family: inherit;
+    transition: background 0.1s;
+  }
+  .smt-topic-head:hover { background: var(--smt-bg); }
+  .smt-chevron {
+    color: var(--smt-muted); display: grid; place-items: center;
+    transition: transform 0.15s; flex-shrink: 0;
+  }
+  .smt-chevron.open { transform: rotate(90deg); }
+  .smt-topic-title { flex: 1; min-width: 0; }
+  .smt-topic-title h3 {
+    margin: 0; font-size: 15px; font-weight: 700; color: var(--smt-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .smt-topic-meta { display: block; margin-top: 2px; font-size: 11px; color: var(--smt-muted); }
+  .smt-topic-count {
+    font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+    background: var(--smt-bg); color: var(--smt-muted);
+    border: 1px solid var(--smt-border); flex-shrink: 0;
+  }
+  .smt-topic-body { padding: 4px 16px 16px; border-top: 1px solid var(--smt-border); background: var(--smt-bg); }
+  .smt-topic-desc {
+    margin: 12px 0; font-size: 13px; color: var(--smt-muted);
+    line-height: 1.6; white-space: pre-wrap;
+  }
+  .smt-topic-empty { margin: 12px 0 0; font-size: 12px; color: var(--smt-muted); font-style: italic; }
+
+  /* Sections */
+  .smt-section { margin-top: 14px; }
+  .smt-section:first-of-type { margin-top: 8px; }
+  .smt-section-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .smt-section-icon { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; }
+  .smt-section-icon.green { background: #dcfce7; color: #15803d; }
+  .smt-section-icon.red { background: #fee2e2; color: #b91c1c; }
+  .smt-section-icon.indigo { background: #e0e7ff; color: #4338ca; }
+  .smt-section-icon.blue { background: #dbeafe; color: #1d4ed8; }
+  .smt-section-icon.amber { background: #fef3c7; color: #92400e; }
+  html.dark-theme .smt-section-icon.green { background: #064e3b; color: #34d399; }
+  html.dark-theme .smt-section-icon.red { background: #7f1d1d; color: #fca5a5; }
+  html.dark-theme .smt-section-icon.indigo { background: #312e81; color: #a5b4fc; }
+  html.dark-theme .smt-section-icon.blue { background: #1e3a8a; color: #93c5fd; }
+  html.dark-theme .smt-section-icon.amber { background: #78350f; color: #fbbf24; }
+  .smt-section-title {
+    font-size: 11px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--smt-muted);
+  }
+  .smt-section-count {
+    font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+    background: var(--smt-surface); color: var(--smt-muted);
+    border: 1px solid var(--smt-border);
+  }
+  .smt-section-body { display: flex; flex-direction: column; gap: 6px; }
+
+  /* Rows */
+  .smt-row {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--smt-surface); border: 1px solid var(--smt-border);
+    border-radius: 10px; text-decoration: none; color: inherit;
+    transition: background 0.1s, border-color 0.1s;
+  }
+  .smt-row:hover { background: #f1f5f9; border-color: #cbd5e1; }
+  html.dark-theme .smt-row:hover { background: #0f172a; border-color: #475569; }
+  .smt-row.assignment { background: #fffbeb; border-color: #fde68a; }
+  html.dark-theme .smt-row.assignment { background: #422006; border-color: #78350f; }
+  .smt-row-icon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; }
+  .smt-row-icon.kind-document { background: #dcfce7; color: #15803d; }
+  .smt-row-icon.kind-image { background: #e0e7ff; color: #4338ca; }
+  .smt-row-icon.kind-link { background: #dbeafe; color: #1d4ed8; }
+  .smt-row-icon.kind-assignment { background: #fef3c7; color: #92400e; }
+  html.dark-theme .smt-row-icon.kind-document { background: #064e3b; color: #34d399; }
+  html.dark-theme .smt-row-icon.kind-image { background: #312e81; color: #a5b4fc; }
+  html.dark-theme .smt-row-icon.kind-link { background: #1e3a8a; color: #93c5fd; }
+  html.dark-theme .smt-row-icon.kind-assignment { background: #78350f; color: #fbbf24; }
+  .smt-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .smt-row-main b {
+    font-size: 13px; color: var(--smt-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .smt-row-main span {
+    font-size: 11px; color: var(--smt-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .smt-row-open { font-size: 11px; font-weight: 700; color: var(--smt-primary); flex-shrink: 0; }
+  .smt-row-action { flex-shrink: 0; }
+
+  /* Status pills */
+  .smt-status {
+    display: inline-block; font-size: 10px; font-weight: 800;
+    text-transform: uppercase; letter-spacing: 0.04em;
+    padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .smt-status.submitted { background: #fef3c7; color: #92400e; }
+  .smt-status.graded { background: #d1fae5; color: #065f46; }
+  html.dark-theme .smt-status.submitted { background: #78350f; color: #fbbf24; }
+  html.dark-theme .smt-status.graded { background: #064e3b; color: #34d399; }
+
+  /* Buttons */
+  .smt-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 8px 12px; border-radius: 8px;
+    font-size: 12px; font-weight: 700; cursor: pointer;
+    border: 1px solid transparent; transition: 0.15s; font-family: inherit;
+  }
+  .smt-btn.small { padding: 6px 12px; }
+  .smt-btn.primary { background: var(--smt-primary); color: #fff; }
+  .smt-btn.primary:hover { background: var(--smt-primary-hover); }
+
+  /* Video grid */
+  .smt-video-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .smt-video-card {
+    background: var(--smt-surface); border: 1px solid var(--smt-border);
+    border-radius: 10px; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .smt-video-card video {
+    width: 100%; max-height: 200px; background: #000; object-fit: contain;
+  }
+  .smt-video-meta { padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .smt-video-meta b {
+    font-size: 12px; color: var(--smt-text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .smt-video-meta span { font-size: 10px; color: var(--smt-muted); }
+
+  /* Loading & empty states */
+  .smt-loading {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 60px 20px; gap: 12px; color: var(--smt-muted);
+  }
+  .smt-spinner {
+    width: 32px; height: 32px;
+    border: 3px solid var(--smt-border); border-top-color: var(--smt-primary);
+    border-radius: 50%; animation: smtSpin 0.8s linear infinite;
+  }
+  @keyframes smtSpin { to { transform: rotate(360deg); } }
+  .smt-empty-card {
+    text-align: center; padding: 48px 24px;
+    background: var(--smt-surface); border: 1px dashed var(--smt-border);
+    border-radius: 16px; color: var(--smt-muted);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+  }
+  .smt-empty-card svg { color: var(--smt-primary); opacity: 0.6; }
+  .smt-empty-card h4 { margin: 4px 0 0; color: var(--smt-text); font-size: 14px; font-weight: 700; }
+  .smt-empty-card p { margin: 0; font-size: 12px; max-width: 340px; line-height: 1.5; }
+
+  /* Responsive */
+  @media (max-width: 640px) {
+    .smt-wrap { padding: 12px 14px 14px; }
+    .smt-video-grid { grid-template-columns: 1fr; }
+    .smt-topic-title h3 { font-size: 14px; }
+    .smt-subject-pill { padding: 8px 12px; font-size: 12px; }
+    .smt-row-main b { font-size: 12px; }
+  }
+`;

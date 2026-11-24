@@ -8,12 +8,34 @@ router.use(protect, authorize('instructor', 'system-admin'));
 router.get('/dashboard', instructorController.getMyDashboard);
 router.post('/submit-marks', instructorController.submitMarks);
 router.patch('/exams/:examId/publish', instructorController.publishClassExam);
-router.post('/attendance', instructorController.saveAttendance);
 
-// =========================================================
-// NEW ROUTES FOR MATERIALS (CSRF removed since we use Bearer tokens)
-// =========================================================
-router.get('/materials', instructorController.getMaterials);
-router.post('/materials', instructorController.createMaterial);
+// Attendance — save (class or subject) + overview + roster + drill-down
+router.post('/attendance', instructorController.saveAttendance);
+router.get('/attendance/overview', instructorController.getAttendanceOverview);
+router.get('/attendance/roster', instructorController.getAttendanceRoster);
+router.get('/attendance/marking-roster', instructorController.getRosterForMarking);
+
+// Materials
+// Topics
+router.get('/topics', instructorController.getTopics);
+router.post('/topics', instructorController.createTopic);
+router.patch('/topics/:id', instructorController.updateTopic);
+router.delete('/topics/:id', instructorController.deleteTopic);
+router.patch('/topics/:id/reorder', instructorController.reorderTopic);
+
+// Materials
+router.get('/materials', instructorController.getInstructorMaterials);
+router.post('/materials', instructorController.createTopicMaterial);
+router.delete('/materials/:id', instructorController.deleteTopicMaterial);
+router.patch('/materials/:id/reorder', instructorController.reorderTopicMaterial);
+
+// Assignments
+router.post('/assignments', instructorController.createTopicAssignment);
+router.delete('/assignments/:id', instructorController.deleteTopicAssignment);
+router.patch('/assignments/:id/reorder', instructorController.reorderTopicAssignment);
+router.get('/assignments/:id/submissions', instructorController.getAssignmentSubmissions);
+
+// Grading
+router.patch('/submissions/:id', instructorController.gradeSubmission);
 
 module.exports = router;

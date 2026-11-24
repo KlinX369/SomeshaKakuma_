@@ -4,7 +4,11 @@ const ClassStream = require('../models/ClassStream');
 const ClassSubject = require('../models/ClassSubject');
 const Cluster = require('../models/Cluster');
 const Enrollment = require('../models/Enrollment');
+const Department = require('../models/Department');
 const Staff = require('../models/Schema');
+const Result = require('../models/Result');
+const Exam = require('../models/Exam');
+const Attendance = require('../models/Attendance');
 
 // =========================================================
 // GUARD: Fails loudly if admin has no schoolId
@@ -270,5 +274,279 @@ exports.getClusters = async (req, res) => {
     res.status(200).json(clusters);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch clusters.' });
+  }
+};
+// =========================================================
+// COMPULSORIES
+// =========================================================
+exports.saveCompulsories = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { subjectIds } = req.body;
+
+    if (!Array.isArray(subjectIds)) {
+      return res.status(400).json({ message: 'subjectIds must be an array.' });
+    }
+
+    // Cross-tenant defense
+    if (subjectIds.length > 0) {
+      const owned = await Subject.countDocuments({ _id: { $in: subjectIds }, schoolId });
+      if (owned !== subjectIds.length) {
+        return res.status(400).json({ message: 'One or more subjects are not part of your school.' });
+      }
+    }
+
+    // Reset then set
+    await Subject.updateMany({ schoolId, isCompulsory: true }, { $set: { isCompulsory: false } });
+    if (subjectIds.length > 0) {
+      await Subject.updateMany({ _id: { $in: subjectIds }, schoolId }, { $set: { isCompulsory: true } });
+    }
+
+    const updated = await Subject.find({ schoolId, isCompulsory: true });
+    res.status(200).json({ message: 'Compulsory subjects saved.', subjects: updated });
+  } catch (error) {
+    console.error('[SAVE COMPULSORIES ERROR]', error.message);
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to save compulsories.', detail: error.message });
+  }
+};
+
+exports.getCompulsories = async (req, res) => {
+  try {
+    const subjects = await Subject.find({ schoolId: getSchoolId(req), isCompulsory: true });
+    res.status(200).json(subjects);
+  } catch (error) {
+    console.error('[GET COMPULSORIES ERROR]', error.message);
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to fetch compulsories.' });
+  }
+};
+
+// =========================================================
+// DEPARTMENTS
+// =========================================================
+exports.createDepartment = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { name, description } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ message: 'Department name is required.' });
+    }
+    const dept = new Department({
+      schoolId,
+      name: String(name).trim(),
+      description: String(description || '').trim(),
+    });
+    await dept.save();
+    res.status(201).json(dept);
+  } catch (error) {
+    console.error('[CREATE DEPARTMENT ERROR]', error.message);
+    if (error.code === 11000) return res.status(400).json({ message: 'Department name already exists.' });
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to create department.', detail: error.message });
+  }
+};
+
+exports.getDepartments = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const departments = await Department.find({ schoolId }).sort({ name: 1 });
+    res.status(200).json(departments);
+  } catch (error) {
+    console.error('[GET DEPARTMENTS ERROR]', error.message);
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to fetch departments.' });
+  }
+};
+
+exports.updateDepartment = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { name, description } = req.body;
+    const dept = await Department.findOne({ _id: req.params.id, schoolId });
+    if (!dept) return res.status(404).json({ message: 'Department not found.' });
+    if (name !== undefined) dept.name = String(name).trim();
+    if (description !== undefined) dept.description = String(description).trim();
+    await dept.save();
+    res.status(200).json(dept);
+  } catch (error) {
+    console.error('[UPDATE DEPARTMENT ERROR]', error.message);
+    if (error.code === 11000) return res.status(400).json({ message: 'Department name already exists.' });
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to update department.' });
+  }
+};
+
+exports.deleteDepartment = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    // Detach any staff assigned to it
+    await Schema.updateMany(
+      { schoolId, departmentId: req.params.id },
+      { $set: { departmentId: null } }
+    );
+    const deleted = await Department.findOneAndDelete({ _id: req.params.id, schoolId });
+    if (!deleted) return res.status(404).json({ message: 'Department not found.' });
+    res.status(200).json({ message: 'Department deleted.' });
+  } catch (error) {
+    console.error('[DELETE DEPARTMENT ERROR]', error.message);
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to delete department.' });
+  }
+};
+
+
+// =========================================================
+// NEW: GET CLASS STATS — stream count + per-stream brief
+// GET /api/sch-admin/academics/classes/:id/stats
+// =========================================================
+exports.getClassStats = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const parentClass = await Class.findOne({ _id: req.params.id, schoolId }).lean();
+    if (!parentClass) return res.status(404).json({ message: 'Class not found.' });
+
+    const streams = await ClassStream.find({ schoolId, classId: parentClass._id })
+      .populate('classId', 'name')
+      .lean();
+
+    const classTeacher = await Staff.findOne({
+      schoolId, isClassTeacher: true, classTeacherClassId: parentClass._id,
+    }).select('name email photoUrl avatar classTeacherStreamId').lean();
+
+    res.status(200).json({
+      class: { _id: parentClass._id, name: parentClass.name },
+      classTeacher: classTeacher ? {
+        name: classTeacher.name,
+        email: classTeacher.email,
+        photoUrl: classTeacher.photoUrl,
+      } : null,
+      streams: streams.map((s) => ({ _id: s._id, name: s.name })),
+    });
+  } catch (error) {
+    console.error('[CLASS STATS ERROR]', error.message);
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to load class stats.' });
+  }
+};
+
+// =========================================================
+// NEW: GET STREAM STATS — for ClassNStreams.jsx
+// GET /api/sch-admin/academics/streams/:id/stats
+//
+// Returns:
+// - stream info (name, parent class)
+// - class teacher (with photo)
+// - gender distribution (male/female count)
+// - total student count
+// - subject breakdown: each subject, count of enrolled students, % of stream
+// - performance data: per-exam averages over time
+// =========================================================
+exports.getStreamStats = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const stream = await ClassStream.findOne({ _id: req.params.id, schoolId })
+      .populate('classId', 'name')
+      .lean();
+    if (!stream) return res.status(404).json({ message: 'Stream not found.' });
+
+    const students = await Staff.find({ schoolId, streamId: stream._id, role: 'student' })
+      .select('name gender photoUrl avatar')
+      .lean();
+    const totalStudents = students.length;
+    const maleCount = students.filter((s) => s.gender === 'Male').length;
+    const femaleCount = students.filter((s) => s.gender === 'Female').length;
+    const otherCount = totalStudents - maleCount - femaleCount;
+
+    // Class teacher of this stream
+    const classTeacher = await Staff.findOne({
+      schoolId, isClassTeacher: true, classTeacherStreamId: stream._id,
+    }).select('name email photoUrl avatar').lean();
+
+    // Subjects offered in this stream + per-subject enrollment counts
+    const classSubjects = await ClassSubject.find({ schoolId, classStreamId: stream._id })
+      .populate('subjectId', 'name code')
+      .lean();
+
+    const subjectBreakdown = await Promise.all(
+      classSubjects.map(async (cs) => {
+        const count = await Enrollment.countDocuments({
+          schoolId, streamId: stream._id,
+          enrolledClassSubjectIds: cs._id,
+        });
+        return {
+          classSubjectId: cs._id,
+          subjectId: cs.subjectId?._id,
+          name: cs.subjectId?.name || 'Unknown',
+          code: cs.subjectId?.code || '',
+          isMandatory: Boolean(cs.isMandatory),
+          enrolledCount: count,
+          percentage: totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0,
+        };
+      })
+    );
+    subjectBreakdown.sort((a, b) => {
+      if (a.isMandatory !== b.isMandatory) return a.isMandatory ? -1 : 1;
+      return b.enrolledCount - a.enrolledCount;
+    });
+
+    // Performance over time — average marks per exam for this stream
+    const streamStudentIds = students.map((s) => s._id);
+    const results = await Result.find({ schoolId, studentId: { $in: streamStudentIds } })
+      .populate('examId', 'title subject date maxMarks')
+      .lean();
+
+    const examMap = new Map();
+    results.forEach((r) => {
+      if (!r.examId) return;
+      const key = String(r.examId._id);
+      if (!examMap.has(key)) {
+        examMap.set(key, {
+          examId: r.examId._id,
+          title: r.examId.title,
+          subject: r.examId.subject,
+          date: r.examId.date,
+          maxMarks: r.examId.maxMarks,
+          scores: [],
+        });
+      }
+      examMap.get(key).scores.push(r.marksObtained);
+    });
+
+    const performance = Array.from(examMap.values())
+      .map((e) => ({
+        examTitle: e.title,
+        subject: e.subject,
+        date: e.date,
+        averageMarks: e.scores.reduce((a, b) => a + b, 0) / e.scores.length,
+        averagePercentage: e.maxMarks > 0
+          ? Math.round(((e.scores.reduce((a, b) => a + b, 0) / e.scores.length) / e.maxMarks) * 100)
+          : 0,
+        studentsGraded: e.scores.length,
+      }))
+      .sort((a, b) => new Date(a.date) - new Date(b.date));
+
+    res.status(200).json({
+      stream: {
+        _id: stream._id,
+        name: stream.name,
+        className: stream.classId?.name || '',
+        label: `${stream.classId?.name || ''} ${stream.name || ''}`.trim(),
+      },
+      totalStudents,
+      genderDistribution: { male: maleCount, female: femaleCount, other: otherCount },
+      classTeacher: classTeacher ? {
+        name: classTeacher.name,
+        email: classTeacher.email,
+        photoUrl: classTeacher.photoUrl,
+        avatar: classTeacher.avatar,
+      } : null,
+      subjects: subjectBreakdown,
+      performance,
+    });
+  } catch (error) {
+    console.error('[STREAM STATS ERROR]', error.message);
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to load stream stats.' });
   }
 };

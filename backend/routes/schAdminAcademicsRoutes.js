@@ -27,5 +27,18 @@ router.get('/class-subjects', ctrl.getClassSubjects);
 // Clusters
 router.post('/clusters', ctrl.createCluster);
 router.get('/clusters', ctrl.getClusters);
+// Compulsories
+router.post('/compulsories', ctrl.saveCompulsories);
+router.get('/compulsories', ctrl.getCompulsories);
+
+//Departments
+router.post('/departments', ctrl.createDepartment);
+router.get('/departments', ctrl.getDepartments);
+router.patch('/departments/:id', ctrl.updateDepartment);
+router.delete('/departments/:id', ctrl.deleteDepartment);
+
+// Class & Stream stats (for ClassNStreams.jsx)
+router.get('/classes/:id/stats', ctrl.getClassStats);
+router.get('/streams/:id/stats', ctrl.getStreamStats);
 
 module.exports = router;

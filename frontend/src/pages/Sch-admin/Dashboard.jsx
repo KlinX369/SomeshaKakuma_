@@ -3,17 +3,17 @@ import {
   Users, GraduationCap, Wallet, Megaphone, LayoutDashboard, 
   Search, Bell, Menu, X, Moon, Sun, LogOut, CheckCircle2, 
   Plus, Settings, BookOpen, ShieldCheck, AlertCircle, 
-  UserX, UserCheck, Trash2, Zap, Edit // <-- Added Edit icon
+  UserX, UserCheck, Trash2, Zap, Edit, KeyRound, BookMarked,
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
   ResponsiveContainer, PieChart, Pie, Cell 
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import StudentCreateModal from './StudentCreateModal';
+import StudentProfile from '../Students/StudentProfile';
+import InstructorProfile from './InstructorProfile';
 
-// =========================================================
-// SAFE API FETCHERS
-// =========================================================
 const fetchSchoolStats = async () => {
   try {
     const res = await secureFetch('/api/sch-admin/stats');
@@ -47,9 +47,39 @@ const fetchClusters = async () => {
   try { const res = await secureFetch('/api/sch-admin/academics/clusters'); if (!res.ok) return []; return await res.json(); } catch { return []; }
 };
 
-// =========================================================
-// COMPONENTS
-// =========================================================
+const fetchDepartments = async () => {
+  try {
+    const res = await secureFetch('/api/sch-admin/academics/departments');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch { return []; }
+};
+
+const fetchClassSubjects = async () => {
+  try {
+    const res = await secureFetch('/api/sch-admin/academics/class-subjects');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch { return []; }
+};
+
+const USER_CATEGORIES = {
+  admin:      ['sch-admin', 'academic', 'finance', 'librarian', 'admin'],
+  student:    ['student'],
+  instructor: ['instructor', 'tutor'],
+};
+
+const categorizeUser = (u) => {
+  if (USER_CATEGORIES.admin.includes(u.role)) return 'admin';
+  if (USER_CATEGORIES.instructor.includes(u.role)) return 'instructor';
+  if (USER_CATEGORIES.student.includes(u.role)) return 'student';
+  return 'others';
+};
+
+const fmtDate = (v) => (v ? new Date(v).toLocaleString() : '—');
+
 const KPICard = ({ title, value, icon: Icon, note }) => (
   <div className="sa-card kpi-card">
     <div className="kpi-icon"><Icon size={22} /></div>
@@ -60,6 +90,62 @@ const KPICard = ({ title, value, icon: Icon, note }) => (
     </div>
   </div>
 );
+
+const RowAvatar = ({ user }) => {
+  const src = user?.photoUrl || user?.avatar;
+  const initial = (user?.name || user?.email || 'U').charAt(0).toUpperCase();
+  return (
+    <div className="row-avatar">
+      {src ? <img src={src} alt="" /> : initial}
+    </div>
+  );
+};
+
+// =========================================================
+// Cluster helper functions (used by both UI and handlers)
+// =========================================================
+
+// Get the cluster records that apply to a given classId
+const getClustersForClass = (allClusters, classId) => {
+  if (!classId) return [];
+  return (allClusters || []).filter(c => String(c.classId?._id || c.classId) === String(classId));
+};
+
+// Return the subject _id as a string, regardless of populated or plain form
+const clusterSubjectId = (s) => (typeof s === 'object' && s !== null ? String(s._id || '') : String(s));
+const clusterSubjectName = (s) => (typeof s === 'object' && s !== null ? (s.name || '') : '');
+
+// Resolve the cluster for a given subject within a given class
+const getClusterForSubject = (allClusters, classId, subjectId) => {
+  const classClusters = getClustersForClass(allClusters, classId);
+  return classClusters.find(c =>
+    (c.subjectIds || []).some(s => clusterSubjectId(s) === String(subjectId))
+  ) || null;
+};
+
+// Count how many of the enrolled subjects belong to a given cluster
+const getSubjectClusterCount = (cluster, enrolledSubjects) => {
+  if (!cluster) return 0;
+  const ids = new Set();
+  const names = new Set();
+  (cluster.subjectIds || []).forEach(s => {
+    const id = clusterSubjectId(s);
+    if (id) ids.add(id);
+    const name = clusterSubjectName(s).toLowerCase();
+    if (name) names.add(name);
+  });
+  return (enrolledSubjects || []).filter(e => {
+    const eid = String(e.subjectId || e.classSubjectId || '');
+    const ename = (e.name || '').toLowerCase();
+    return ids.has(eid) || names.has(ename);
+  }).length;
+};
+
+const getClusterBadgeClass = (count, min, max) => {
+  if (count < min) return 'under';
+  if (count >= max) return 'full';
+  return 'ok';
+};
 
 export default function SchAdminDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
@@ -73,25 +159,54 @@ export default function SchAdminDashboard() {
   const [classes, setClasses] = useState([]);
   const [streams, setStreams] = useState([]);
   const [clusters, setClusters] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [classSubjects, setClassSubjects] = useState([]);
   const [loading, setLoading] = useState(true);
   
   // UI State
   const [acadSubTab, setAcadSubTab] = useState('subjects');
   const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [userCategory, setUserCategory] = useState('admin');
   
   // Modal States
   const [modalOpen, setModalOpen] = useState(false);
   const [modalType, setModalType] = useState(''); 
-  const [editingId, setEditingId] = useState(null); // Tracks if we are editing
+  const [editingId, setEditingId] = useState(null);
+  const [studentModalOpen, setStudentModalOpen] = useState(false);
+  
+  // Profile overlays
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileData, setProfileData] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [studentProfileId, setStudentProfileId] = useState(null);
+  const [instructorProfileId, setInstructorProfileId] = useState(null);
+  
+  const [editingUser, setEditingUser] = useState(null);
+  const [editingStudentProfile, setEditingStudentProfile] = useState(null);
+  const [editingInstructorProfile, setEditingInstructorProfile] = useState(null);
   
   // Form States
-  const [userForm, setUserForm] = useState({ name: '', email: '', role: 'student', classId: '', streamId: '' });
+  const [userForm, setUserForm] = useState({ 
+    name: '', email: '', role: 'student', classId: '', streamId: '',
+    admissionNumber: '', guardianName: '', guardianPhone: '', guardianEmail: '',
+    guardianRelationship: 'Guardian', departmentId: '',
+    isClassTeacher: false, classTeacherStreamId: '',
+  });
   const [subjectForm, setSubjectForm] = useState({ name: '', code: '' });
   const [classForm, setClassForm] = useState({ name: '' });
   const [streamForm, setStreamForm] = useState({ classId: '', name: '' });
   const [clusterForm, setClusterForm] = useState({ classId: '', name: '', minSelections: 1, maxSelections: 1, subjectIds: [] });
-  const [compulsoryForm, setCompulsoryForm] = useState({ subjectIds: [] }); // New
+  const [compulsoryForm, setCompulsoryForm] = useState({ subjectIds: [] });
+  const [departmentForm, setDepartmentForm] = useState({ name: '', description: '' });
+  
+  // Teaching assignment form (for instructors)
+  const [newTeachingStreamId, setNewTeachingStreamId] = useState('');
+  const [newTeachingSubjectId, setNewTeachingSubjectId] = useState('');
+  const [teachingBusy, setTeachingBusy] = useState(false);
+  
+  // Student subjects state
+  const [newStudentSubjectId, setNewStudentSubjectId] = useState('');
+  const [subjectBusy, setSubjectBusy] = useState(false);
   
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -107,8 +222,8 @@ export default function SchAdminDashboard() {
 
   const loadData = async () => {
     setLoading(true);
-    const [sData, uData, subData, clsData, strData, clusData] = await Promise.all([
-      fetchSchoolStats(), fetchUsers(), fetchSubjects(), fetchClasses(), fetchStreams(), fetchClusters()
+    const [sData, uData, subData, clsData, strData, clusData, deptData, csData] = await Promise.all([
+      fetchSchoolStats(), fetchUsers(), fetchSubjects(), fetchClasses(), fetchStreams(), fetchClusters(), fetchDepartments(), fetchClassSubjects()
     ]);
     setStats(sData);
     setUsers(uData);
@@ -116,6 +231,8 @@ export default function SchAdminDashboard() {
     setClasses(clsData);
     setStreams(strData);
     setClusters(clusData);
+    setDepartments(deptData);
+    setClassSubjects(csData);
     setLoading(false);
   };
 
@@ -132,7 +249,17 @@ export default function SchAdminDashboard() {
     setFormError('');
     setEditingId(data ? data._id : null);
 
-    if (type === 'user') setUserForm({ name: '', email: '', role: 'student', classId: '', streamId: '' });
+    if (type === 'user' && !data) {
+      setEditingUser(null);
+      setEditingStudentProfile(null);
+      setEditingInstructorProfile(null);
+      setUserForm({
+        name: '', email: '', role: 'student', classId: '', streamId: '',
+        admissionNumber: '', guardianName: '', guardianPhone: '', guardianEmail: '',
+        guardianRelationship: 'Guardian', departmentId: '',
+        isClassTeacher: false, classTeacherStreamId: '',
+      });
+    }
     if (type === 'subject') setSubjectForm(data ? { name: data.name, code: data.code } : { name: '', code: '' });
     if (type === 'class') setClassForm({ name: '' });
     if (type === 'stream') setStreamForm({ classId: '', name: '' });
@@ -149,8 +276,76 @@ export default function SchAdminDashboard() {
         subjectIds: data.subjectIds?.map(s => s._id || s) || []
       } : { classId: '', name: '', minSelections: 1, maxSelections: 1, subjectIds: [] });
     }
+    if (type === 'department') {
+      setDepartmentForm(data ? { name: data.name, description: data.description || '' } : { name: '', description: '' });
+    }
 
     setModalOpen(true);
+  };
+
+  const openEditUser = async (u) => {
+    setFormError('');
+    setEditingUser(u);
+    setEditingId(u._id);
+    setModalType('user');
+    setUserForm({
+      name: u.name || '',
+      email: u.email || '',
+      role: u.role || 'student',
+      classId: u.classId?._id || u.classId || '',
+      streamId: u.streamId?._id || u.streamId || '',
+      admissionNumber: u.studentId || '',
+      guardianName: u.guardianName || '',
+      guardianPhone: u.guardianPhone || '',
+      guardianEmail: u.guardianEmail || '',
+      guardianRelationship: u.guardianRelationship || 'Guardian',
+      departmentId: u.departmentId?._id || u.departmentId || '',
+      isClassTeacher: Boolean(u.isClassTeacher),
+      classTeacherStreamId: u.classTeacherStreamId?._id || u.classTeacherStreamId || '',
+    });
+    setEditingStudentProfile(null);
+    setEditingInstructorProfile(null);
+    setNewTeachingStreamId('');
+    setNewTeachingSubjectId('');
+    setNewStudentSubjectId('');
+    setModalOpen(true);
+
+    // Enrich the form data based on role
+    if (u.role === 'student') {
+      try {
+        const res = await secureFetch(`/api/sch-admin/students/${u._id}/profile`);
+        if (res.ok) {
+          const data = await res.json();
+          const p = data.student || {};
+          setEditingStudentProfile(p);
+          setUserForm((prev) => ({
+            ...prev,
+            admissionNumber: p.admissionNumber || prev.admissionNumber,
+            guardianName: p.guardianName || prev.guardianName,
+            guardianPhone: p.guardianPhone || prev.guardianPhone,
+            guardianEmail: p.guardianEmail || prev.guardianEmail,
+            guardianRelationship: p.guardianRelationship || prev.guardianRelationship,
+            classId: p.classId || prev.classId,
+            streamId: p.streamId || prev.streamId,
+          }));
+        }
+      } catch (_) { /* silent */ }
+    } else if (u.role === 'instructor' || u.role === 'tutor') {
+      try {
+        const res = await secureFetch(`/api/sch-admin/instructors/${u._id}/profile`);
+        if (res.ok) {
+          const data = await res.json();
+          const p = data.instructor || {};
+          setEditingInstructorProfile(p);
+          setUserForm((prev) => ({
+            ...prev,
+            isClassTeacher: Boolean(p.isClassTeacher),
+            classTeacherStreamId: p.classTeacher?.streamId || '',
+            departmentId: p.departmentId || prev.departmentId,
+          }));
+        }
+      } catch (_) { /* silent */ }
+    }
   };
 
   const handleSave = async (e) => {
@@ -164,8 +359,41 @@ export default function SchAdminDashboard() {
       let payload = {};
 
       if (modalType === 'user') {
-        url = '/api/sch-admin/users';
-        payload = userForm;
+        url = editingId ? `/api/sch-admin/users/${editingId}` : '/api/sch-admin/users';
+        if (editingId && editingUser?.role === 'student') {
+          payload = {
+            name: userForm.name,
+            email: userForm.email,
+            admissionNumber: userForm.admissionNumber,
+            classId: userForm.classId || null,
+            streamId: userForm.streamId || null,
+            guardianName: userForm.guardianName,
+            guardianPhone: userForm.guardianPhone,
+            guardianEmail: userForm.guardianEmail,
+            guardianRelationship: userForm.guardianRelationship,
+          };
+        } else if (editingId) {
+          payload = {
+            name: userForm.name,
+            email: userForm.email,
+            role: userForm.role,
+            departmentId: userForm.departmentId || null,
+          };
+          // Add class teacher for instructors
+          if (editingUser?.role === 'instructor' || editingUser?.role === 'tutor') {
+            payload.isClassTeacher = userForm.isClassTeacher;
+            payload.classTeacherStreamId = userForm.isClassTeacher ? (userForm.classTeacherStreamId || null) : null;
+          }
+        } else {
+          payload = {
+            name: userForm.name,
+            email: userForm.email,
+            role: userForm.role,
+            classId: userForm.classId,
+            streamId: userForm.streamId,
+            departmentId: userForm.departmentId || null,
+          };
+        }
       } else if (modalType === 'subject') {
         url = editingId ? `/api/sch-admin/academics/subjects/${editingId}` : '/api/sch-admin/academics/subjects';
         payload = subjectForm;
@@ -181,6 +409,9 @@ export default function SchAdminDashboard() {
       } else if (modalType === 'cluster') {
         url = editingId ? `/api/sch-admin/academics/clusters/${editingId}` : '/api/sch-admin/academics/clusters';
         payload = clusterForm;
+      } else if (modalType === 'department') {
+        url = editingId ? `/api/sch-admin/academics/departments/${editingId}` : '/api/sch-admin/academics/departments';
+        payload = departmentForm;
       }
 
       const res = await secureFetch(url, {
@@ -193,12 +424,155 @@ export default function SchAdminDashboard() {
       if (!res.ok) throw new Error(data.message || 'Failed to save.');
       
       setModalOpen(false);
+      setEditingUser(null);
+      setEditingStudentProfile(null);
+      setEditingInstructorProfile(null);
       loadData();
       alert('Saved successfully!');
     } catch (err) {
       setFormError(err.message);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // Add a teaching assignment for the editing instructor
+  const handleAddTeaching = async () => {
+    if (!newTeachingStreamId || !newTeachingSubjectId) {
+      return alert('Select both a stream and a subject.');
+    }
+    setTeachingBusy(true);
+    try {
+      const res = await secureFetch(`/api/sch-admin/instructors/${editingId}/teachings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ streamId: newTeachingStreamId, subjectId: newTeachingSubjectId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to assign.');
+      // Reload instructor profile
+      const pRes = await secureFetch(`/api/sch-admin/instructors/${editingId}/profile`);
+      if (pRes.ok) {
+        const pd = await pRes.json();
+        setEditingInstructorProfile(pd.instructor || null);
+      }
+      setNewTeachingStreamId('');
+      setNewTeachingSubjectId('');
+    } catch (err) {
+      alert(err.message || 'Failed to assign.');
+    } finally {
+      setTeachingBusy(false);
+    }
+  };
+
+  // Remove a teaching assignment
+  const handleRemoveTeaching = async (classSubjectId) => {
+    if (!window.confirm('Remove this teaching assignment?')) return;
+    setTeachingBusy(true);
+    try {
+      const res = await secureFetch(`/api/sch-admin/instructors/${editingId}/teachings/${classSubjectId}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to unassign.');
+      const pRes = await secureFetch(`/api/sch-admin/instructors/${editingId}/profile`);
+      if (pRes.ok) {
+        const pd = await pRes.json();
+        setEditingInstructorProfile(pd.instructor || null);
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to unassign.');
+    } finally {
+      setTeachingBusy(false);
+    }
+  };
+
+  // Add a subject to the editing student (cluster-aware, no classSubjects usage)
+  const handleAddStudentSubject = async () => {
+    if (!newStudentSubjectId) return alert('Select a subject.');
+
+    // Frontend cluster-max guard
+    const studentClassId =
+      userForm.classId ||
+      editingStudentProfile?.classId?._id ||
+      editingStudentProfile?.classId ||
+      '';
+    const classClusters = getClustersForClass(clusters, studentClassId);
+    const cluster = classClusters.find(c =>
+      (c.subjectIds || []).some(s => clusterSubjectId(s) === String(newStudentSubjectId))
+    );
+    if (cluster) {
+      const enrolled = editingStudentProfile?.subjects || [];
+      const count = getSubjectClusterCount(cluster, enrolled);
+      const max = Number(cluster.maxSelections) || 1;
+      if (count >= max) {
+        return alert(`Cannot add more subjects from "${cluster.name}" — maximum ${max} allowed.`);
+      }
+    }
+
+    setSubjectBusy(true);
+    try {
+      const res = await secureFetch(`/api/sch-admin/students/${editingId}/subjects`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ addSubjectId: newStudentSubjectId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to add.');
+      const pRes = await secureFetch(`/api/sch-admin/students/${editingId}/profile`);
+      if (pRes.ok) {
+        const pd = await pRes.json();
+        setEditingStudentProfile(pd.student || null);
+      }
+      setNewStudentSubjectId('');
+    } catch (err) {
+      alert(err.message || 'Failed to add subject.');
+    } finally {
+      setSubjectBusy(false);
+    }
+  };
+
+  // Remove a subject from the editing student (cluster-aware)
+  const handleRemoveStudentSubject = async (subjectId) => {
+    if (!window.confirm('Remove this subject from the student?')) return;
+
+    // Frontend cluster-min guard
+    const studentClassId =
+      userForm.classId ||
+      editingStudentProfile?.classId?._id ||
+      editingStudentProfile?.classId ||
+      '';
+    const classClusters = getClustersForClass(clusters, studentClassId);
+    const cluster = classClusters.find(c =>
+      (c.subjectIds || []).some(s => clusterSubjectId(s) === String(subjectId))
+    );
+    if (cluster) {
+      const enrolled = editingStudentProfile?.subjects || [];
+      const count = getSubjectClusterCount(cluster, enrolled);
+      const min = Number(cluster.minSelections) || 1;
+      if (count - 1 < min) {
+        return alert(`Cannot remove — "${cluster.name}" requires a minimum of ${min} subject${min > 1 ? 's' : ''}.`);
+      }
+    }
+
+    setSubjectBusy(true);
+    try {
+      const res = await secureFetch(`/api/sch-admin/students/${editingId}/subjects`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ removeSubjectId: subjectId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to remove.');
+      const pRes = await secureFetch(`/api/sch-admin/students/${editingId}/profile`);
+      if (pRes.ok) {
+        const pd = await pRes.json();
+        setEditingStudentProfile(pd.student || null);
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to remove subject.');
+    } finally {
+      setSubjectBusy(false);
     }
   };
 
@@ -229,6 +603,53 @@ export default function SchAdminDashboard() {
     } catch { alert('Error deleting user.'); }
   };
 
+  const handleResetPassword = async (studentId, studentName) => {
+    if (!window.confirm(`Re-issue credentials for ${studentName || 'this student'}? Their current password will be invalidated and new credentials will be sent to all available channels.`)) return;
+    try {
+      const res = await secureFetch(`/api/sch-admin/students/${studentId}/reset-password`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to reset password.');
+      const d = data.dispatch || [];
+      const sent = d.filter((x) => x.ok && !x.mocked).length;
+      const mocked = d.filter((x) => x.mocked).length;
+      const failed = d.filter((x) => !x.ok).length;
+      const summary = [sent ? `${sent} sent` : null, mocked ? `${mocked} mocked (dev)` : null, failed ? `${failed} failed` : null].filter(Boolean).join(', ') || 'no channels available';
+      alert(`Credentials re-issued.\n\nUsername: ${data.credentials.loginEmail}\nPassword: ${data.credentials.password}\n\nDelivery: ${summary}\n\nShare these with the student.`);
+      loadData();
+    } catch (err) { alert(err.message || 'Failed to reset password.'); }
+  };
+
+  const openUserProfile = async (u) => {
+    if (u.role === 'student') {
+      setStudentProfileId(u._id);
+      return;
+    }
+    if (u.role === 'instructor' || u.role === 'tutor') {
+      setInstructorProfileId(u._id);
+      return;
+    }
+    setProfileData(u);
+    setProfileOpen(true);
+    setProfileLoading(true);
+    try {
+      const res = await secureFetch(`/api/sch-admin/users/${u._id}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.user) setProfileData(data.user);
+      }
+    } catch (err) {
+      console.warn('Profile enrichment failed:', err);
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
+  const closeUserProfile = () => {
+    setProfileOpen(false);
+    setProfileData(null);
+    setProfileLoading(false);
+  };
+
   const handleDeleteClass = async (classId) => {
     if (!window.confirm('Delete this class? All streams inside it must be deleted first.')) return;
     try {
@@ -247,6 +668,15 @@ export default function SchAdminDashboard() {
     } catch { alert('Error deleting stream.'); }
   };
 
+  const handleDeleteDepartment = async (deptId) => {
+    if (!window.confirm('Delete this department? Staff assigned to it will be unassigned.')) return;
+    try {
+      const res = await secureFetch(`/api/sch-admin/academics/departments/${deptId}`, { method: 'DELETE' });
+      if (res.ok) loadData();
+      else alert((await res.json()).message);
+    } catch { alert('Error deleting department.'); }
+  };
+
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'users', label: 'User Management', icon: Users },
@@ -258,12 +688,46 @@ export default function SchAdminDashboard() {
   ];
 
   const filteredUsers = users.filter(u => {
-    const matchesSearch = u.name.toLowerCase().includes(searchQuery.toLowerCase()) || u.email.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesRole = roleFilter === 'all' || u.role === roleFilter;
-    return matchesSearch && matchesRole;
+    const cat = categorizeUser(u);
+    if (cat !== userCategory) return false;
+    const q = searchQuery.toLowerCase();
+    const matchesSearch = !q
+      || (u.name || '').toLowerCase().includes(q)
+      || (u.email || '').toLowerCase().includes(q);
+    return matchesSearch;
   });
 
+  const categoryCounts = users.reduce((acc, u) => {
+    const cat = categorizeUser(u);
+    acc[cat] = (acc[cat] || 0) + 1;
+    return acc;
+  }, { admin: 0, student: 0, instructor: 0, others: 0 });
+
+  const userCategoryTabs = [
+    { id: 'admin',      label: 'Admin',       icon: ShieldCheck,    count: categoryCounts.admin },
+    { id: 'student',    label: 'Students',    icon: GraduationCap,  count: categoryCounts.student },
+    { id: 'instructor', label: 'Instructors', icon: Users,          count: categoryCounts.instructor },
+    { id: 'others',     label: 'Others',      icon: UserCheck,      count: categoryCounts.others },
+  ];
+
   const modalStreams = streams.filter(s => s.classId?._id === userForm.classId);
+
+  const getDepartmentName = (u) => {
+    if (u.departmentId) {
+      const d = departments.find(dep => String(dep._id) === String(u.departmentId?._id || u.departmentId));
+      if (d) return d.name;
+    }
+    return u.department || '—';
+  };
+
+  // Kept for backwards-compatibility / reference. Not used by student subject logic anymore.
+  const subjectsForStream = (streamId) => {
+    if (!streamId) return [];
+    return classSubjects.filter(cs => {
+      const sid = cs.classStreamId?._id || cs.classStreamId;
+      return String(sid) === String(streamId);
+    });
+  };
 
   return (
     <div className="sa-wrapper">
@@ -271,7 +735,6 @@ export default function SchAdminDashboard() {
 
       {isSidebarOpen && <div className="sa-overlay" onClick={() => setIsSidebarOpen(false)} />}
 
-      {/* Sidebar */}
       <aside className={`sa-sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="sa-brand">
           <div className="sa-logo">S</div>
@@ -297,7 +760,6 @@ export default function SchAdminDashboard() {
         </div>
       </aside>
 
-      {/* Main Content */}
       <main className="sa-main">
         <header className="sa-topbar">
           <div className="sa-topbar-left">
@@ -361,17 +823,43 @@ export default function SchAdminDashboard() {
               <div className="sa-table-header">
                 <div>
                   <h3 className="sa-card-title">User Management</h3>
-                  <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--sa-muted)' }}>Manage staff and students.</p>
+                  <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--sa-muted)' }}>Click a row to view profile · use the pencil to edit · browse by category below</p>
                 </div>
-                <button className="sa-btn primary" onClick={() => openModal('user')}><Plus size={16} /> Create User</button>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button className="sa-btn secondary" onClick={() => setStudentModalOpen(true)}>
+                    <Plus size={16} /> Enroll Student
+                  </button>
+                  <button className="sa-btn primary" onClick={() => openModal('user')}><Plus size={16} /> Create User</button>
+                </div>
+              </div>
+
+              <div className="user-cat-tabs">
+                {userCategoryTabs.map(tab => {
+                  const Icon = tab.icon;
+                  return (
+                    <button
+                      key={tab.id}
+                      className={`user-cat-tab ${userCategory === tab.id ? 'active' : ''}`}
+                      onClick={() => setUserCategory(tab.id)}
+                    >
+                      <Icon size={16} />
+                      {tab.label}
+                      <span className="user-cat-count">{tab.count}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="sa-filters">
-                <div className="sa-search-box"><Search size={16} /><input type="text" placeholder="Search..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} /></div>
-                <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-                  <option value="all">All Roles</option><option value="student">Students</option><option value="instructor">Instructors</option>
-                  <option value="finance">Finance</option><option value="librarian">Librarians</option><option value="academic">Academic</option>
-                </select>
+                <div className="sa-search-box">
+                  <Search size={16} />
+                  <input
+                    type="text"
+                    placeholder={`Search ${userCategoryTabs.find(t => t.id === userCategory)?.label.toLowerCase() || 'users'}...`}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div className="sa-table-wrapper">
@@ -379,17 +867,31 @@ export default function SchAdminDashboard() {
                   <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
                   <tbody>
                     {filteredUsers.map(u => (
-                      <tr key={u._id}>
-                        <td><b>{u.name}</b></td><td>{u.email}</td>
+                      <tr key={u._id} className="sa-row-clickable" onClick={() => openUserProfile(u)}>
                         <td>
+                          <div className="user-cell-with-avatar">
+                            <RowAvatar user={u} />
+                            <b>{u.name}</b>
+                          </div>
+                        </td>
+                        <td>{u.email}</td>
+                        <td onClick={(e) => e.stopPropagation()}>
                           <select className="sa-role-select" value={u.role} onChange={(e) => handleRoleChange(u._id, e.target.value)} disabled={u.email === user.email}>
                             <option value="student">Student</option><option value="instructor">Instructor</option>
                             <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
                           </select>
                         </td>
                         <td><span className={`sa-badge ${u.isActive ? 'success' : 'danger'}`}>{u.isActive ? 'Active' : 'Disabled'}</span></td>
-                        <td>
+                        <td onClick={(e) => e.stopPropagation()}>
                           <div className="sa-actions">
+                            <button className="sa-icon-btn" onClick={() => openEditUser(u)} title="Edit">
+                              <Edit size={16} color="#4f46e5" />
+                            </button>
+                            {u.role === 'student' && (
+                              <button className="sa-icon-btn" onClick={() => handleResetPassword(u._id, u.name)} title="Re-issue Credentials">
+                                <KeyRound size={16} color="#2563eb" />
+                              </button>
+                            )}
                             <button className="sa-icon-btn" onClick={() => handleToggleStatus(u._id)} disabled={u.email === user.email}>
                               {u.isActive ? <UserX size={16} color="#ef4444" /> : <UserCheck size={16} color="#10b981" />}
                             </button>
@@ -400,25 +902,24 @@ export default function SchAdminDashboard() {
                         </td>
                       </tr>
                     ))}
-                    {filteredUsers.length === 0 && <tr><td colSpan="5" className="sa-empty">No users found.</td></tr>}
+                    {filteredUsers.length === 0 && <tr><td colSpan="5" className="sa-empty">No {userCategory === 'student' ? 'students' : userCategory === 'instructor' ? 'instructors' : userCategory === 'admin' ? 'admins' : 'users'} found{searchQuery ? ' matching your search' : ''}.</td></tr>}
                   </tbody>
                 </table>
               </div>
             </div>
           )}
 
-          {/* ACADEMICS TAB */}
+          {/* ACADEMICS */}
           {activeTab === 'academics' && (
             <div className="sa-card">
               <div className="acad-sub-tabs">
-                {['subjects', 'classes', 'streams', 'compulsories', 'clusters'].map(t => (
+                {['subjects', 'classes', 'streams', 'departments', 'compulsories', 'clusters'].map(t => (
                   <button key={t} className={`acad-sub-tab ${acadSubTab === t ? 'active' : ''}`} onClick={() => setAcadSubTab(t)}>
                     {t.charAt(0).toUpperCase() + t.slice(1)}
                   </button>
                 ))}
               </div>
 
-              {/* SUBJECTS */}
               {acadSubTab === 'subjects' && (
                 <div>
                   <div className="sa-table-header">
@@ -442,7 +943,6 @@ export default function SchAdminDashboard() {
                 </div>
               )}
 
-              {/* CLASSES */}
               {acadSubTab === 'classes' && (
                 <div>
                   <div className="sa-table-header">
@@ -467,7 +967,6 @@ export default function SchAdminDashboard() {
                 </div>
               )}
 
-              {/* STREAMS */}
               {acadSubTab === 'streams' && (
                 <div>
                   <div className="sa-table-header">
@@ -491,7 +990,43 @@ export default function SchAdminDashboard() {
                 </div>
               )}
 
-              {/* COMPULSORIES */}
+              {acadSubTab === 'departments' && (
+                <div>
+                  <div className="sa-table-header">
+                    <div>
+                      <h3 className="sa-card-title">Departments</h3>
+                      <p style={{ fontSize: '13px', color: 'var(--sa-muted)', marginTop: '4px' }}>Categories for staff (e.g. Humanities, Sciences, Languages).</p>
+                    </div>
+                    <button className="sa-btn primary" onClick={() => openModal('department')}><Plus size={16} /> Add Department</button>
+                  </div>
+                  <table className="sa-table">
+                    <thead><tr><th>Name</th><th>Description</th><th>Staff</th><th>Actions</th></tr></thead>
+                    <tbody>
+                      {departments.map(d => {
+                        const staffCount = users.filter(u => {
+                          const id = u.departmentId?._id || u.departmentId;
+                          return String(id) === String(d._id);
+                        }).length;
+                        return (
+                          <tr key={d._id}>
+                            <td><b>{d.name}</b></td>
+                            <td>{d.description || '—'}</td>
+                            <td>{staffCount}</td>
+                            <td>
+                              <div className="sa-actions">
+                                <button className="sa-icon-btn" onClick={() => openModal('department', d)} title="Edit"><Edit size={16} color="#4f46e5" /></button>
+                                <button className="sa-icon-btn" onClick={() => handleDeleteDepartment(d._id)} title="Delete"><Trash2 size={16} color="#ef4444" /></button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {departments.length === 0 && <tr><td colSpan="4" className="sa-empty">No departments created yet.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               {acadSubTab === 'compulsories' && (
                 <div>
                   <div className="sa-table-header">
@@ -513,7 +1048,6 @@ export default function SchAdminDashboard() {
                 </div>
               )}
 
-              {/* CLUSTERS */}
               {acadSubTab === 'clusters' && (
                 <div>
                   <div className="sa-table-header">
@@ -545,7 +1079,6 @@ export default function SchAdminDashboard() {
             </div>
           )}
 
-          {/* PLACEHOLDER TABS */}
           {['finance', 'library', 'announcements', 'settings'].includes(activeTab) && (
             <div className="sa-card"><div className="sa-empty" style={{ minHeight: '300px' }}>
               <ShieldCheck size={48} style={{ color: 'var(--sa-primary)' }} />
@@ -558,10 +1091,10 @@ export default function SchAdminDashboard() {
       {/* CREATE / EDIT MODALS */}
       {modalOpen && (
         <div className="sa-modal-backdrop">
-          <form className="sa-modal" onSubmit={handleSave}>
+          <form className="sa-modal sa-modal-tall" onSubmit={handleSave}>
             <div className="sa-modal-header">
-              <h2>{editingId ? 'Edit' : 'Create'} {modalType === 'compulsory' ? 'Compulsories' : modalType}</h2>
-              <button type="button" onClick={() => setModalOpen(false)} className="sa-icon-btn"><X size={20} /></button>
+              <h2>{editingId ? 'Edit' : 'Create'} {modalType === 'compulsory' ? 'Compulsories' : modalType === 'department' ? 'Department' : modalType}</h2>
+              <button type="button" onClick={() => { setModalOpen(false); setEditingUser(null); setEditingStudentProfile(null); setEditingInstructorProfile(null); }} className="sa-icon-btn"><X size={20} /></button>
             </div>
             
             {formError && <div className="sa-alert">{formError}</div>}
@@ -570,32 +1103,448 @@ export default function SchAdminDashboard() {
               <>
                 <div className="sa-form-group"><label>Full Name</label><input type="text" required value={userForm.name} onChange={e => setUserForm({ ...userForm, name: e.target.value })} /></div>
                 <div className="sa-form-group"><label>Email</label><input type="email" required value={userForm.email} onChange={e => setUserForm({ ...userForm, email: e.target.value })} /></div>
-                <div className="sa-form-group">
-                  <label>Role</label>
-                  <select value={userForm.role} onChange={e => setUserForm({ ...userForm, role: e.target.value, classId: '', streamId: '' })}>
-                    <option value="student">Student</option><option value="instructor">Instructor</option>
-                    <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
-                  </select>
-                </div>
-                {userForm.role === 'student' && (
+
+                {!editingId && (
+                  <div className="sa-form-group">
+                    <label>Role</label>
+                    <select value={userForm.role} onChange={e => setUserForm({ ...userForm, role: e.target.value, classId: '', streamId: '', departmentId: '' })}>
+                      <option value="student">Student</option><option value="instructor">Instructor</option>
+                      <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
+                    </select>
+                  </div>
+                )}
+
+                {/* ===== STUDENT FIELDS ===== */}
+                {(userForm.role === 'student' || editingUser?.role === 'student') && (
                   <>
-                    <div className="sa-form-group">
-                      <label>Class</label>
-                      <select required value={userForm.classId} onChange={e => setUserForm({ ...userForm, classId: e.target.value, streamId: '' })}>
-                        <option value="">-- Select --</option>
-                        {classes.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
-                      </select>
-                    </div>
-                    <div className="sa-form-group">
-                      <label>Stream</label>
-                      <select required value={userForm.streamId} onChange={e => setUserForm({ ...userForm, streamId: e.target.value })} disabled={!userForm.classId}>
-                        <option value="">-- Select --</option>
-                        {modalStreams.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
-                      </select>
-                    </div>
+                    {!editingId && (
+                      <>
+                        <div className="sa-form-group">
+                          <label>Class</label>
+                          <select required value={userForm.classId} onChange={e => setUserForm({ ...userForm, classId: e.target.value, streamId: '' })}>
+                            <option value="">-- Select --</option>
+                            {classes.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+                          </select>
+                        </div>
+                        <div className="sa-form-group">
+                          <label>Stream</label>
+                          <select required value={userForm.streamId} onChange={e => setUserForm({ ...userForm, streamId: e.target.value })} disabled={!userForm.classId}>
+                            <option value="">-- Select --</option>
+                            {modalStreams.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
+                          </select>
+                        </div>
+                      </>
+                    )}
+
+                    {editingId && (
+                      <>
+                        <div className="sa-form-group"><label>Admission Number</label><input type="text" value={userForm.admissionNumber} onChange={e => setUserForm({ ...userForm, admissionNumber: e.target.value })} /></div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div className="sa-form-group">
+                            <label>Class</label>
+                            <select value={userForm.classId} onChange={e => setUserForm({ ...userForm, classId: e.target.value, streamId: '' })}>
+                              <option value="">-- Select --</option>
+                              {classes.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+                            </select>
+                          </div>
+                          <div className="sa-form-group">
+                            <label>Stream</label>
+                            <select value={userForm.streamId} onChange={e => setUserForm({ ...userForm, streamId: e.target.value })} disabled={!userForm.classId}>
+                              <option value="">-- Select --</option>
+                              {modalStreams.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="sa-form-group"><label>Guardian Name</label><input type="text" value={userForm.guardianName} onChange={e => setUserForm({ ...userForm, guardianName: e.target.value })} /></div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div className="sa-form-group"><label>Guardian Phone</label><input type="tel" value={userForm.guardianPhone} onChange={e => setUserForm({ ...userForm, guardianPhone: e.target.value })} /></div>
+                          <div className="sa-form-group"><label>Relationship</label><input type="text" value={userForm.guardianRelationship} onChange={e => setUserForm({ ...userForm, guardianRelationship: e.target.value })} /></div>
+                        </div>
+                        <div className="sa-form-group"><label>Guardian Email</label><input type="email" value={userForm.guardianEmail} onChange={e => setUserForm({ ...userForm, guardianEmail: e.target.value })} /></div>
+                      </>
+                    )}
+
+                    {/* ===== SUBJECTS (student only, edit mode) =====
+                        - Compulsory subjects always shown first (from master isCompulsory).
+                        - Then groups by cluster (with min/max visible).
+                        - Then unclustered optional subjects.
+                        - Add dropdown: cluster-based optgroups, compulsory excluded. */}
+                    {editingId && editingStudentProfile && (() => {
+                      const studentClassId =
+                        userForm.classId ||
+                        editingStudentProfile?.classId?._id ||
+                        editingStudentProfile?.classId ||
+                        '';
+                      const classClusters = getClustersForClass(clusters, studentClassId);
+                      const enrolled = editingStudentProfile.subjects || [];
+                      const enrolledNames = new Set(enrolled.map(e => (e.name || '').toLowerCase()));
+                      const compulsoryMaster = (subjects || []).filter(s => s.isCompulsory);
+                      const compulsoryNames = new Set(compulsoryMaster.map(s => (s.name || '').toLowerCase()));
+
+                      // Build cluster → enrolled map
+                      const enrolledByCluster = new Map();
+                      const unclusteredEnrolled = [];
+                      enrolled.forEach((sub) => {
+                        const subId = String(sub.subjectId || sub.classSubjectId || '');
+                        const subName = (sub.name || '').toLowerCase();
+                        if (compulsoryNames.has(subName)) return; // displayed above
+                        const matchedCluster = classClusters.find(c =>
+                          (c.subjectIds || []).some(s =>
+                            clusterSubjectId(s) === subId ||
+                            clusterSubjectName(s).toLowerCase() === subName
+                          )
+                        );
+                        if (matchedCluster) {
+                          const key = String(matchedCluster._id);
+                          if (!enrolledByCluster.has(key)) enrolledByCluster.set(key, []);
+                          enrolledByCluster.get(key).push(sub);
+                        } else {
+                          unclusteredEnrolled.push(sub);
+                        }
+                      });
+
+                      // Build subjects that are in any cluster (to exclude from "Other")
+                      const clusterSubjectIdsSet = new Set();
+                      const clusterSubjectNamesSet = new Set();
+                      classClusters.forEach(c => {
+                        (c.subjectIds || []).forEach(s => {
+                          const id = clusterSubjectId(s);
+                          if (id) clusterSubjectIdsSet.add(id);
+                          const name = clusterSubjectName(s).toLowerCase();
+                          if (name) clusterSubjectNamesSet.add(name);
+                        });
+                      });
+
+                      return (
+                        <div className="sa-section-box">
+                          <div className="sa-section-title">
+                            <BookMarked size={14} /> Enrolled Subjects
+                          </div>
+
+                          <div className="sa-subject-list">
+                            {/* ---- Compulsory (from master) ---- */}
+                            {compulsoryMaster.length > 0 && (
+                              <div className="sa-cluster-group">
+                                <div className="sa-cluster-header">
+                                  <span>Compulsory (all students)</span>
+                                </div>
+                                {compulsoryMaster.map(s => (
+                                  <div className="sa-subject-row" key={`comp-${s._id}`}>
+                                    <div className="sa-subject-info">
+                                      <b>{s.name}</b>
+                                      {s.code && <span className="sa-subject-code">{s.code}</span>}
+                                      <span className="sa-subject-badge mandatory">Mandatory</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* ---- Cluster groups ---- */}
+                            {classClusters.map(cluster => {
+                              const cEnrolled = enrolledByCluster.get(String(cluster._id)) || [];
+                              const count = cEnrolled.length;
+                              const min = Number(cluster.minSelections) || 1;
+                              const max = Number(cluster.maxSelections) || 1;
+                              const canRemove = count > min;
+                              return (
+                                <div className="sa-cluster-group" key={`cluster-${cluster._id}`}>
+                                  <div className="sa-cluster-header">
+                                    <span>{cluster.name}</span>
+                                    <span className={`sa-cluster-count ${getClusterBadgeClass(count, min, max)}`}>
+                                      {count}/{max} (min {min})
+                                    </span>
+                                  </div>
+                                  {cEnrolled.length === 0 ? (
+                                    <p className="sa-subject-empty">No subjects chosen from this cluster yet.</p>
+                                  ) : (
+                                    cEnrolled.map((sub, idx) => {
+                                      const subId = sub.subjectId || sub.classSubjectId;
+                                      return (
+                                        <div className="sa-subject-row" key={`cl-${cluster._id}-${idx}`}>
+                                          <div className="sa-subject-info">
+                                            <b>{sub.name}</b>
+                                            {sub.code && <span className="sa-subject-code">{sub.code}</span>}
+                                            <span className="sa-subject-badge optional">{cluster.name}</span>
+                                          </div>
+                                          {canRemove && subId && (
+                                            <button
+                                              type="button"
+                                              className="sa-subject-remove"
+                                              onClick={() => handleRemoveStudentSubject(subId)}
+                                              disabled={subjectBusy}
+                                              title="Remove subject"
+                                            >
+                                              <X size={14} />
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            {/* ---- Unclustered optional ---- */}
+                            {unclusteredEnrolled.length > 0 && (
+                              <div className="sa-cluster-group">
+                                <div className="sa-cluster-header">
+                                  <span>Other Subjects</span>
+                                </div>
+                                {unclusteredEnrolled.map((sub, idx) => {
+                                  const subId = sub.subjectId || sub.classSubjectId;
+                                  return (
+                                    <div className="sa-subject-row" key={`other-${idx}`}>
+                                      <div className="sa-subject-info">
+                                        <b>{sub.name}</b>
+                                        {sub.code && <span className="sa-subject-code">{sub.code}</span>}
+                                        <span className="sa-subject-badge optional">Optional</span>
+                                      </div>
+                                      {subId && (
+                                        <button
+                                          type="button"
+                                          className="sa-subject-remove"
+                                          onClick={() => handleRemoveStudentSubject(subId)}
+                                          disabled={subjectBusy}
+                                        >
+                                          <X size={14} />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Empty overall */}
+                            {compulsoryMaster.length === 0
+                              && classClusters.every(c => (enrolledByCluster.get(String(c._id)) || []).length === 0)
+                              && unclusteredEnrolled.length === 0 && (
+                                <p className="sa-subject-empty">No subjects enrolled yet.</p>
+                              )}
+                          </div>
+
+                          {/* ---- Add dropdown (grouped by cluster) ---- */}
+                          <div className="sa-subject-add">
+                            <label>Add a subject</label>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                              <select
+                                value={newStudentSubjectId}
+                                onChange={(e) => setNewStudentSubjectId(e.target.value)}
+                                style={{ flex: 1 }}
+                              >
+                                <option value="">— Select subject —</option>
+
+                                {/* Clusters that still have room */}
+                                {classClusters.map(cluster => {
+                                  const cEnrolled = enrolledByCluster.get(String(cluster._id)) || [];
+                                  const count = cEnrolled.length;
+                                  const max = Number(cluster.maxSelections) || 1;
+                                  if (count >= max) return null;
+
+                                  const available = (cluster.subjectIds || []).filter(s => {
+                                    const sid = clusterSubjectId(s);
+                                    const name = clusterSubjectName(s).toLowerCase();
+                                    if (compulsoryNames.has(name)) return false;
+                                    return !enrolled.some(e =>
+                                      String(e.subjectId || e.classSubjectId || '') === sid ||
+                                      (e.name || '').toLowerCase() === name
+                                    );
+                                  });
+                                  if (available.length === 0) return null;
+
+                                  return (
+                                    <optgroup key={`og-${cluster._id}`} label={`${cluster.name} (${count}/${max} chosen)`}>
+                                      {available.map(s => {
+                                        const sid = clusterSubjectId(s);
+                                        const nm = clusterSubjectName(s);
+                                        const code = typeof s === 'object' && s !== null ? (s.code || '') : '';
+                                        return (
+                                          <option key={sid || nm} value={sid}>
+                                            {nm}{code ? ` — ${code}` : ''}
+                                          </option>
+                                        );
+                                      })}
+                                    </optgroup>
+                                  );
+                                })}
+
+                                {/* Unclustered optional subjects */}
+                                {(() => {
+                                  const available = (subjects || []).filter(s => {
+                                    if (s.isCompulsory) return false;
+                                    const sid = String(s._id);
+                                    const name = (s.name || '').toLowerCase();
+                                    if (clusterSubjectIdsSet.has(sid)) return false;
+                                    if (clusterSubjectNamesSet.has(name)) return false;
+                                    return !enrolled.some(e =>
+                                      String(e.subjectId || e.classSubjectId || '') === sid ||
+                                      (e.name || '').toLowerCase() === name
+                                    );
+                                  });
+                                  if (available.length === 0) return null;
+                                  return (
+                                    <optgroup label="Other Subjects">
+                                      {available.map(s => (
+                                        <option key={s._id} value={s._id}>
+                                          {s.name}{s.code ? ` — ${s.code}` : ''}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  );
+                                })()}
+                              </select>
+                              <button
+                                type="button"
+                                className="sa-btn primary"
+                                onClick={handleAddStudentSubject}
+                                disabled={subjectBusy || !newStudentSubjectId}
+                              >
+                                {subjectBusy ? '…' : 'Add'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {!editingId && <p className="sa-form-note"><AlertCircle size={14} /> For a full enrollment with guardian, medical, and photo, use "Enroll Student" instead.</p>}
                   </>
                 )}
-                <p className="sa-form-note"><AlertCircle size={14} /> User will receive an email with login credentials.</p>
+
+                {/* ===== INSTRUCTOR FIELDS ===== */}
+                {(userForm.role === 'instructor' || userForm.role === 'tutor' || editingUser?.role === 'instructor' || editingUser?.role === 'tutor') && (
+                  <>
+                    <div className="sa-form-group">
+                      <label>Department</label>
+                      <select value={userForm.departmentId || ''} onChange={e => setUserForm({ ...userForm, departmentId: e.target.value })}>
+                        <option value="">— Unassigned —</option>
+                        {departments.map(d => <option key={d._id} value={d._id}>{d.name}</option>)}
+                      </select>
+                    </div>
+
+                    {editingId && (
+                      <div className="sa-section-box">
+                        <div className="sa-section-title">
+                          <Users size={14} /> Class Teacher Role
+                        </div>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 8 }}>
+                          <input
+                            type="checkbox"
+                            checked={!!userForm.isClassTeacher}
+                            onChange={e => setUserForm({ ...userForm, isClassTeacher: e.target.checked, classTeacherStreamId: e.target.checked ? userForm.classTeacherStreamId : '' })}
+                          />
+                          Assign as class teacher
+                        </label>
+                        {userForm.isClassTeacher && (
+                          <div className="sa-form-group" style={{ marginTop: 8 }}>
+                            <label>Class + Stream</label>
+                            <select
+                              value={userForm.classTeacherStreamId || ''}
+                              onChange={e => setUserForm({ ...userForm, classTeacherStreamId: e.target.value })}
+                            >
+                              <option value="">— Select Class + Stream —</option>
+                              {streams.map(s => (
+                                <option key={s._id} value={s._id}>
+                                  {s.classId?.name} {s.name}
+                                </option>
+                              ))}
+                            </select>
+                            <p style={{ fontSize: 11, color: 'var(--sa-muted)', marginTop: 6 }}>
+                              Grants this instructor permission to mark daily attendance for all students in this class+stream.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {editingId && editingInstructorProfile && (
+                      <div className="sa-section-box">
+                        <div className="sa-section-title">
+                          <BookMarked size={14} /> Teaching Assignments
+                        </div>
+                        <div className="sa-subject-list">
+                          {(editingInstructorProfile.teachings || []).length === 0 ? (
+                            <p className="sa-subject-empty">No teaching assignments yet.</p>
+                          ) : (
+                            editingInstructorProfile.teachings.map((t) => (
+                              <div className="sa-subject-row" key={t.classSubjectId}>
+                                <div className="sa-subject-info">
+                                  <b>{t.subjectName}</b>
+                                  {t.subjectCode && <span className="sa-subject-code">{t.subjectCode}</span>}
+                                  <span className="sa-subject-context">{t.className} {t.streamName}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="sa-subject-remove"
+                                  onClick={() => handleRemoveTeaching(t.classSubjectId)}
+                                  disabled={teachingBusy}
+                                  title="Unassign"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        <div className="sa-subject-add">
+                          <label>Assign a new subject</label>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <select
+                              value={newTeachingStreamId}
+                              onChange={(e) => { setNewTeachingStreamId(e.target.value); setNewTeachingSubjectId(''); }}
+                              style={{ flex: 1, minWidth: 150 }}
+                            >
+                              <option value="">— Stream —</option>
+                              {streams.map(s => (
+                                <option key={s._id} value={s._id}>{s.classId?.name} {s.name}</option>
+                              ))}
+                            </select>
+                            <select
+                              value={newTeachingSubjectId}
+                              onChange={(e) => setNewTeachingSubjectId(e.target.value)}
+                              disabled={!newTeachingStreamId}
+                              style={{ flex: 1, minWidth: 150 }}
+                            >
+                              <option value="">— Subject —</option>
+                              {subjects.map(s => (
+                                <option key={s._id} value={s._id}>
+                                  {s.name}{s.code ? ` (${s.code})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="sa-btn primary"
+                              onClick={handleAddTeaching}
+                              disabled={teachingBusy || !newTeachingStreamId || !newTeachingSubjectId}
+                            >
+                              {teachingBusy ? '…' : 'Assign'}
+                            </button>
+                          </div>
+                          <p style={{ fontSize: 11, color: 'var(--sa-muted)', marginTop: 6 }}>
+                            One instructor can teach multiple classes — repeat the assignment above to add more.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* ===== OTHER ROLES (finance, librarian, academic) ===== */}
+                {userForm.role !== 'student' && userForm.role !== 'instructor' && userForm.role !== 'tutor'
+                  && editingUser?.role !== 'student' && editingUser?.role !== 'instructor' && editingUser?.role !== 'tutor' && (
+                  <div className="sa-form-group">
+                    <label>Department</label>
+                    <select value={userForm.departmentId || ''} onChange={e => setUserForm({ ...userForm, departmentId: e.target.value })}>
+                      <option value="">— Unassigned —</option>
+                      {departments.map(d => <option key={d._id} value={d._id}>{d.name}</option>)}
+                    </select>
+                  </div>
+                )}
+
+                {!editingId && <p className="sa-form-note"><AlertCircle size={14} /> User will receive an email with login credentials.</p>}
               </>
             )}
 
@@ -620,6 +1569,13 @@ export default function SchAdminDashboard() {
                   </select>
                 </div>
                 <div className="sa-form-group"><label>Stream Name</label><input type="text" required value={streamForm.name} onChange={e => setStreamForm({...streamForm, name: e.target.value})} placeholder="e.g. East" /></div>
+              </>
+            )}
+
+            {modalType === 'department' && (
+              <>
+                <div className="sa-form-group"><label>Department Name</label><input type="text" required value={departmentForm.name} onChange={e => setDepartmentForm({...departmentForm, name: e.target.value})} placeholder="e.g. Humanities" /></div>
+                <div className="sa-form-group"><label>Description (optional)</label><input type="text" value={departmentForm.description} onChange={e => setDepartmentForm({...departmentForm, description: e.target.value})} placeholder="Brief description" /></div>
               </>
             )}
 
@@ -657,19 +1613,94 @@ export default function SchAdminDashboard() {
             )}
 
             <div className="sa-modal-footer" style={{ marginTop: '24px' }}>
-              <button type="button" className="sa-btn secondary" onClick={() => setModalOpen(false)}>Cancel</button>
+              <button type="button" className="sa-btn secondary" onClick={() => { setModalOpen(false); setEditingUser(null); setEditingStudentProfile(null); setEditingInstructorProfile(null); }}>Cancel</button>
               <button type="submit" className="sa-btn primary" disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Save'}</button>
             </div>
           </form>
+        </div>
+      )}
+
+      <StudentCreateModal
+        open={studentModalOpen}
+        onClose={() => setStudentModalOpen(false)}
+        onSuccess={() => loadData()}
+        classes={classes}
+        streams={streams}
+      />
+
+      {studentProfileId && (
+        <div className="sa-student-profile-overlay">
+          <StudentProfile
+            studentId={studentProfileId}
+            onBack={() => setStudentProfileId(null)}
+            onClose={() => setStudentProfileId(null)}
+          />
+        </div>
+      )}
+
+      {instructorProfileId && (
+        <div className="sa-student-profile-overlay">
+          <InstructorProfile
+            instructorId={instructorProfileId}
+            onBack={() => setInstructorProfileId(null)}
+            onClose={() => setInstructorProfileId(null)}
+          />
+        </div>
+      )}
+
+      {profileOpen && (
+        <div className="sa-modal-backdrop" onClick={closeUserProfile}>
+          <div className="sa-modal sa-modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="sa-modal-header">
+              <h2>User Profile{profileLoading ? ' · Loading…' : ''}</h2>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {profileData && (
+                  <button type="button" className="sa-btn secondary" style={{ fontSize: 12, padding: '6px 12px' }} onClick={() => { closeUserProfile(); openEditUser(profileData); }}>
+                    <Edit size={13} /> Edit
+                  </button>
+                )}
+                <button type="button" className="sa-icon-btn" onClick={closeUserProfile}><X size={20} /></button>
+              </div>
+            </div>
+
+            {!profileData ? (
+              <div className="sa-empty">Could not load profile.</div>
+            ) : (
+              <>
+                <div className="up-header">
+                  <div className="up-avatar">
+                    {profileData.photoUrl || profileData.avatar ? (
+                      <img src={profileData.photoUrl || profileData.avatar} alt="" />
+                    ) : (
+                      (profileData.name || 'U').charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  <div className="up-identity">
+                    <h3>{profileData.name || 'Unknown User'}</h3>
+                    <p>{profileData.email}</p>
+                    <span className="up-role-badge">{profileData.role}</span>
+                  </div>
+                </div>
+
+                <div className="up-section">
+                  <div className="up-section-title">Basic Information</div>
+                  <div className="up-grid">
+                    {profileData.role !== 'student' && (
+                      <div className="up-row"><span className="up-row-label">Department</span><span className="up-row-value">{getDepartmentName(profileData)}</span></div>
+                    )}
+                    <div className="up-row"><span className="up-row-label">Status</span><span className="up-row-value">{profileData.isActive ? 'Active' : 'Disabled'}{profileData.isVerified ? ' · Verified' : ' · Unverified'}</span></div>
+                    <div className="up-row"><span className="up-row-label">Account Created</span><span className="up-row-value">{fmtDate(profileData.createdAt)}</span></div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-// =========================================================
-// STYLES (Unchanged)
-// =========================================================
 const css = `
   :root {
     --sa-bg: #f8fafc; --sa-surface: #ffffff; --sa-text: #0f172a; --sa-muted: #64748b;
@@ -762,6 +1793,7 @@ const css = `
 
   .sa-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 100; padding: 20px; }
   .sa-modal { background: var(--sa-surface); border-radius: 16px; padding: 32px; width: 100%; max-width: 450px; }
+  .sa-modal.sa-modal-tall { max-height: calc(100vh - 40px); overflow-y: auto; }
   .sa-modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
   .sa-modal-header h2 { font-size: 20px; font-weight: 800; margin: 0; }
   .sa-form-group { margin-bottom: 16px; }
@@ -777,4 +1809,81 @@ const css = `
   .acad-sub-tabs { display: flex; gap: 8px; margin-bottom: 24px; border-bottom: 1px solid var(--sa-border); padding-bottom: 12px; flex-wrap: wrap; }
   .acad-sub-tab { padding: 8px 16px; border-radius: 8px; border: none; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--sa-muted); }
   .acad-sub-tab.active { background: var(--sa-primary); color: #fff; }
+
+  .user-cat-tabs { display: flex; gap: 8px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--sa-border); flex-wrap: wrap; }
+  .user-cat-tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--sa-border); background: var(--sa-surface); cursor: pointer; font-size: 13px; font-weight: 600; color: var(--sa-text); transition: all 0.15s ease; }
+  .user-cat-tab:hover { background: var(--sa-bg); border-color: var(--sa-primary); }
+  .user-cat-tab.active { background: var(--sa-primary); color: #fff; border-color: var(--sa-primary); }
+  .user-cat-count { padding: 2px 8px; border-radius: 999px; background: var(--sa-bg); color: var(--sa-muted); font-size: 11px; font-weight: 700; min-width: 22px; text-align: center; }
+  .user-cat-tab.active .user-cat-count { background: rgba(255,255,255,0.25); color: #fff; }
+
+  .sa-table tr.sa-row-clickable { cursor: pointer; transition: background 0.12s ease; }
+  .sa-table tr.sa-row-clickable:hover { background: var(--sa-bg); }
+
+  .user-cell-with-avatar { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+  .row-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--sa-primary); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 12px; overflow: hidden; flex-shrink: 0; }
+  .row-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+  .sa-modal.sa-modal-wide { max-width: 640px; max-height: calc(100vh - 40px); overflow-y: auto; }
+  .up-header { display: flex; gap: 16px; align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--sa-border); margin-bottom: 20px; }
+  .up-avatar { width: 64px; height: 64px; border-radius: 16px; background: var(--sa-primary); color: #fff; display: grid; place-items: center; font-size: 24px; font-weight: 800; overflow: hidden; flex-shrink: 0; }
+  .up-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .up-identity { display: grid; gap: 4px; min-width: 0; }
+  .up-identity h3 { margin: 0; font-size: 18px; font-weight: 800; color: var(--sa-text); overflow: hidden; text-overflow: ellipsis; }
+  .up-identity p { margin: 0; font-size: 12px; color: var(--sa-muted); word-break: break-all; }
+  .up-role-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--sa-primary); color: #fff; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px; justify-self: start; }
+  .up-section { margin-bottom: 20px; }
+  .up-section-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sa-muted); margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--sa-border); }
+  .up-grid { display: grid; gap: 4px; }
+  .up-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 12px; border-bottom: 1px dashed var(--sa-border); }
+  .up-row:last-child { border-bottom: none; }
+  .up-row-label { color: var(--sa-muted); font-weight: 600; flex-shrink: 0; }
+  .up-row-value { color: var(--sa-text); font-weight: 600; text-align: right; word-break: break-word; }
+
+  .sa-student-profile-overlay {
+    position: fixed; inset: 0; z-index: 150;
+    background: var(--sa-bg); color: var(--sa-text);
+    overflow-y: auto;
+  }
+
+  /* Section box for edit modal */
+  .sa-section-box { background: var(--sa-bg); border: 1px solid var(--sa-border); border-radius: 12px; padding: 14px; margin-bottom: 16px; }
+  .sa-section-title { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--sa-text); margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--sa-border); }
+  .sa-subject-list { display: grid; gap: 6px; margin-bottom: 12px; }
+  .sa-subject-empty { font-size: 12px; color: var(--sa-muted); font-style: italic; margin: 0; }
+  .sa-subject-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--sa-surface); border: 1px solid var(--sa-border); border-radius: 8px; font-size: 12px; }
+  .sa-subject-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; }
+  .sa-subject-info b { color: var(--sa-text); font-weight: 700; }
+  .sa-subject-code { font-size: 10px; font-weight: 800; color: var(--sa-muted); background: var(--sa-bg); padding: 2px 6px; border-radius: 999px; letter-spacing: .04em; }
+  .sa-subject-badge { font-size: 9px; font-weight: 800; padding: 2px 7px; border-radius: 999px; text-transform: uppercase; }
+  .sa-subject-badge.mandatory { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+  .sa-subject-badge.optional { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+  .dark .sa-subject-badge.mandatory { background: #1e3a8a; color: #93c5fd; border-color: #1d4ed8; }
+  .dark .sa-subject-badge.optional { background: #064e3b; color: #34d399; border-color: #047857; }
+  .sa-subject-context { font-size: 10px; color: var(--sa-muted); font-weight: 600; }
+  .sa-subject-remove { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--sa-border); background: var(--sa-surface); color: var(--sa-danger); cursor: pointer; display: grid; place-items: center; flex-shrink: 0; }
+  .sa-subject-remove:hover:not(:disabled) { background: #fef2f2; border-color: var(--sa-danger); }
+  .sa-subject-remove:disabled { opacity: .5; cursor: not-allowed; }
+  .sa-subject-add { display: grid; gap: 6px; margin-top: 8px; padding-top: 12px; border-top: 1px dashed var(--sa-border); }
+  .sa-subject-add label { font-size: 11px; font-weight: 700; color: var(--sa-muted); text-transform: uppercase; letter-spacing: .04em; }
+  .sa-subject-add select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--sa-border); background: var(--sa-surface); color: var(--sa-text); font-size: 13px; outline: none; }
+
+  /* NEW: cluster grouping */
+  .sa-cluster-group { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--sa-border); }
+  .sa-cluster-group:last-child { border-bottom: none; padding-bottom: 0; margin-bottom: 6px; }
+  .sa-cluster-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: var(--sa-bg); border-radius: 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--sa-muted); margin-bottom: 6px; }
+  .sa-cluster-header span:first-child { color: var(--sa-text); }
+  .sa-cluster-count { font-size: 10px; padding: 2px 8px; border-radius: 999px; font-weight: 800; white-space: nowrap; }
+  .sa-cluster-count.ok { background: #dbeafe; color: #1e40af; }
+  .sa-cluster-count.under { background: #fef3c7; color: #92400e; }
+  .sa-cluster-count.full { background: #d1fae5; color: #065f46; }
+  .dark .sa-cluster-count.ok { background: #1e3a8a; color: #93c5fd; }
+  .dark .sa-cluster-count.under { background: #78350f; color: #fbbf24; }
+  .dark .sa-cluster-count.full { background: #064e3b; color: #34d399; }
+
+  @media (max-width: 560px) {
+    .sa-modal.sa-modal-wide { padding: 20px; }
+    .up-header { flex-direction: column; text-align: center; }
+    .up-role-badge { justify-self: center; }
+  }
 `;

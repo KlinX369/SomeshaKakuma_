@@ -49,6 +49,10 @@ function sanitizeUser(user) {
     avatar: user.avatar || '',
     isVerified: Boolean(user.isVerified),
     isActive: Boolean(user.isActive),
+    // NEW: enrollment + placement (needed by frontend gate and dashboards)
+    hasCompletedEnrollment: Boolean(user.hasCompletedEnrollment),
+    classId: user.classId ? String(user.classId) : null,
+    streamId: user.streamId ? String(user.streamId) : null,
   };
 }
 exports.sanitizeUser = sanitizeUser;
@@ -203,6 +207,34 @@ exports.loginStaff = async (req, res) => {
       }
       await user.save();
       return res.status(401).json({ message: 'Invalid credentials.' });
+    }
+
+    // ── NEW: students authenticate with username + password only (no OTP) ──
+    // Auto-generated student usernames aren't deliverable email addresses,
+    // so OTP-by-email cannot work for them. Skip OTP for the student role.
+    if (user.role === 'student') {
+      const now = new Date();
+      user.lastLoginAt = now;
+      user.lastVisitAt = now;
+      user.lastSeenAt = now;
+      user.loginCount = Number(user.loginCount || 0) + 1;
+      if (!user.firstSeenAt) user.firstSeenAt = now;
+      user.failedLoginAttempts = 0;
+      user.lockUntil = null;
+      user.sessionVersion = Number(user.sessionVersion || 0) + 1;
+      await user.save();
+
+      const token = jwt.sign(
+        { id: String(user._id), role: user.role, sv: user.sessionVersion },
+        process.env.JWT_SECRET,
+        { expiresIn: '24h' }
+      );
+
+      return res.status(200).json({
+        message: 'Authentication successful.',
+        token,
+        user: sanitizeUser(user),
+      });
     }
 
     const limit = checkOtpDailyLimit(user);
