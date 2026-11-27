@@ -60,7 +60,7 @@ export default function NotificationBell({ onNavigate }) {
         setUnread((c) => Math.max(0, c - 1));
       } catch (_) { /* silent */ }
     }
-    if (onNavigate && n.link) onNavigate(n.link);
+    if (onNavigate) onNavigate(n.link || '', n);
     setOpen(false);
   };
 

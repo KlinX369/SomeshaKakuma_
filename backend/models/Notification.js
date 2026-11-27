@@ -17,6 +17,8 @@ const notificationSchema = new mongoose.Schema({
       'topic_published',
       'assignment_submitted',
       'assignment_graded',
+      'org_announcement',      // NEW
+      'school_announcement',   // NEW
     ],
     required: true,
     index: true,

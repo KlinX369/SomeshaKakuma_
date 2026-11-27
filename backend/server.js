@@ -20,17 +20,20 @@ const { rateLimit } = require('express-rate-limit');
 const authRoutes = require('./routes/authRoutes');
 const librarianRoutes = require('./routes/librarianRoutes');
 const schAdminRoutes = require('./routes/schAdminRoutes');
+const schAdminAnnouncementsRoutes = require('./routes/schAdminAnnouncementsRoutes');
 const schAdminAcademicsRoutes = require('./routes/schAdminAcademicsRoutes'); 
 const orgAdminRoutes = require('./routes/orgAdminRoutes');
 const financeRoutes = require('./routes/financeRoutes');
 const academicRoutes = require('./routes/academicRoutes');
 const instructorRoutes = require('./routes/instructorRoutes'); 
-const studentRoutes = require('./routes/studentRoutes'); // <-- ADDED
+const studentRoutes = require('./routes/studentRoutes');
 const uploadRoutes = require('./routes/uploadRoutes'); 
 const systemAdminRoutes = require('./routes/systemAdminRoutes');
-const instructorMaterialsRoutes = require('./routes/instructorMaterialsRoutes'); // NEW
-const studentMaterialsRoutes = require('./routes/studentMaterialsRoutes');       // NEW
-const notificationRoutes = require('./routes/notifications');                    // NEW (notifications)
+const instructorMaterialsRoutes = require('./routes/instructorMaterialsRoutes');
+const studentMaterialsRoutes = require('./routes/studentMaterialsRoutes');
+const notificationRoutes = require('./routes/notifications');
+const mpesaRoutes = require('./routes/mpesaRoutes');
+const studentFeesRoutes = require('./routes/studentFeesRoutes');
 const Staff = require('./models/Schema');
 
 const app = express();
@@ -97,7 +100,6 @@ function logStartupDiagnostics() {
 if (IS_PRODUCTION) app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
-// Ensure the uploads directory exists before starting
 const uploadsDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -157,17 +159,20 @@ app.use('/uploads', express.static(uploadsDir));
 app.use('/api/auth', authRoutes);
 app.use('/api/librarian', librarianRoutes);
 app.use('/api/sch-admin', schAdminRoutes);
+app.use('/api/sch-admin/announcements', schAdminAnnouncementsRoutes);
 app.use('/api/sch-admin/academics', schAdminAcademicsRoutes); 
 app.use('/api/org-admin', orgAdminRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/instructor', instructorRoutes); 
-app.use('/api/student', studentRoutes); // <-- ADDED
-app.use('/api/uploads', uploadRoutes); 
+app.use('/api/student', studentRoutes);
+app.use('/api/upload', uploadRoutes);                            // FIXED: was '/api/uploads' — matches frontend
 app.use('/api/system-admin', systemAdminRoutes);
-app.use('/api/instructor-materials', instructorMaterialsRoutes); // NEW
-app.use('/api/student-materials', studentMaterialsRoutes);       // NEW
-app.use('/api/notifications', notificationRoutes);               // NEW (notifications)
+app.use('/api/instructor-materials', instructorMaterialsRoutes);
+app.use('/api/student-materials', studentMaterialsRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/mpesa', mpesaRoutes);
+app.use('/api/student', studentFeesRoutes);
 
 /* =========================================================
    GOOGLE OAUTH

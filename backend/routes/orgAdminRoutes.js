@@ -3,14 +3,27 @@ const router = express.Router();
 const orgAdminController = require('../controllers/orgAdminController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
-// Protect all routes, only 'org-admin' can access
 router.use(protect, authorize('org-admin', 'system-admin'));
 
+// Overview
 router.get('/stats', orgAdminController.getNetworkStats);
+
+// Schools
 router.get('/schools', orgAdminController.getSchools);
 router.post('/schools', orgAdminController.createSchool);
 router.post('/impersonate/:schoolId', orgAdminController.impersonateAdmin);
+
+// Announcements (list, create, edit, delete)
+router.get('/announcements', orgAdminController.getAnnouncements);
 router.post('/announcements', orgAdminController.createAnnouncement);
+router.patch('/announcements/:id', orgAdminController.updateAnnouncement);
+router.delete('/announcements/:id', orgAdminController.deleteAnnouncement);
+
+// Performance
+router.get('/performance', orgAdminController.getPerformanceOverview);
 router.get('/rankings', orgAdminController.getRankings);
+
+// Finance
+router.get('/finance/overview', orgAdminController.getFinanceOverview);
 
 module.exports = router;

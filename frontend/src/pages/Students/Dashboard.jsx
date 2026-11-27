@@ -3,13 +3,18 @@ import {
   BookOpen, Bot, CalendarDays, CheckCircle2, Clock3, CreditCard, 
   FileText, FlaskConical, KeyRound, Library, LogOut, Menu, Moon, 
   RefreshCw, ShieldCheck, Sun, UserRound, X, Search, Bell, ArrowRight,
-  AlertCircle // <-- NEW: For enrollment form
+  AlertCircle, Megaphone
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 import FileUploader from '../../components/FileUploader';
-import NotificationBell from '../../components/NotificationBell'; // NEW
+import NotificationBell from '../../components/NotificationBell';
 import StudentProfile from './StudentProfile';
-import StudentMaterialsTab from './StudentMaterialsTab';   // NEW
+import AIAssistantTab from './AIAssistantTab';
+import StudentMaterialsTab from './StudentMaterialsTab';
+import CalendarTab from './CalendarTab';
+import MyLearningTab from './MyLearningTab';
+import FeesTab from '../../payments/FeesTab';
+import Announcement from './Announcement';
 
 const dateText = (value) => value ? new Date(value).toLocaleString() : 'Never';
 const durationText = (seconds) => { 
@@ -19,7 +24,6 @@ const durationText = (seconds) => {
 };
 const json = (r) => r.json().catch(() => ({}));
 
-// NEW: student learning content fetcher
 const fetchStudentContent = async () => {
   const res = await secureFetch('/api/student-materials/materials');
   if (!res.ok) return { classSubjects: [], topics: [] };
@@ -32,36 +36,24 @@ export default function StudentDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  
-  // Local Sidebar & Theme State
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isDark, setIsDark] = useState(false);
-  
-  // Password Modal State
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
-
-  // Assignment Submission State
   const [submissionUrl, setSubmissionUrl] = useState('');
   const [submissionFileName, setSubmissionFileName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // NEW: Enrollment Form State
   const [enrollmentData, setEnrollmentData] = useState(null);
   const [choices, setChoices] = useState({});
   const [isEnrolling, setIsEnrolling] = useState(false);
-
-  // NEW: Academic data (grades, attendance)
   const [gradesData, setGradesData] = useState(null);
   const [attendanceData, setAttendanceData] = useState(null);
-
-  // NEW: Learning content (materials + assignments)
   const [contentData, setContentData] = useState(null);
   const [loadingContent, setLoadingContent] = useState(false);
-  const [activeContent, setActiveContent] = useState('materials'); // 'materials' | 'assignments'
-  const [submitFor, setSubmitFor] = useState(null); // assignment object being submitted
+  const [activeContent, setActiveContent] = useState('materials');
+  const [submitFor, setSubmitFor] = useState(null);
   const [submitText, setSubmitText] = useState('');
-  const [submitFile, setSubmitFile] = useState(null); // { url, originalName, fileSize, mimeType }
+  const [submitFile, setSubmitFile] = useState(null);
 
   const load = async () => {
     setError('');
@@ -70,8 +62,6 @@ export default function StudentDashboard() {
       const d = await json(r);
       if (!r.ok) throw new Error(d.message || 'Unable to load your account.');
       setUser(d.user || null);
-
-      // NEW: Enrollment Gate check
       if (d.user?.role === 'student' && d.user?.hasCompletedEnrollment === false) {
         const setupRes = await secureFetch('/api/student/enrollment-setup');
         if (setupRes.ok) setEnrollmentData(await setupRes.json());
@@ -89,34 +79,30 @@ export default function StudentDashboard() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Theme Toggle Logic
   useEffect(() => {
     if (isDark) document.documentElement.classList.add('dark-theme');
     else document.documentElement.classList.remove('dark-theme');
   }, [isDark]);
 
-  // NEW: Academic data loaders
   const loadGrades = async () => {
     try {
       const res = await secureFetch('/api/student/grades');
       if (res.ok) setGradesData(await json(res));
-    } catch (_) { /* silent */ }
+    } catch (_) {}
   };
   const loadAttendance = async () => {
     try {
       const res = await secureFetch('/api/student/attendance');
       if (res.ok) setAttendanceData(await json(res));
-    } catch (_) { /* silent */ }
+    } catch (_) {}
   };
 
-  // NEW: Optimistic content loader — keep old data visible on refresh
   const loadContent = async () => {
-    if (!contentData) setLoadingContent(true); // only spinner on very first load
+    if (!contentData) setLoadingContent(true);
     try { setContentData(await fetchStudentContent()); }
     finally { setLoadingContent(false); }
   };
 
-  // NEW: Prefetch learning content on mount (optimistic)
   useEffect(() => {
     void loadContent();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,7 +144,6 @@ export default function StudentDashboard() {
 
   const handleSubmitAssignment = async (assignmentId = 'current-active-id') => {
     if (!submissionUrl) return alert('Please upload a file first.');
-    
     setIsSubmitting(true);
     try {
       const res = await secureFetch(`/api/student/assignments/${assignmentId}/submit`, {
@@ -166,7 +151,6 @@ export default function StudentDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fileUrl: submissionUrl })
       });
-      
       if (res.ok) {
         alert('Assignment submitted successfully!');
         setSubmissionUrl('');
@@ -181,29 +165,24 @@ export default function StudentDashboard() {
     }
   };
 
-  // NEW: Handle Enrollment Submission
   const handleSubmitEnrollment = async () => {
     if (!enrollmentData) return;
-
     for (const cluster of enrollmentData.optionalClusters) {
       if (!choices[cluster.clusterId]) {
         return alert(`Please select a subject for ${cluster.clusterName}`);
       }
     }
-
     setIsEnrolling(true);
     try {
       const formattedChoices = Object.keys(choices).map(clusterId => ({
         clusterId,
         classSubjectId: choices[clusterId]
       }));
-
       const res = await secureFetch('/api/student/submit-enrollment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ choices: formattedChoices })
       });
-
       if (res.ok) {
         alert('Enrollment complete! Your dashboard is now ready.');
         setUser({ ...user, hasCompletedEnrollment: true });
@@ -223,7 +202,7 @@ export default function StudentDashboard() {
     setSidebarOpen(false);
     if (targetTab === 'grades') loadGrades();
     if (targetTab === 'attendance') loadAttendance();
-    if (targetTab === 'content' || targetTab === 'assignments') loadContent();
+    if (targetTab === 'content' || targetTab === 'assignments' || targetTab === 'learning') loadContent();
   };
 
   if (loading) return <div className="dash-loading">Loading student portal…<style>{styles}</style></div>;
@@ -238,7 +217,6 @@ export default function StudentDashboard() {
             <h1>Welcome to SomeshaKakuma</h1>
             <p>Please verify your details and select your optional subjects to continue.</p>
           </div>
-
           {enrollmentData ? (
             <div className="enroll-body">
               <div className="enroll-readonly">
@@ -246,7 +224,6 @@ export default function StudentDashboard() {
                 <div><label>Email</label><b>{enrollmentData.student.email}</b></div>
                 <div><label>Class</label><b>{enrollmentData.student.class}</b></div>
               </div>
-
               <div className="enroll-section">
                 <h3>Mandatory Subjects</h3>
                 <div className="mandatory-list">
@@ -257,7 +234,6 @@ export default function StudentDashboard() {
                   ))}
                 </div>
               </div>
-
               <div className="enroll-section">
                 <h3>Optional Clusters</h3>
                 <p className="enroll-subtitle">You must select exactly 1 subject from each cluster below.</p>
@@ -267,9 +243,9 @@ export default function StudentDashboard() {
                     <div className="cluster-options">
                       {cluster.subjects.map(sub => (
                         <label key={sub.classSubjectId} className={`cluster-radio ${choices[cluster.clusterId] === sub.classSubjectId ? 'selected' : ''}`}>
-                          <input 
-                            type="radio" 
-                            name={cluster.clusterId} 
+                          <input
+                            type="radio"
+                            name={cluster.clusterId}
                             value={sub.classSubjectId}
                             checked={choices[cluster.clusterId] === sub.classSubjectId}
                             onChange={() => setChoices({ ...choices, [cluster.clusterId]: sub.classSubjectId })}
@@ -281,7 +257,6 @@ export default function StudentDashboard() {
                   </div>
                 ))}
               </div>
-
               <button className="enroll-btn" onClick={handleSubmitEnrollment} disabled={isEnrolling}>
                 {isEnrolling ? 'Submitting...' : 'Complete Enrollment'}
               </button>
@@ -297,13 +272,13 @@ export default function StudentDashboard() {
     );
   }
 
-  const activity = user?.activity || {}; 
+  const activity = user?.activity || {};
   const first = (user?.name || 'Student').split(' ')[0];
 
   return (
     <div className="dash-shell">
       <style>{styles}</style>
-      
+
       {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
 
       <aside className={`dash-side ${sidebarOpen ? 'open' : ''}`}>
@@ -318,12 +293,13 @@ export default function StudentDashboard() {
           <nav>
             <Nav active={tab === 'overview'} onClick={() => handleNav('overview')} icon={<CheckCircle2 size={17}/>} text="Overview"/>
             <Nav active={tab === 'learning'} onClick={() => handleNav('learning')} icon={<BookOpen size={17}/>} text="My Learning"/>
+            <Nav active={tab === 'announcements'} onClick={() => handleNav('announcements')} icon={<Megaphone size={17}/>} text="Announcements"/>
             <Nav active={tab === 'grades'} onClick={() => handleNav('grades')} icon={<FileText size={17}/>} text="Grades"/>
             <Nav active={tab === 'attendance'} onClick={() => handleNav('attendance')} icon={<Clock3 size={17}/>} text="Attendance"/>
             <Nav active={tab === 'labs'} onClick={() => handleNav('labs')} icon={<FlaskConical size={17}/>} text="Virtual Labs"/>
             <Nav active={tab === 'content'} onClick={() => handleNav('content')} icon={<FileText size={17}/>} text="Materials"/>
             <Nav active={tab === 'assignments'} onClick={() => handleNav('assignments')} icon={<FileText size={17}/>} text="Assignments"/>
-            <Nav active={tab === 'schedule'} onClick={() => handleNav('schedule')} icon={<CalendarDays size={17}/>} text="Schedule"/>
+            <Nav active={tab === 'calendar'} onClick={() => handleNav('calendar')} icon={<CalendarDays size={17}/>} text="Calendar"/>
             <Nav active={tab === 'fees'} onClick={() => handleNav('fees')} icon={<CreditCard size={17}/>} text="Fees & Payment"/>
             <Nav active={tab === 'ai-assistant'} onClick={() => handleNav('ai-assistant')} icon={<Bot size={17}/>} text="AI Assistant"/>
             <Nav active={tab === 'profile'} onClick={() => handleNav('profile')} icon={<UserRound size={17}/>} text="Profile"/>
@@ -349,12 +325,13 @@ export default function StudentDashboard() {
               <h1>
                 {tab === 'overview' ? `Good to see you, ${first}`
                  : tab === 'learning' ? 'My Learning'
+                 : tab === 'announcements' ? 'Announcements'
                  : tab === 'grades' ? 'Grades & Results'
                  : tab === 'attendance' ? 'Attendance'
                  : tab === 'labs' ? 'Virtual Labs'
                  : tab === 'content' ? 'Learning Materials'
                  : tab === 'assignments' ? 'Assignments'
-                 : tab === 'schedule' ? 'Schedule'
+                 : tab === 'calendar' ? 'Calendar'
                  : tab === 'fees' ? 'Fees & Payment'
                  : tab === 'ai-assistant' ? 'AI Assistant'
                  : 'My Profile'}
@@ -376,7 +353,7 @@ export default function StudentDashboard() {
             </button>
           </div>
         </header>
-        
+
         {error && <div className="alert">{error}</div>}
 
         {tab === 'overview' && (
@@ -420,17 +397,19 @@ export default function StudentDashboard() {
         )}
 
         {tab === 'learning' && (
-          <Panel title="My Learning" subtitle="Course cards are ready for live academic records.">
-            <div className="feature-grid">
-              <Feature icon={<BookOpen size={18}/>} title="Courses" text="Course list, modules, materials and progress."/>
-              <Feature icon={<CheckCircle2 size={18}/>} title="Achievements" text="Certificates and completion milestones."/>
-              <Feature icon={<Clock3 size={18}/>} title="Progress" text="Engagement and completion insights."/>
-            </div>
-            <div className="empty">
-              <BookOpen size={24}/>
-              <b>No course data connected.</b>
-              <p>The authentication system is ready; course records belong to the academic data service.</p>
-            </div>
+          <Panel title="My Learning" subtitle="Your enrolled subjects and progress.">
+            <MyLearningTab
+              data={contentData}
+              loading={loadingContent}
+              onOpenMaterials={() => handleNav('content')}
+              onOpenAssignments={() => handleNav('assignments')}
+            />
+          </Panel>
+        )}
+
+        {tab === 'announcements' && (
+          <Panel title="Announcements" subtitle="Updates and notices from your school.">
+            <Announcement />
           </Panel>
         )}
 
@@ -582,16 +561,12 @@ export default function StudentDashboard() {
                             <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', background: '#fee2e2', color: '#991b1b' }}>Not submitted</span>
                           )}
                         </div>
-
                         {a.instructions && (
                           <p style={{ fontSize: '12px', color: '#475569', marginTop: '8px', whiteSpace: 'pre-wrap' }}>{a.instructions}</p>
                         )}
-
-                        {/* NEW: Questions render */}
                         {a.questions?.length > 0 && (
                           <AssignmentQuestionsView questions={a.questions} />
                         )}
-
                         {a.attachments?.length > 0 && (
                           <div style={{ marginTop: '8px' }}>
                             {a.attachments.map((f, i) => (
@@ -601,13 +576,11 @@ export default function StudentDashboard() {
                             ))}
                           </div>
                         )}
-
                         {submitted?.feedback && (
                           <div style={{ marginTop: '8px', padding: '8px 10px', background: '#f8fafc', borderRadius: '8px', fontSize: '12px' }}>
                             <b>Feedback:</b> {submitted.feedback}
                           </div>
                         )}
-
                         {!submitted && (
                           <button
                             className="primary"
@@ -626,34 +599,20 @@ export default function StudentDashboard() {
           </Panel>
         )}
 
-        {tab === 'schedule' && (
-          <Panel title="Schedule" subtitle="Your timetable will appear here.">
-            <div className="empty">
-              <CalendarDays size={24}/>
-              <b>No schedule records connected.</b>
-              <p>Connect the timetable service for classes, rooms, meetings and reminders.</p>
-            </div>
+        {tab === 'calendar' && (
+          <Panel title="Calendar" subtitle="Track lessons, deadlines, and set reminders.">
+            <CalendarTab />
           </Panel>
         )}
 
         {tab === 'fees' && (
-          <Panel title="Fees & Payment" subtitle="Pay your academic fees securely.">
-            <div className="empty" style={{ minHeight: '300px' }}>
-              <CreditCard size={32} style={{ opacity: 0.5, marginBottom: '10px' }}/>
-              <b>Payments Module</b>
-              <p>M-Pesa payment integration is currently disabled on this system. Please contact the administration to pay your fees.</p>
-            </div>
+          <Panel title="Fees & Payment" subtitle="Pay academic fees securely via M-Pesa.">
+            <FeesTab />
           </Panel>
         )}
 
         {tab === 'ai-assistant' && (
-          <Panel title="AI Assistant" subtitle="Ask questions about your courses and materials.">
-            <div className="empty" style={{ minHeight: '300px' }}>
-              <Bot size={32} style={{ opacity: 0.5, marginBottom: '10px' }}/>
-              <b>AI Tutor</b>
-              <p>The AI assistant is currently offline. It will be activated once the vector database is connected.</p>
-            </div>
-          </Panel>
+          <AIAssistantTab />
         )}
 
         {tab === 'profile' && (
@@ -681,7 +640,6 @@ export default function StudentDashboard() {
         )}
       </main>
 
-      {/* NEW: Submit Assignment Modal */}
       {submitFor && (
         <div className="modal-back">
           <div className="modal" style={{ maxWidth: 560 }}>
@@ -692,14 +650,11 @@ export default function StudentDashboard() {
               </div>
               <button className="icon" type="button" onClick={() => setSubmitFor(null)}><X size={18}/></button>
             </div>
-
-            {/* NEW: questions in submit modal */}
             {submitFor.questions?.length > 0 && (
               <div style={{ maxHeight: 260, overflowY: 'auto', marginBottom: 8 }}>
                 <AssignmentQuestionsView questions={submitFor.questions} />
               </div>
             )}
-
             {(submitFor.submissionType === 'text' || submitFor.submissionType === 'either') && (
               <>
                 <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Your answer</label>
@@ -712,7 +667,6 @@ export default function StudentDashboard() {
                 />
               </>
             )}
-
             {(submitFor.submissionType === 'file' || submitFor.submissionType === 'either') && (
               <>
                 <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginTop: '10px', display: 'block' }}>
@@ -733,7 +687,6 @@ export default function StudentDashboard() {
                 )}
               </>
             )}
-
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '18px' }}>
               <button className="secondary" onClick={() => setSubmitFor(null)} disabled={isSubmitting}>Cancel</button>
               <button
@@ -749,7 +702,6 @@ export default function StudentDashboard() {
                   }] : [];
                   if (submitFor.submissionType === 'file' && files.length === 0) return alert('Please upload a file.');
                   if (submitFor.submissionType === 'text' && !textAnswer) return alert('Please enter your answer.');
-
                   setIsSubmitting(true);
                   try {
                     const res = await secureFetch(`/api/student-materials/assignments/${submitFor._id}/submit`, {
@@ -805,7 +757,7 @@ function Nav({active, onClick, icon, text}) {
 }
 
 function Avatar({user}) {
-  return user?.avatar 
+  return user?.avatar
     ? <img className="avatar" src={user.avatar} alt=""/>
     : <div className="avatar">{(user?.name || user?.email || 'U').slice(0,1).toUpperCase()}</div>
 }
@@ -856,11 +808,9 @@ function Rows({items}) {
   )
 }
 
-// NEW: assignment question view (used on the card and inside the submit modal)
 function AssignmentQuestionsView({ questions }) {
   if (!Array.isArray(questions) || questions.length === 0) return null;
   const total = questions.reduce((s, q) => s + (Number(q.points) || 0), 0);
-
   return (
     <div className="aq-view">
       <div className="aq-view-head">
@@ -969,12 +919,10 @@ const styles = `
 .icon { width: 34px; height: 34px; border: 1px solid #dbe3ec; background: #fff; color: #475569; }
 .dash-loading { min-height: 100vh; display: grid; place-items: center; background: #f6f8fb; color: #64748b; font-family: Inter, system-ui, sans-serif; }
 
-/* MOBILE SIDEBAR */
 .hamburger-btn { display: none; background: transparent; border: 0; color: #0f172a; cursor: pointer; padding: 4px; margin-top: 4px; }
 .mobile-close-btn { display: none; background: transparent; border: 0; color: #94a3b8; cursor: pointer; position: absolute; top: 18px; right: 14px; }
 .sidebar-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(2px); z-index: 999; }
 
-/* DARK MODE OVERRIDES */
 html.dark-theme body { background-color: #0b1220; }
 html.dark-theme .dash-shell { background: #0b1220; color: #f8fafc; }
 html.dark-theme .dash-side { background: #111c33; border-right: 1px solid #1e293b; }
@@ -1024,9 +972,6 @@ html.dark-theme .empty b { color: #cbd5e1; }
   .secondary, .secure-badge { flex: 1; }
 }
 
-/* =========================================================
-   NEW: ENROLLMENT FORM STYLES
-   ========================================================= */
 .enroll-wrapper { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #f6f8fb; padding: 20px; font-family: Inter, system-ui, sans-serif; }
 .enroll-card { background: #fff; width: 100%; max-width: 600px; border-radius: 24px; padding: 40px; box-shadow: 0 20px 40px rgba(0,0,0,0.05); }
 .enroll-header { text-align: center; margin-bottom: 32px; }
@@ -1052,7 +997,6 @@ html.dark-theme .empty b { color: #cbd5e1; }
 .enroll-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .enroll-error { text-align: center; padding: 32px; color: #ef4444; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 
-/* NEW: Grades & Attendance */
 .acad-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; padding: 0 18px 18px; }
 .acad-stat { padding: 16px; border-radius: 12px; border: 1px solid; }
 .acad-stat small { font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; display: block; }
@@ -1083,9 +1027,6 @@ html.dark-theme .acad-stat.green { background: #064e3b; border-color: #047857; c
 html.dark-theme .acad-stat.red { background: #7f1d1d; border-color: #991b1b; color: #fca5a5; }
 html.dark-theme .acad-stat.amber { background: #422006; border-color: #78350f; color: #fbbf24; }
 
-/* =========================================================
-   NEW: Assignment questions view (student side)
-   ========================================================= */
 .aq-view { margin: 12px 0 4px; padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
 .aq-view-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
 .aq-view-head h4 { margin: 0; font-size: 12px; font-weight: 800; color: #0f172a; }

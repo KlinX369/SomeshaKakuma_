@@ -8,6 +8,8 @@ const Enrollment = require('../models/Enrollment');
 const School = require('../models/School');
 const Result = require('../models/Result');
 const Attendance = require('../models/Attendance');
+const Announcement = require('../models/Announcement');       // NEW
+const Payment = require('../models/Payment');
 const Staff = require('../models/Schema');
 
 exports.getEnrollmentSetup = async (req, res) => {
@@ -68,7 +70,7 @@ exports.getEnrollmentSetup = async (req, res) => {
 
 // =========================================================
 // SUBMIT ENROLLMENT — self-enrollment path
-// Now writes BOTH enrolledClassSubjectIds (legacy) AND enrolledSubjectIds (canonical)
+// Writes BOTH enrolledClassSubjectIds (legacy) AND enrolledSubjectIds (canonical)
 // =========================================================
 exports.submitEnrollment = async (req, res) => {
   try {
@@ -336,5 +338,270 @@ exports.getMyAttendance = async (req, res) => {
   } catch (error) {
     console.error('[GET MY ATTENDANCE ERROR]', error.message);
     res.status(500).json({ message: 'Failed to load attendance.' });
+  }
+};
+
+// =========================================================
+// NEW: GET MY FEES — powers FeesTab
+// totalAmount = sum of active FeeStructure.lineItems for this student's class+stream
+// totalPaid   = sum of successful Payment.amount
+// balance     = totalAmount - totalPaid
+// =========================================================
+exports.getMyFees = async (req, res) => {
+  try {
+    // Lazy-require so this file loads even if FeeStructure isn't created yet
+    const FeeStructure = require('../models/FeeStructure');
+
+    const studentId = req.user._id;
+    const schoolId = req.user.schoolId;
+
+    const student = await Staff.findById(studentId)
+      .populate('classId', 'name')
+      .populate('streamId', 'name')
+      .lean();
+
+    if (!student) return res.status(404).json({ message: 'Student not found.' });
+
+    const structures = student.classId
+      ? await FeeStructure.find({
+          schoolId,
+          classId: student.classId._id,
+          isActive: true,
+        }).lean()
+      : [];
+
+    const studentStreamId = String(student.streamId?._id || '');
+    const applicable = structures.filter(f =>
+      !f.streamId || String(f.streamId) === studentStreamId
+    );
+
+    const totalAmount = applicable.reduce((s, f) => s + (f.totalAmount || 0), 0);
+    const breakdown = { schoolFees: 0, remedials: 0, other: 0 };
+    applicable.forEach(f => (f.lineItems || []).forEach(item => {
+      if (item.category === 'school-fee') breakdown.schoolFees += item.amount;
+      else if (item.category === 'remedial') breakdown.remedials += item.amount;
+      else breakdown.other += item.amount;
+    }));
+
+    const payments = await Payment.find({
+      schoolId,
+      studentId,
+      status: 'success',
+    }).sort({ paidAt: -1 }).lean();
+
+    const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
+
+    const currentTerm = applicable[applicable.length - 1];
+
+    res.status(200).json({
+      currency: 'KES',
+      totalAmount,
+      totalPaid,
+      balance: Math.max(0, totalAmount - totalPaid),
+      breakdown,
+      academicYear: currentTerm?.academicYear || String(new Date().getFullYear()),
+      term: currentTerm?.term || 'Term 1',
+      history: payments.map(p => ({
+        _id: p._id,
+        amount: p.amount,
+        purpose: p.purpose,
+        receipt: p.mpesaReceiptNumber || '',
+        paidAt: p.paidAt || p.createdAt,
+      })),
+    });
+  } catch (error) {
+    console.error('[GET MY FEES ERROR]', error.message);
+    res.status(500).json({ message: 'Failed to load fees.' });
+  }
+};
+
+/* =========================================================
+   GET MY FEES — sums FeeStructure + Charge transactions
+   ========================================================= */
+exports.getMyFees = async (req, res) => {
+  try {
+    const FeeStructure = require('../models/FeeStructure');
+    const Payment = require('../models/Payment');
+    const Transaction = require('../models/Transaction');
+
+    const studentId = req.user._id;
+    const schoolId = req.user.schoolId;
+
+    const student = await Staff.findById(studentId)
+      .populate('classId', 'name')
+      .populate('streamId', 'name')
+      .lean();
+    if (!student) return res.status(404).json({ message: 'Student not found.' });
+
+    const structures = student.classId
+      ? await FeeStructure.find({
+          schoolId,
+          classId: student.classId._id,
+          isActive: true,
+        }).lean()
+      : [];
+
+    const studentStreamId = String(student.streamId?._id || '');
+    const applicable = structures.filter(f =>
+      !f.streamId || String(f.streamId) === studentStreamId
+    );
+
+    const structureTotal = applicable.reduce((s, f) => s + (f.totalAmount || 0), 0);
+    const breakdown = { schoolFees: 0, remedials: 0, other: 0, libraryFines: 0 };
+    applicable.forEach(f => (f.lineItems || []).forEach(item => {
+      if (item.category === 'school-fee') breakdown.schoolFees += item.amount;
+      else if (item.category === 'remedial') breakdown.remedials += item.amount;
+      else breakdown.other += item.amount;
+    }));
+
+    // NEW: include library fine charges
+    const charges = await Transaction.find({
+      schoolId, studentId, type: 'Charge', status: 'Completed',
+    }).lean();
+    const chargeTotal = charges.reduce((s, c) => s + c.amount, 0);
+    breakdown.libraryFines = chargeTotal;
+
+    const totalAmount = structureTotal + chargeTotal;
+
+    const payments = await Payment.find({
+      schoolId, studentId, status: 'success',
+    }).sort({ paidAt: -1 }).lean();
+    const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
+
+    const currentTerm = applicable[applicable.length - 1];
+
+    res.status(200).json({
+      currency: 'KES',
+      totalAmount,
+      totalPaid,
+      balance: Math.max(0, totalAmount - totalPaid),
+      breakdown,
+      academicYear: currentTerm?.academicYear || String(new Date().getFullYear()),
+      term: currentTerm?.term || 'Term 1',
+      history: payments.map(p => ({
+        _id: p._id,
+        amount: p.amount,
+        purpose: p.purpose,
+        receipt: p.mpesaReceiptNumber || '',
+        paidAt: p.paidAt || p.createdAt,
+      })),
+      charges: charges.map(c => ({
+        _id: c._id,
+        amount: c.amount,
+        description: c.description,
+        date: c.date,
+      })),
+    });
+  } catch (error) {
+    console.error('[GET MY FEES ERROR]', error.message);
+    res.status(500).json({ message: 'Failed to load fees.' });
+  }
+};
+
+/* =========================================================
+   NEW: GET MY ANNOUNCEMENTS
+   Returns announcements visible to this student based on
+   their class/stream and the announcement's audience rules.
+   Only LIVE (and non-expired) announcements are returned.
+   ========================================================= */
+exports.getMyAnnouncements = async (req, res) => {
+  try {
+    const schoolId = req.user.schoolId;
+    const studentId = req.user._id;
+
+    const student = await Staff.findById(studentId).select('classId streamId role').lean();
+    if (!student) return res.status(404).json({ message: 'Student not found.' });
+
+    const now = new Date();
+
+    // Build audience OR clauses — a student sees an announcement if ANY match
+    const audienceOr = [
+      { 'audience.type': 'all' },
+      { 'audience.type': 'roles', 'audience.roles': 'student' },
+      // Legacy announcements created before audience existed → treat as "all"
+      { audience: { $exists: false } },
+      { audience: null },
+    ];
+    if (student.classId) {
+      audienceOr.push({ 'audience.type': 'classes', 'audience.classIds': student.classId });
+    }
+    if (student.streamId) {
+      audienceOr.push({ 'audience.type': 'streams', 'audience.streamIds': student.streamId });
+    }
+    audienceOr.push({ 'audience.type': 'individuals', 'audience.userIds': studentId });
+
+    const items = await Announcement.find({
+      schoolId,
+      $and: [
+        // Status gate: only live (or legacy = missing status)
+        { $or: [
+          { status: 'live' },
+          { status: { $exists: false } },
+          { status: null },
+        ]},
+        // Publish gate: already published or no publishAt
+        { $or: [
+          { publishAt: null },
+          { publishAt: { $exists: false } },
+          { publishAt: { $lte: now } },
+        ]},
+        // Expiry gate: not expired
+        { $or: [
+          { expiresAt: null },
+          { expiresAt: { $exists: false } },
+          { expiresAt: { $gt: now } },
+        ]},
+        // Audience gate
+        { $or: audienceOr },
+      ],
+    })
+      .populate('createdBy', 'name email')
+      .sort({ publishedAt: -1, createdAt: -1 })
+      .limit(200)
+      .lean();
+
+    const mapped = items.map((a) => ({
+      _id: a._id,
+      title: a.title,
+      content: a.content,
+      priority: a.priority || 'normal',
+      attachments: a.attachments || [],
+      channels: a.channels || { inApp: true },
+      publishedAt: a.publishedAt || a.createdAt,
+      expiresAt: a.expiresAt || null,
+      createdAt: a.createdAt,
+      createdBy: a.createdBy ? { name: a.createdBy.name } : null,
+      isReadByMe: (a.readBy || []).some((r) => String(r.userId) === String(studentId)),
+    }));
+
+    res.status(200).json({ items: mapped, total: mapped.length });
+  } catch (error) {
+    console.error('[GET MY ANNOUNCEMENTS ERROR]', error.message);
+    res.status(500).json({ message: 'Failed to load announcements.' });
+  }
+};
+
+/* =========================================================
+   NEW: PATCH /api/student/announcements/:id/read
+   Idempotent — pushes studentId into the Announcement's
+   readBy array (used by sch-admin's reader-report UI).
+   ========================================================= */
+exports.markAnnouncementRead = async (req, res) => {
+  try {
+    const schoolId = req.user.schoolId;
+    const studentId = req.user._id;
+
+    const ann = await Announcement.findOne({ _id: req.params.id, schoolId });
+    if (!ann) return res.status(404).json({ message: 'Announcement not found.' });
+
+    const already = (ann.readBy || []).some((r) => String(r.userId) === String(studentId));
+    if (!already) {
+      ann.readBy.push({ userId: studentId, readAt: new Date() });
+      await ann.save();
+    }
+    res.status(200).json({ message: 'Marked as read.' });
+  } catch (error) {
+    console.error('[MARK ANNOUNCEMENT READ ERROR]', error.message);
+    res.status(500).json({ message: 'Failed to mark as read.' });
   }
 };
