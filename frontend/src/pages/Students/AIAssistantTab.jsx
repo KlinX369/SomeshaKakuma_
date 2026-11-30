@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
-  Plus, MessageSquare, Trash2, Settings, User, Bot,
+  Plus, MessageSquare, Trash2, User, Bot,
   Paperclip, Send, Copy, ThumbsUp, ThumbsDown, RotateCw,
-  Moon, Sun, Maximize2, X, Menu, ChevronDown, Check, Sparkles,
+  X, Menu, Check, Sparkles, Search, Lock,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -25,7 +25,7 @@ const loadStored = () => {
 const persist = (conversations, activeId) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ conversations, activeId }));
-  } catch (_) { /* quota exceeded — ignore */ }
+  } catch (_) {}
 };
 
 const makeId = () =>
@@ -50,35 +50,53 @@ const timeAgo = (ts) => {
   return new Date(ts).toLocaleDateString();
 };
 
+const renderInline = (text, keyPrefix = '') => {
+  const tokens = String(text).split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return <strong key={`${keyPrefix}-${i}`}>{tok.slice(2, -2)}</strong>;
+    }
+    if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+      return <em key={`${keyPrefix}-${i}`}>{tok.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={`${keyPrefix}-${i}`}>{tok}</React.Fragment>;
+  });
+};
+
 export default function AIAssistantTab() {
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [model, setModel] = useState('gpt-4o');
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false); // mobile overlay only
   const [copiedIdx, setCopiedIdx] = useState(null);
-  const [isDark, setIsDark] = useState(false);
+  const [welcome, setWelcome] = useState(null);
+  const [search, setSearch] = useState('');
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Load from localStorage on mount
   useEffect(() => {
     const stored = loadStored();
     setConversations(stored.conversations);
     setActiveId(stored.activeId);
   }, []);
 
-  // Persist whenever conversations or activeId change
   useEffect(() => {
     if (conversations.length > 0 || activeId) {
       persist(conversations, activeId);
     }
   }, [conversations, activeId]);
 
-  // Auto-scroll to bottom
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await secureFetch('/api/ai/welcome');
+        if (res.ok) setWelcome(await res.json());
+      } catch (_) {}
+    })();
+  }, []);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeId, conversations, loading]);
@@ -92,6 +110,12 @@ export default function AIAssistantTab() {
     () => [...conversations].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
     [conversations]
   );
+
+  const filteredConversations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return sortedConversations;
+    return sortedConversations.filter((c) => (c.title || '').toLowerCase().includes(q));
+  }, [sortedConversations, search]);
 
   const startNewChat = () => {
     setActiveId(null);
@@ -110,6 +134,13 @@ export default function AIAssistantTab() {
     if (!window.confirm('Delete this conversation?')) return;
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeId === id) setActiveId(null);
+  };
+
+  const clearAll = () => {
+    if (!window.confirm('Delete all conversations? This cannot be undone.')) return;
+    setConversations([]);
+    setActiveId(null);
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
   };
 
   const handleSend = async (e) => {
@@ -155,7 +186,6 @@ export default function AIAssistantTab() {
         body: JSON.stringify({
           message: text,
           history: convWithUser.messages.slice(0, -1),
-          model,
         }),
       });
 
@@ -206,8 +236,17 @@ export default function AIAssistantTab() {
     setTimeout(() => setCopiedIdx(null), 1800);
   }, []);
 
+  const greeting = welcome?.greeting || 'Hi there';
+  const subtitle = welcome?.subtitle || 'What can I help you with today?';
+  const suggestions = welcome?.suggestions || [
+    'Explain photosynthesis in simple terms',
+    'Help me solve a quadratic equation',
+    'Summarize the causes of WWI',
+    'Write a Python function to reverse a string',
+  ];
+
   return (
-    <div className={`ai-shell ${isDark ? 'dark' : ''}`}>
+    <div className="ai-shell">
       <style>{css}</style>
 
       {sidebarOpen && <div className="ai-scrim" onClick={() => setSidebarOpen(false)} />}
@@ -215,11 +254,11 @@ export default function AIAssistantTab() {
       {/* ===== SIDEBAR ===== */}
       <aside className={`ai-sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="ai-sidebar-top">
-          <div className="ai-brand">
+          <div className="ai-brand" title="Somesha AI">
             <div className="ai-brand-mark"><Sparkles size={16} /></div>
-            <div>
+            <div className="ai-brand-txt">
               <b>Somesha AI</b>
-              <span>Learning assistant</span>
+              <span>Your learning assistant</span>
             </div>
           </div>
           <button
@@ -231,25 +270,56 @@ export default function AIAssistantTab() {
           </button>
         </div>
 
-        <button className="ai-new" onClick={startNewChat}>
-          <Plus size={16} /> New Chat
+        <button className="ai-new" onClick={startNewChat} title="New Chat">
+          <Plus size={16} />
+          <span className="ai-new-txt">New Chat</span>
         </button>
+
+        <div className="ai-search-wrap">
+          <Search size={13} className="ai-search-icon" />
+          <input
+            type="text"
+            className="ai-search"
+            placeholder="Search…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button className="ai-search-clear" onClick={() => setSearch('')} aria-label="Clear search">
+              <X size={12} />
+            </button>
+          )}
+        </div>
 
         <div className="ai-conv-scroll">
           {sortedConversations.length === 0 ? (
-            <p className="ai-conv-empty">No conversations yet. Start one below.</p>
+            <p className="ai-conv-empty">No conversations yet.</p>
+          ) : filteredConversations.length === 0 ? (
+            <p className="ai-conv-empty">No matches.</p>
           ) : (
             <>
-              <p className="ai-conv-label">Your conversations</p>
-              {sortedConversations.map((c) => (
+              <div className="ai-conv-head">
+                <p className="ai-conv-label">
+                  {search ? 'Results' : 'Your conversations'} ({filteredConversations.length})
+                </p>
+                {!search && sortedConversations.length > 0 && (
+                  <button className="ai-clear-all" onClick={clearAll} title="Delete all">
+                    <Trash2 size={11} />
+                  </button>
+                )}
+              </div>
+              {filteredConversations.map((c) => (
                 <button
                   key={c.id}
                   className={`ai-conv ${activeId === c.id ? 'active' : ''}`}
                   onClick={() => selectConversation(c.id)}
+                  title={c.title}
                 >
                   <MessageSquare size={14} className="ai-conv-icon" />
-                  <span className="ai-conv-title">{c.title}</span>
-                  <span className="ai-conv-time">{timeAgo(c.updatedAt)}</span>
+                  <span className="ai-conv-txt">
+                    <span className="ai-conv-title">{c.title}</span>
+                    <span className="ai-conv-time">{timeAgo(c.updatedAt)}</span>
+                  </span>
                   <button
                     className="ai-conv-del"
                     onClick={(e) => deleteConversation(c.id, e)}
@@ -264,30 +334,10 @@ export default function AIAssistantTab() {
         </div>
 
         <div className="ai-sidebar-bottom">
-          <div className="ai-model" onClick={() => setModelMenuOpen((o) => !o)}>
-            <div className="ai-model-icon"><Bot size={14} /></div>
-            <div className="ai-model-txt">
-              <span>Model</span>
-              <b>{model}</b>
-            </div>
-            <ChevronDown size={12} className={modelMenuOpen ? 'flip' : ''} />
-            {modelMenuOpen && (
-              <div className="ai-model-menu">
-                {['gpt-4o', 'gpt-4-turbo', 'gpt-3.5-turbo'].map((m) => (
-                  <button
-                    key={m}
-                    onClick={(e) => { e.stopPropagation(); setModel(m); setModelMenuOpen(false); }}
-                    className={m === model ? 'active' : ''}
-                  >
-                    {m}
-                    {m === model && <Check size={12} />}
-                  </button>
-                ))}
-              </div>
-            )}
+          <div className="ai-privacy-note" title="Private to your account">
+            <Lock size={11} />
+            <span>Private to your account</span>
           </div>
-          <button className="ai-nav"><Settings size={14} /> Settings</button>
-          <button className="ai-nav"><User size={14} /> My Account</button>
         </div>
       </aside>
 
@@ -305,30 +355,19 @@ export default function AIAssistantTab() {
             <div className="ai-avatar-ai"><Bot size={16} /></div>
             <div className="ai-header-titles">
               <h2>{activeConv ? activeConv.title : 'AI Assistant'}</h2>
-              <p>Your intelligent learning assistant</p>
+              <p>Ask about your studies, fees, grades, and more</p>
             </div>
-          </div>
-          <div className="ai-header-actions">
-            <button className="ai-icon" onClick={() => setIsDark(!isDark)} title="Toggle theme">
-              {isDark ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-            <button className="ai-icon" title="Expand (coming soon)"><Maximize2 size={16} /></button>
           </div>
         </header>
 
         <div className="ai-chat-scroll">
           {!activeConv || activeConv.messages.length === 0 ? (
             <div className="ai-welcome">
-              <div className="ai-welcome-icon"><Bot size={28} /></div>
-              <h3>How can I help you today?</h3>
-              <p>Ask anything — study help, coding explanations, exam prep, and more.</p>
+              <div className="ai-welcome-icon"><Sparkles size={26} /></div>
+              <h3>{greeting} 👋</h3>
+              <p>{subtitle}</p>
               <div className="ai-suggestions">
-                {[
-                  'Explain photosynthesis in simple terms',
-                  'Help me solve a quadratic equation',
-                  'Summarize the causes of WWI',
-                  'Write a Python function to reverse a string',
-                ].map((s) => (
+                {suggestions.map((s) => (
                   <button
                     key={s}
                     className="ai-suggestion"
@@ -371,7 +410,7 @@ export default function AIAssistantTab() {
             <textarea
               ref={inputRef}
               rows={1}
-              placeholder="Ask anything…"
+              placeholder="Ask about your fees, grades, notifications… or any study question"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -420,7 +459,14 @@ function MessageRow({ msg, idx, copied, onCopy }) {
                   </div>
                 );
               }
-              return <p key={i} style={{ whiteSpace: 'pre-wrap' }}>{part}</p>;
+              const blocks = part.split(/\n{2,}/g).filter((b) => b.trim());
+              return (
+                <React.Fragment key={i}>
+                  {blocks.map((b, j) => (
+                    <p key={j} style={{ whiteSpace: 'pre-wrap' }}>{renderInline(b, `p${i}-${j}`)}</p>
+                  ))}
+                </React.Fragment>
+              );
             })}
             <div className="ai-msg-actions">
               <button title="Like"><ThumbsUp size={13} /></button>
@@ -439,12 +485,11 @@ function MessageRow({ msg, idx, copied, onCopy }) {
 
 const css = `
 .ai-shell {
-  --ai-bg: #f8fafc;
   --ai-surface: #ffffff;
   --ai-border: #e2e8f0;
   --ai-text: #0f172a;
   --ai-muted: #64748b;
-  --ai-soft: #f1f5f9;
+  --ai-soft: #f8fafc;
   --ai-accent: #7c3aed;
   --ai-accent-hover: #6d28d9;
   --ai-sidebar: #0f172a;
@@ -460,56 +505,92 @@ const css = `
   font-family: Inter, system-ui, sans-serif;
   color: var(--ai-text);
 }
-.ai-shell.dark {
-  --ai-bg: #0f172a;
-  --ai-surface: #1e293b;
-  --ai-border: #334155;
-  --ai-text: #f8fafc;
-  --ai-muted: #94a3b8;
-  --ai-soft: #0f172a;
-}
 
-/* Sidebar */
+/* ===== SIDEBAR ===== */
 .ai-sidebar {
-  width: 268px; flex-shrink: 0;
+  width: 272px;
+  flex-shrink: 0;
   background: var(--ai-sidebar);
   color: #f8fafc;
-  display: flex; flex-direction: column;
-  transition: transform 0.25s ease;
+  display: flex;
+  flex-direction: column;
+  transition: width 0.2s ease, transform 0.25s ease;
 }
-.ai-sidebar-top { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; }
-.ai-brand { display: flex; gap: 10px; align-items: center; }
+.ai-sidebar-top {
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-brand { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .ai-brand-mark {
   width: 30px; height: 30px; border-radius: 9px;
   background: linear-gradient(135deg, #a78bfa, #7c3aed);
-  display: grid; place-items: center; color: #fff;
+  display: grid; place-items: center; color: #fff; flex-shrink: 0;
 }
-.ai-brand b { font-size: 13px; display: block; }
-.ai-brand span { font-size: 10px; color: var(--ai-sidebar-muted); display: block; }
-.ai-mobile-x { display: none; background: none; border: 0; color: var(--ai-sidebar-muted); cursor: pointer; }
+.ai-brand-txt { min-width: 0; }
+.ai-brand-txt b { font-size: 13px; display: block; white-space: nowrap; }
+.ai-brand-txt span { font-size: 10px; color: var(--ai-sidebar-muted); display: block; white-space: nowrap; }
+.ai-mobile-x {
+  display: none;
+  background: none; border: 0; color: var(--ai-sidebar-muted);
+  cursor: pointer; padding: 4px; flex-shrink: 0;
+}
 
 .ai-new {
-  margin: 4px 12px 14px;
+  margin: 4px 12px 10px;
   padding: 10px 14px;
   background: linear-gradient(135deg, #a78bfa, #7c3aed);
   color: #fff; border: 0; border-radius: 9px;
   font-size: 13px; font-weight: 700;
-  display: flex; align-items: center; gap: 8px;
-  cursor: pointer; transition: transform 0.1s;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  cursor: pointer;
+  transition: transform 0.1s;
 }
 .ai-new:hover { transform: translateY(-1px); }
 
-.ai-conv-scroll {
-  flex: 1; overflow-y: auto; padding: 0 8px 8px;
+.ai-search-wrap {
+  margin: 0 12px 10px;
+  position: relative;
+  display: flex; align-items: center;
+  background: rgba(255,255,255,0.05);
+  border-radius: 8px;
+  padding: 0 8px;
+}
+.ai-search-icon { color: var(--ai-sidebar-muted); flex-shrink: 0; }
+.ai-search {
+  flex: 1; background: transparent; border: 0;
+  outline: none; color: #f8fafc;
+  font-size: 12px; padding: 8px 6px;
+  font-family: inherit; min-width: 0;
+}
+.ai-search::placeholder { color: #64748b; }
+.ai-search-clear {
+  background: none; border: 0; color: #64748b;
+  cursor: pointer; padding: 2px;
+  display: flex; align-items: center; flex-shrink: 0;
+}
+
+.ai-conv-scroll { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
+.ai-conv-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 8px; margin: 6px 0 4px;
 }
 .ai-conv-label {
   font-size: 10px; font-weight: 800;
   text-transform: uppercase; letter-spacing: 0.06em;
-  color: var(--ai-sidebar-muted); padding: 0 8px; margin: 6px 0 6px;
+  color: var(--ai-sidebar-muted); margin: 0;
 }
+.ai-clear-all {
+  background: none; border: 0; color: var(--ai-sidebar-muted);
+  cursor: pointer; padding: 2px; border-radius: 4px;
+  display: grid; place-items: center;
+}
+.ai-clear-all:hover { color: #f87171; }
 .ai-conv-empty {
   font-size: 11px; color: var(--ai-sidebar-muted);
-  padding: 8px 10px; line-height: 1.5;
+  padding: 10px 8px; line-height: 1.5;
 }
 .ai-conv {
   width: 100%; display: flex; align-items: center; gap: 8px;
@@ -521,10 +602,15 @@ const css = `
 .ai-conv:hover { background: rgba(255,255,255,0.05); color: #f8fafc; }
 .ai-conv.active { background: rgba(139,92,246,0.18); color: #f8fafc; }
 .ai-conv-icon { flex-shrink: 0; }
-.ai-conv-title {
-  flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.ai-conv-txt {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; gap: 1px;
 }
-.ai-conv-time { font-size: 9.5px; color: var(--ai-sidebar-muted); flex-shrink: 0; }
+.ai-conv-title {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px;
+}
+.ai-conv-time { font-size: 9.5px; color: var(--ai-sidebar-muted); }
 .ai-conv-del {
   display: none; position: absolute; right: 6px;
   background: rgba(15,23,42,0.9); border: 0;
@@ -533,56 +619,19 @@ const css = `
   align-items: center; justify-content: center;
 }
 .ai-conv:hover .ai-conv-del { display: flex; }
-.ai-conv:hover .ai-conv-time { display: none; }
 
 .ai-sidebar-bottom {
   padding: 10px 8px 12px;
   border-top: 1px solid #1e293b;
-  display: flex; flex-direction: column; gap: 2px;
-  position: relative;
 }
-.ai-model {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 10px; border-radius: 7px;
-  cursor: pointer; position: relative;
-  background: rgba(255,255,255,0.04);
-  margin-bottom: 4px;
+.ai-privacy-note {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px;
+  color: var(--ai-sidebar-muted);
+  font-size: 10.5px;
 }
-.ai-model:hover { background: rgba(255,255,255,0.07); }
-.ai-model-icon {
-  width: 24px; height: 24px; border-radius: 6px;
-  background: var(--ai-sidebar-soft); color: #a5b4fc;
-  display: grid; place-items: center; flex-shrink: 0;
-}
-.ai-model-txt { flex: 1; display: flex; flex-direction: column; }
-.ai-model-txt span { font-size: 9.5px; color: var(--ai-sidebar-muted); }
-.ai-model-txt b { font-size: 11.5px; color: #f8fafc; }
-.flip { transform: rotate(180deg); }
-.ai-model-menu {
-  position: absolute; bottom: 100%; left: 0; right: 0;
-  background: #1e293b; border: 1px solid #334155;
-  border-radius: 8px; padding: 4px; margin-bottom: 4px;
-  z-index: 20;
-}
-.ai-model-menu button {
-  width: 100%; display: flex; align-items: center; justify-content: space-between;
-  padding: 7px 10px; background: none; border: 0;
-  color: #f8fafc; font-size: 11.5px; text-align: left;
-  border-radius: 5px; cursor: pointer;
-}
-.ai-model-menu button:hover { background: #334155; }
-.ai-model-menu button.active { background: rgba(139,92,246,0.25); color: #a5b4fc; }
 
-.ai-nav {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 7px 10px;
-  background: none; border: 0; color: #94a3b8;
-  font-size: 12px; border-radius: 6px; cursor: pointer;
-  text-align: left;
-}
-.ai-nav:hover { background: rgba(255,255,255,0.05); color: #f8fafc; }
-
-/* Main */
+/* ===== MAIN ===== */
 .ai-main {
   flex: 1; display: flex; flex-direction: column; min-width: 0;
   background: var(--ai-surface);
@@ -592,7 +641,7 @@ const css = `
   padding: 14px 20px; border-bottom: 1px solid var(--ai-border);
 }
 .ai-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.ai-menu-btn { display: none; background: none; border: 0; color: inherit; cursor: pointer; }
+.ai-menu-btn { display: none; background: none; border: 0; color: inherit; cursor: pointer; padding: 4px; }
 .ai-avatar-ai {
   width: 32px; height: 32px; border-radius: 50%;
   background: linear-gradient(135deg, #a78bfa, #7c3aed);
@@ -605,20 +654,10 @@ const css = `
   max-width: 40vw;
 }
 .ai-header-titles p { margin: 1px 0 0; font-size: 10.5px; color: var(--ai-muted); }
-.ai-header-actions { display: flex; gap: 6px; }
-.ai-icon {
-  width: 30px; height: 30px; border-radius: 7px;
-  background: transparent; border: 1px solid var(--ai-border);
-  color: var(--ai-muted); cursor: pointer;
-  display: grid; place-items: center;
-}
-.ai-icon:hover { color: var(--ai-text); background: var(--ai-soft); }
 
-.ai-chat-scroll {
-  flex: 1; overflow-y: auto; padding: 20px;
-}
+.ai-chat-scroll { flex: 1; overflow-y: auto; padding: 20px; }
 .ai-welcome {
-  max-width: 620px; margin: 40px auto 0;
+  max-width: 640px; margin: 30px auto 0;
   text-align: center; color: var(--ai-text);
 }
 .ai-welcome-icon {
@@ -627,18 +666,18 @@ const css = `
   color: #6d28d9;
   display: grid; place-items: center; margin: 0 auto 16px;
 }
-.ai-welcome h3 { margin: 0 0 6px; font-size: 20px; font-weight: 700; }
-.ai-welcome p { margin: 0 0 22px; font-size: 13px; color: var(--ai-muted); line-height: 1.5; }
+.ai-welcome h3 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.ai-welcome p { margin: 0 0 22px; font-size: 13.5px; color: var(--ai-muted); line-height: 1.5; }
 .ai-suggestions {
   display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
   text-align: left;
 }
 .ai-suggestion {
-  padding: 10px 12px;
+  padding: 11px 13px;
   background: var(--ai-soft);
   border: 1px solid var(--ai-border);
   border-radius: 9px; color: var(--ai-text);
-  font-size: 12px; text-align: left; cursor: pointer;
+  font-size: 12.5px; text-align: left; cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
   font-family: inherit;
 }
@@ -718,7 +757,6 @@ const css = `
   color: #e2e8f0; overflow-x: auto;
 }
 
-/* Composer */
 .ai-composer-wrap {
   padding: 12px 20px 16px;
   border-top: 1px solid var(--ai-border);
@@ -766,23 +804,93 @@ const css = `
 
 .ai-scrim { display: none; }
 
-@media (max-width: 800px) {
-  .ai-shell { height: calc(100vh - 90px); border-radius: 0; border: 0; }
+/* =========================================================
+   RESPONSIVE — three breakpoints
+   ========================================================= */
+
+/* TABLET (768–1023px): icon rail */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ai-sidebar { width: 64px; }
+  .ai-sidebar-top { padding: 14px 8px; justify-content: center; }
+  .ai-brand { justify-content: center; }
+  .ai-brand-txt { display: none; }
+  .ai-new {
+    margin: 4px 8px 10px;
+    padding: 10px;
+    border-radius: 9px;
+  }
+  .ai-new-txt { display: none; }
+  .ai-search-wrap { display: none; }
+  .ai-conv-scroll { padding: 0 6px 8px; }
+  .ai-conv-head { display: none; }
+  .ai-conv-empty { display: none; }
+  .ai-conv {
+    padding: 10px;
+    justify-content: center;
+    position: relative;
+  }
+  .ai-conv-txt { display: none; }
+  .ai-conv-del {
+    display: flex !important;
+    top: 2px; right: 2px;
+    width: 16px; height: 16px;
+    background: rgba(15,23,42,0.95);
+  }
+  .ai-conv-del svg { width: 10px; height: 10px; }
+  /* Tooltip on hover */
+  .ai-conv:hover::after {
+    content: attr(title);
+    position: absolute;
+    left: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%);
+    background: #1e293b;
+    color: #f8fafc;
+    padding: 5px 9px;
+    border-radius: 5px;
+    font-size: 11px;
+    white-space: nowrap;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 100;
+    pointer-events: none;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  }
+  .ai-sidebar-bottom { padding: 10px 6px; }
+  .ai-privacy-note { justify-content: center; padding: 6px; }
+  .ai-privacy-note span { display: none; }
+}
+
+/* MOBILE (<768px): overlay drawer */
+@media (max-width: 767px) {
+  .ai-shell {
+    height: calc(100vh - 90px);
+    border-radius: 0;
+    border: 0;
+  }
   .ai-sidebar {
-    position: fixed; top: 0; bottom: 0; left: 0; z-index: 2001;
+    position: fixed;
+    top: 0; bottom: 0; left: 0;
+    z-index: 2001;
+    width: 272px;
     transform: translateX(-100%);
   }
   .ai-sidebar.open { transform: translateX(0); }
   .ai-scrim {
-    display: block; position: fixed; inset: 0;
-    background: rgba(0,0,0,0.55); z-index: 2000;
+    display: block;
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.55);
+    z-index: 2000;
   }
-  .ai-mobile-x { display: block; }
+  .ai-mobile-x { display: flex; }
   .ai-menu-btn { display: block; }
-  .ai-header-titles h2 { max-width: 50vw; }
+  .ai-header-titles h2 { max-width: 55vw; }
   .ai-suggestions { grid-template-columns: 1fr; }
   .ai-bubble { max-width: 90%; }
+  .ai-chat-scroll { padding: 14px; }
+  .ai-composer-wrap { padding: 10px 14px 14px; }
+  .ai-header { padding: 12px 14px; }
+  .ai-header-titles p { display: none; }
 }
 `;
-
-export { STORAGE_KEY as AI_CONVERSATIONS_STORAGE_KEY };

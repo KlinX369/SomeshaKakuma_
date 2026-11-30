@@ -617,6 +617,7 @@ export default function StudentDashboard() {
 
         {tab === 'profile' && (
           <Panel title="Profile & Security" subtitle="Identity is controlled by the secure authentication service.">
+          {/*
             <div className="profile">
               <div className="profile-card">
                 <div className="big-avatar">{first.slice(0,1).toUpperCase()}</div>
@@ -632,6 +633,7 @@ export default function StudentDashboard() {
                 ["First seen", dateText(activity.firstSeenAt)]
               ]}/>
             </div>
+            */}
             <StudentProfile user={user} />
             <button className="primary full" onClick={() => setPasswordOpen(true)}>
               <KeyRound size={15}/>Change password

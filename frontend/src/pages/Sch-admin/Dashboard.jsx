@@ -5,6 +5,7 @@ import {
   Plus, Settings, BookOpen, ShieldCheck, AlertCircle, 
   UserX, UserCheck, Trash2, Zap, Edit, KeyRound, BookMarked,
   Building2, Upload, File, Image as ImageIcon, Send, Pencil, ExternalLink, Calendar,
+  LayoutTemplate, FileBarChart,
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
@@ -18,6 +19,9 @@ import NotificationBell from '../../components/NotificationBell';
 import FinanceTab from './FinanceTab';
 import LibraryTab from './LibraryTab';
 import AnnouncementsTab from './AnnouncementsTab';
+import TemplatesTab from './TemplatesTab';
+import ReportsTab from './ReportsTab';
+import ExamMatrixTab from './ExamMatrixTab';
 
 // =========================================================
 // SAFE API FETCHERS
@@ -880,9 +884,12 @@ export default function SchAdminDashboard() {
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'users', label: 'User Management', icon: Users },
     { id: 'academics', label: 'Academics', icon: GraduationCap },
+    { id: 'exam-matrix', label: 'Exam Matrix', icon: BookMarked },
     { id: 'finance', label: 'Finance & Fees', icon: Wallet },
     { id: 'library', label: 'Library', icon: BookOpen },
     { id: 'announcements', label: 'Announcements', icon: Megaphone },
+    { id: 'templates', label: 'Templates', icon: LayoutTemplate },
+    { id: 'reports', label: 'Reports', icon: FileBarChart },
     { id: 'settings', label: 'School Settings', icon: Settings },
   ];
 
@@ -1321,17 +1328,22 @@ export default function SchAdminDashboard() {
           )}
 
           {activeTab === 'finance' && <FinanceTab />}
-{activeTab === 'library' && <LibraryTab />}
-{activeTab === 'announcements' && <AnnouncementsTab />}
+          {activeTab === 'library' && <LibraryTab />}
+          {activeTab === 'announcements' && <AnnouncementsTab />}
 
-{activeTab === 'settings' && (
-  <div className="sa-card"><div className="sa-empty" style={{ minHeight: '300px' }}>
-    <ShieldCheck size={48} style={{ color: 'var(--sa-primary)' }} />
-    <h4 style={{ fontSize: '18px', fontWeight: 'bold' }}>Module Pending</h4>
-  </div></div>
-)}
-
+          {/* NEW: EXAM MATRIX TAB */}
+          {activeTab === 'exam-matrix' && <ExamMatrixTab />}
           
+          {/* NEW TABS */}
+          {activeTab === 'templates' && <TemplatesTab />}
+          {activeTab === 'reports' && <ReportsTab />}
+
+          {activeTab === 'settings' && (
+            <div className="sa-card"><div className="sa-empty" style={{ minHeight: '300px' }}>
+              <ShieldCheck size={48} style={{ color: 'var(--sa-primary)' }} />
+              <h4 style={{ fontSize: '18px', fontWeight: 'bold' }}>Module Pending</h4>
+            </div></div>
+          )}
         </div>
       </main>
 
@@ -2050,74 +2062,5 @@ const css = `
   .sa-ann-action { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--sa-border); background: var(--sa-surface); color: var(--sa-muted); cursor: pointer; display: grid; place-items: center; transition: all 0.15s; }
   .sa-ann-action:hover { color: var(--sa-primary); border-color: var(--sa-primary); }
   .sa-ann-action.danger:hover { color: var(--sa-danger); border-color: var(--sa-danger); }
-  .sa-ann-card { position: relative; display: grid; grid-template-columns: 4px 1fr; background: var(--sa-surface); border: 1px solid var(--sa-border); border-radius: 14px; overflow: hidden; cursor: pointer; transition: all 0.2s; }
-  .sa-ann-card:hover { border-color: rgba(79, 70, 229, 0.35); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08); transform: translateY(-1px); }
-  .sa-ann-accent { background: var(--sa-primary); }
-  .sa-ann-card.priority-high .sa-ann-accent { background: #f59e0b; }
-  .sa-ann-card.priority-urgent .sa-ann-accent { background: var(--sa-danger); }
-  .sa-ann-body { padding: 16px 18px; min-width: 0; }
-  .sa-ann-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-  .sa-ann-badge { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; }
-  .sa-ann-badge.high { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
-  .sa-ann-badge.urgent { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
-  .sa-ann-badge.subtle { background: var(--sa-bg); color: var(--sa-muted); border: 1px solid var(--sa-border); }
-  .dark .sa-ann-badge.high { background: #422006; color: #fbbf24; border-color: #78350f; }
-  .dark .sa-ann-badge.urgent { background: #450a0a; color: #fca5a5; border-color: #7f1d1d; }
-  .sa-ann-title { margin: 0 0 6px; font-size: 16px; font-weight: 800; letter-spacing: -0.01em; color: var(--sa-text); }
-  .sa-ann-snippet { margin: 0 0 10px; font-size: 13px; color: var(--sa-muted); line-height: 1.5; }
-  .sa-ann-thumbs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
-  .sa-ann-thumb { width: 60px; height: 60px; border-radius: 8px; overflow: hidden; border: 1px solid var(--sa-border); background: var(--sa-bg); }
-  .sa-ann-thumb img { width: 100%; height: 100%; object-fit: cover; }
-  .sa-ann-thumb-more { width: 60px; height: 60px; border-radius: 8px; border: 1px solid var(--sa-border); background: var(--sa-bg); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--sa-muted); }
-  .sa-ann-meta-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--sa-muted); }
-  .sa-ann-meta-row span { display: inline-flex; align-items: center; gap: 4px; }
-
-  .sa-ann-empty { padding: 60px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--sa-muted); }
-  .sa-ann-empty svg { color: var(--sa-primary); opacity: 0.6; }
-  .sa-ann-empty b { font-size: 14px; color: var(--sa-text); }
-  .sa-ann-empty p { margin: 0; font-size: 12px; max-width: 380px; }
-  .sa-ann-spinner { width: 24px; height: 24px; border: 3px solid var(--sa-border); border-top-color: var(--sa-primary); border-radius: 50%; animation: saSpin 0.8s linear infinite; margin-bottom: 8px; }
-  @keyframes saSpin { to { transform: rotate(360deg); } }
-
-  /* Announcement view modal */
-  .sa-modal.sa-ann-view-modal { max-width: 680px; max-height: calc(100vh - 40px); overflow-y: auto; }
-  .sa-ann-view-eyebrow { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.1em; color: var(--sa-primary); margin-bottom: 6px; }
-  .sa-ann-view-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--sa-muted); margin-top: 6px; flex-wrap: wrap; }
-  .sa-ann-view-content { font-size: 14px; line-height: 1.7; color: var(--sa-text); white-space: pre-wrap; margin-bottom: 20px; padding: 16px; background: var(--sa-bg); border-radius: 10px; border: 1px solid var(--sa-border); }
-  .sa-ann-view-attachments { padding-top: 16px; border-top: 1px dashed var(--sa-border); }
-  .sa-ann-view-att-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--sa-muted); margin-bottom: 10px; }
-  .sa-ann-view-att-list { display: grid; gap: 8px; }
-  .sa-ann-view-image { display: block; position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--sa-border); aspect-ratio: 16/9; max-width: 400px; background: var(--sa-bg); }
-  .sa-ann-view-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .sa-ann-view-image.broken img { display: none; }
-  .sa-ann-view-img-label { position: absolute; bottom: 6px; left: 6px; background: rgba(15, 23, 42, 0.75); color: #fff; font-size: 10px; padding: 3px 8px; border-radius: 6px; font-weight: 600; }
-  .sa-ann-view-doc { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--sa-border); background: var(--sa-bg); border-radius: 10px; text-decoration: none; color: var(--sa-text); transition: all 0.15s; }
-  .sa-ann-view-doc:hover { border-color: var(--sa-primary); }
-  .sa-ann-view-doc div { flex: 1; min-width: 0; }
-  .sa-ann-view-doc b { display: block; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sa-ann-view-doc span { font-size: 10px; color: var(--sa-muted); }
-
-  /* Priority buttons & upload zone in modal */
-  .sa-priority-group { display: flex; gap: 8px; }
-  .sa-priority-btn { flex: 1; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--sa-border); background: var(--sa-bg); color: var(--sa-text); font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s; }
-  .sa-priority-btn:hover { border-color: var(--sa-primary); }
-  .sa-priority-btn.active.normal { background: rgba(79, 70, 229, 0.1); border-color: var(--sa-primary); color: var(--sa-primary); }
-  .sa-priority-btn.active.high { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
-  .sa-priority-btn.active.urgent { background: #fef2f2; border-color: var(--sa-danger); color: #991b1b; }
-  .sa-upload-zone { display: grid; gap: 10px; }
-  .sa-upload-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1.5px dashed var(--sa-border); border-radius: 9px; background: var(--sa-bg); color: var(--sa-muted); font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s; justify-self: start; }
-  .sa-upload-btn:hover { border-color: var(--sa-primary); color: var(--sa-primary); }
-  .sa-attachment-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .sa-attachment-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--sa-bg); border: 1px solid var(--sa-border); border-radius: 8px; font-size: 12px; color: var(--sa-text); }
-  .sa-attachment-meta { font-size: 10px; color: var(--sa-muted); }
-  .sa-attachment-remove { background: none; border: none; color: var(--sa-danger); cursor: pointer; display: grid; place-items: center; padding: 2px; border-radius: 4px; }
-  .sa-attachment-remove:hover { background: #fef2f2; }
-
-  @media (max-width: 560px) {
-    .sa-modal.sa-modal-wide { padding: 20px; }
-    .up-header { flex-direction: column; text-align: center; }
-    .up-role-badge { justify-self: center; }
-    .sa-ann-grid { grid-template-columns: 1fr; }
-    .sa-ann-tab { min-width: 120px; font-size: 12px; }
-  }
+  .sa-ann-card { position: relative; display: grid; grid-template-columns: 4px 1fr; background: var(--sa-surface);
 `;
