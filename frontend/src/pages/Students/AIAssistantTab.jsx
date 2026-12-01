@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { Fragment, useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   Plus, MessageSquare, Trash2, User, Bot,
   Paperclip, Send, Copy, ThumbsUp, ThumbsDown, RotateCw,
@@ -25,17 +25,27 @@ const loadStored = () => {
 const persist = (conversations, activeId) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ conversations, activeId }));
-  } catch (_) {}
+  } catch { /* ignore storage failures */ }
 };
 
 const makeId = () =>
   (crypto.randomUUID && crypto.randomUUID()) ||
   `c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
+const MAX_LOCAL_FILES = 5;
+const MAX_LOCAL_FILE_SIZE = 5 * 1024 * 1024;
+const MAX_TEXT_PREVIEW_SIZE = 256 * 1024;
+const LOCAL_FILE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'pdf', 'txt', 'md']);
+const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
 const autoTitle = (text) => {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   return clean.length > 48 ? `${clean.slice(0, 48)}…` : clean || 'New chat';
 };
+
+const formatFileSize = (size) => (
+  size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`
+);
 
 const timeAgo = (ts) => {
   if (!ts) return '';
@@ -59,27 +69,31 @@ const renderInline = (text, keyPrefix = '') => {
     if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
       return <em key={`${keyPrefix}-${i}`}>{tok.slice(1, -1)}</em>;
     }
-    return <React.Fragment key={`${keyPrefix}-${i}`}>{tok}</React.Fragment>;
+    return <Fragment key={`${keyPrefix}-${i}`}>{tok}</Fragment>;
   });
 };
 
 export default function AIAssistantTab() {
-  const [conversations, setConversations] = useState([]);
-  const [activeId, setActiveId] = useState(null);
+  const [stored] = useState(loadStored);
+  const [conversations, setConversations] = useState(stored.conversations);
+  const [activeId, setActiveId] = useState(stored.activeId);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false); // mobile overlay only
   const [copiedIdx, setCopiedIdx] = useState(null);
   const [welcome, setWelcome] = useState(null);
   const [search, setSearch] = useState('');
+  const [localFiles, setLocalFiles] = useState([]);
+  const [attachmentError, setAttachmentError] = useState('');
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const objectUrlsRef = useRef(new Set());
 
-  useEffect(() => {
-    const stored = loadStored();
-    setConversations(stored.conversations);
-    setActiveId(stored.activeId);
+  useEffect(() => () => {
+    objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    objectUrlsRef.current.clear();
   }, []);
 
   useEffect(() => {
@@ -93,7 +107,7 @@ export default function AIAssistantTab() {
       try {
         const res = await secureFetch('/api/ai/welcome');
         if (res.ok) setWelcome(await res.json());
-      } catch (_) {}
+      } catch { /* welcome content is optional */ }
     })();
   }, []);
 
@@ -140,7 +154,81 @@ export default function AIAssistantTab() {
     if (!window.confirm('Delete all conversations? This cannot be undone.')) return;
     setConversations([]);
     setActiveId(null);
-    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore storage failures */ }
+  };
+
+  const handleLocalFiles = async (event) => {
+    const files = Array.from(event.target.files || []);
+    const added = [];
+    const problems = [];
+
+    for (const file of files) {
+      if (localFiles.length + added.length >= MAX_LOCAL_FILES) {
+        problems.push(`You can preview up to ${MAX_LOCAL_FILES} files at a time.`);
+        break;
+      }
+      if (file.size > MAX_LOCAL_FILE_SIZE) {
+        problems.push(`${file.name} is larger than 5 MB.`);
+        continue;
+      }
+
+      const extension = file.name.split('.').pop()?.toLowerCase() || '';
+      if (!LOCAL_FILE_EXTENSIONS.has(extension)) {
+        problems.push(`${file.name} is not a supported local preview format.`);
+        continue;
+      }
+
+      const isImage = ['png', 'jpg', 'jpeg', 'webp'].includes(extension);
+      if (isImage && file.type && !IMAGE_MIME_TYPES.has(file.type)) {
+        problems.push(`${file.name} does not have a supported image type.`);
+        continue;
+      }
+
+      let previewText = '';
+      if (['txt', 'md'].includes(extension) && file.size <= MAX_TEXT_PREVIEW_SIZE) {
+        try {
+          previewText = (await file.text()).slice(0, 4000);
+        } catch {
+          problems.push(`${file.name} could not be read for preview.`);
+          continue;
+        }
+      }
+
+      const previewUrl = isImage ? URL.createObjectURL(file) : '';
+      if (previewUrl) objectUrlsRef.current.add(previewUrl);
+      added.push({
+        id: makeId(),
+        name: file.name,
+        size: file.size,
+        previewUrl,
+        previewText,
+        textTooLarge: ['txt', 'md'].includes(extension) && file.size > MAX_TEXT_PREVIEW_SIZE,
+        extension,
+      });
+    }
+
+    if (added.length) setLocalFiles((current) => [...current, ...added]);
+    setAttachmentError(problems.join(' '));
+    event.target.value = '';
+  };
+
+  const removeLocalFile = (fileId) => {
+    const file = localFiles.find((item) => item.id === fileId);
+    if (file?.previewUrl) {
+      URL.revokeObjectURL(file.previewUrl);
+      objectUrlsRef.current.delete(file.previewUrl);
+    }
+    setLocalFiles((current) => current.filter((item) => item.id !== fileId));
+  };
+
+  const clearLocalFiles = () => {
+    localFiles.forEach((file) => {
+      if (file.previewUrl) {
+        URL.revokeObjectURL(file.previewUrl);
+        objectUrlsRef.current.delete(file.previewUrl);
+      }
+    });
+    setLocalFiles([]);
   };
 
   const handleSend = async (e) => {
@@ -384,7 +472,6 @@ export default function AIAssistantTab() {
                 <MessageRow
                   key={idx}
                   msg={m}
-                  idx={idx}
                   copied={copiedIdx === idx}
                   onCopy={() => copyMessage(m.content, idx)}
                 />
@@ -403,8 +490,55 @@ export default function AIAssistantTab() {
         </div>
 
         <div className="ai-composer-wrap">
+          {attachmentError && <p className="ai-attachment-error" role="alert">{attachmentError}</p>}
+          {localFiles.length > 0 && (
+            <section className="ai-local-attachments" aria-label="Local file previews">
+              <div className="ai-attachments-heading">
+                <b>Local previews only</b>
+                <button type="button" onClick={clearLocalFiles}>Clear all</button>
+              </div>
+              <div className="ai-attachments-list">
+                {localFiles.map((file) => (
+                  <article className="ai-local-file" key={file.id}>
+                    {file.previewUrl && <img src={file.previewUrl} alt={`Local preview of ${file.name}`} />}
+                    <div className="ai-local-file-info">
+                      <b title={file.name}>{file.name}</b>
+                      <small>{formatFileSize(file.size)}</small>
+                      {file.previewText && (
+                        <details>
+                          <summary>Preview text</summary>
+                          <pre>{file.previewText}</pre>
+                        </details>
+                      )}
+                      {file.textTooLarge && <small>Text preview omitted for files over 256 KB.</small>}
+                      {file.extension === 'pdf' && <small>PDF content is not opened or parsed.</small>}
+                    </div>
+                    <button type="button" onClick={() => removeLocalFile(file.id)} aria-label={`Remove ${file.name}`}>
+                      Remove
+                    </button>
+                  </article>
+                ))}
+              </div>
+              <p>These files stay in this browser and are not included in AI prompts or uploaded to the server.</p>
+            </section>
+          )}
           <form className="ai-composer" onSubmit={handleSend}>
-            <button type="button" className="ai-attach" title="Attach (coming soon)">
+            <input
+              ref={fileInputRef}
+              className="ai-file-input"
+              type="file"
+              accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md"
+              multiple
+              onChange={handleLocalFiles}
+              aria-label="Choose local preview files"
+            />
+            <button
+              type="button"
+              className="ai-attach"
+              title="Preview files locally"
+              aria-label="Choose files for local preview"
+              onClick={() => fileInputRef.current?.click()}
+            >
               <Paperclip size={16} />
             </button>
             <textarea
@@ -420,14 +554,14 @@ export default function AIAssistantTab() {
               <Send size={15} />
             </button>
           </form>
-          <p className="ai-note">AI can make mistakes. Verify important information.</p>
+          <p className="ai-note">Local previews are never sent to the AI. AI can make mistakes; verify important information.</p>
         </div>
       </main>
     </div>
   );
 }
 
-function MessageRow({ msg, idx, copied, onCopy }) {
+function MessageRow({ msg, copied, onCopy }) {
   const isUser = msg.role === 'user';
   const parts = !isUser ? String(msg.content || '').split(/(```[\s\S]*?```)/g) : null;
 
@@ -461,11 +595,11 @@ function MessageRow({ msg, idx, copied, onCopy }) {
               }
               const blocks = part.split(/\n{2,}/g).filter((b) => b.trim());
               return (
-                <React.Fragment key={i}>
+                <Fragment key={i}>
                   {blocks.map((b, j) => (
                     <p key={j} style={{ whiteSpace: 'pre-wrap' }}>{renderInline(b, `p${i}-${j}`)}</p>
                   ))}
-                </React.Fragment>
+                </Fragment>
               );
             })}
             <div className="ai-msg-actions">
@@ -761,6 +895,36 @@ const css = `
   padding: 12px 20px 16px;
   border-top: 1px solid var(--ai-border);
 }
+.ai-file-input { display: none; }
+.ai-local-attachments {
+  max-width: 780px; margin: 0 auto 10px;
+  padding: 10px 12px; border: 1px solid var(--ai-border);
+  border-radius: 10px; background: var(--ai-soft);
+}
+.ai-attachments-heading { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--ai-text); }
+.ai-attachments-heading button, .ai-local-file > button {
+  border: 0; background: transparent; color: var(--ai-accent);
+  cursor: pointer; font-size: 11px; font-weight: 600;
+}
+.ai-attachments-list { display: grid; gap: 8px; margin-top: 8px; }
+.ai-local-file {
+  display: flex; align-items: flex-start; gap: 10px;
+  min-width: 0; padding: 8px; border-radius: 8px;
+  background: var(--ai-surface); color: var(--ai-text);
+}
+.ai-local-file > img { width: 44px; height: 44px; flex: 0 0 44px; border-radius: 6px; object-fit: cover; }
+.ai-local-file-info { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.ai-local-file-info b { overflow-wrap: anywhere; font-size: 11px; }
+.ai-local-file-info small, .ai-local-attachments > p { color: var(--ai-muted); font-size: 10px; }
+.ai-local-file-info details { font-size: 10px; }
+.ai-local-file-info summary { width: fit-content; color: var(--ai-accent); cursor: pointer; }
+.ai-local-file-info pre {
+  max-height: 100px; overflow: auto; margin: 5px 0 0; padding: 6px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  border-radius: 5px; background: var(--ai-soft); font-size: 10px;
+}
+.ai-local-attachments > p { margin: 8px 0 0; }
+.ai-attachment-error { max-width: 780px; margin: 0 auto 8px; color: #b91c1c; font-size: 11px; }
 .ai-composer {
   display: flex; align-items: flex-end; gap: 8px;
   background: var(--ai-soft);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Plus, X, Trash2, Bell, CalendarDays } from 'lucide-react';
 
 const STORAGE_KEY = 'sk_calendar_reminders_v1';
@@ -12,7 +12,7 @@ const loadReminders = () => {
 };
 
 const saveReminders = (r) => {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(r)); } catch (_) {}
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(r)); } catch { /* ignore storage failures */ }
 };
 
 const isoDate = (d) => {
@@ -36,14 +36,13 @@ const buildMonthGrid = (year, month) => {
 };
 
 export default function CalendarTab() {
-  const [reminders, setReminders] = useState([]);
+  const [reminders, setReminders] = useState(loadReminders);
   const [today] = useState(() => new Date());
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const [selectedDate, setSelectedDate] = useState(null);
   const [composer, setComposer] = useState(null); // { dateISO, title, time, notes }
 
-  useEffect(() => { setReminders(loadReminders()); }, []);
   useEffect(() => { saveReminders(reminders); }, [reminders]);
 
   const cells = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);

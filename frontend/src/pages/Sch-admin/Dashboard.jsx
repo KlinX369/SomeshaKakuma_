@@ -1,27 +1,31 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { 
   Users, GraduationCap, Wallet, Megaphone, LayoutDashboard, 
-  Search, Bell, Menu, X, Moon, Sun, LogOut, CheckCircle2, 
+  Search, Menu, X, Moon, Sun, LogOut, CheckCircle2,
   Plus, Settings, BookOpen, ShieldCheck, AlertCircle, 
   UserX, UserCheck, Trash2, Zap, Edit, KeyRound, BookMarked,
   Building2, Upload, File, Image as ImageIcon, Send, Pencil, ExternalLink, Calendar,
   LayoutTemplate, FileBarChart,
+  MessageCircle,
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
-  ResponsiveContainer, PieChart, Pie, Cell 
+  ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend,
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
 import StudentCreateModal from './StudentCreateModal';
 import StudentProfile from '../Students/StudentProfile';
-import InstructorProfile from './InstructorProfile';
+import InstructorProfile from '../Instructors/InstructorProfile';
 import NotificationBell from '../../components/NotificationBell';
 import FinanceTab from './FinanceTab';
 import LibraryTab from './LibraryTab';
 import AnnouncementsTab from './AnnouncementsTab';
 import TemplatesTab from './TemplatesTab';
 import ReportsTab from './ReportsTab';
+import DocumentVerificationTab from './DocumentVerificationTab';
 import ExamMatrixTab from './ExamMatrixTab';
+import CommunicationsWorkspace from '../../components/CommunicationsWorkspace';
 
 // =========================================================
 // SAFE API FETCHERS
@@ -68,13 +72,81 @@ const fetchDepartments = async () => {
   } catch { return []; }
 };
 
-const fetchClassSubjects = async () => {
-  try {
-    const res = await secureFetch('/api/sch-admin/academics/class-subjects');
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  } catch { return []; }
+const fetchStreamStats = async (streamId) => {
+  const res = await secureFetch(`/api/sch-admin/academics/streams/${encodeURIComponent(streamId)}/stats`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || 'Failed to load class-stream analytics.');
+  return data;
+};
+
+const combineStreamStats = (streamStats, className) => {
+  const genderDistribution = streamStats.reduce((total, stats) => ({
+    male: total.male + (stats.genderDistribution?.male || 0),
+    female: total.female + (stats.genderDistribution?.female || 0),
+    other: total.other + (stats.genderDistribution?.other || 0),
+  }), { male: 0, female: 0, other: 0 });
+  const subjectMap = new Map();
+  const performanceMap = new Map();
+
+  streamStats.forEach((stats) => {
+    (stats.subjects || []).forEach((subject) => {
+      const key = String(subject.subjectId);
+      const current = subjectMap.get(key) || {
+        ...subject,
+        classSubjectId: null,
+        enrolledCount: 0,
+        students: new Map(),
+      };
+      current.enrolledCount += subject.enrolledCount || 0;
+      (subject.students || []).forEach((student) => current.students.set(String(student._id), student));
+      subjectMap.set(key, current);
+    });
+
+    (stats.performance || []).forEach((exam) => {
+      const key = `${exam.examTitle}:${exam.subject || ''}`;
+      const current = performanceMap.get(key) || {
+        ...exam,
+        weightedMarks: 0,
+        weightedPercentage: 0,
+        studentsGraded: 0,
+      };
+      current.weightedMarks += (exam.averageMarks || 0) * (exam.studentsGraded || 0);
+      current.weightedPercentage += (exam.averagePercentage || 0) * (exam.studentsGraded || 0);
+      current.studentsGraded += exam.studentsGraded || 0;
+      performanceMap.set(key, current);
+    });
+  });
+
+  const totalStudents = streamStats.reduce((total, stats) => total + (stats.totalStudents || 0), 0);
+  const subjects = [...subjectMap.values()].map((subject) => {
+    const students = [...subject.students.values()];
+    return {
+      ...subject,
+      students,
+      enrolledCount: students.length,
+      percentage: totalStudents ? Math.round((students.length / totalStudents) * 100) : 0,
+    };
+  }).sort((a, b) => b.enrolledCount - a.enrolledCount);
+  const performance = [...performanceMap.values()].map((exam) => ({
+    examTitle: exam.examTitle,
+    subject: exam.subject,
+    date: exam.date,
+    averageMarks: exam.studentsGraded ? exam.weightedMarks / exam.studentsGraded : 0,
+    averagePercentage: exam.studentsGraded ? exam.weightedPercentage / exam.studentsGraded : 0,
+    studentsGraded: exam.studentsGraded,
+  }));
+
+  return {
+    stream: {
+      label: `${className} · All streams`,
+      className,
+      name: 'All streams',
+    },
+    totalStudents,
+    genderDistribution,
+    subjects,
+    performance: performance.sort((a, b) => new Date(a.date) - new Date(b.date)),
+  };
 };
 
 // NEW: Announcements fetchers
@@ -228,6 +300,10 @@ export default function SchAdminDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isDark, setIsDark] = useState(false);
+  const [analyticsClassId, setAnalyticsClassId] = useState('');
+  const [analyticsStreamSelection, setAnalyticsStreamSelection] = useState('all');
+  const [printSubjectId, setPrintSubjectId] = useState('');
+  const [reportStudentSearch, setReportStudentSearch] = useState('');
   
   // Data State
   const [stats, setStats] = useState({ students: 0, staff: 0, activeStaff: 0, attendance: '0%', revenue: 'KES 0' });
@@ -237,8 +313,6 @@ export default function SchAdminDashboard() {
   const [streams, setStreams] = useState([]);
   const [clusters, setClusters] = useState([]);
   const [departments, setDepartments] = useState([]);
-  const [classSubjects, setClassSubjects] = useState([]);
-  const [loading, setLoading] = useState(true);
 
   // NEW: Announcements state
   const [annSubTab, setAnnSubTab] = useState('organization'); // 'organization' | 'school'
@@ -305,15 +379,62 @@ export default function SchAdminDashboard() {
     try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch { return {}; }
   })();
 
+  const selectedAnalyticsClass = classes.find((classItem) => String(classItem._id) === analyticsClassId) || classes[0];
+  const analyticsStreams = selectedAnalyticsClass
+    ? streams.filter((stream) => String(stream.classId?._id || stream.classId) === String(selectedAnalyticsClass._id))
+    : [];
+  const validAnalyticsStreamSelection = analyticsStreamSelection === 'all' ||
+    analyticsStreams.some((stream) => String(stream._id) === analyticsStreamSelection);
+  const resolvedAnalyticsStreamSelection = validAnalyticsStreamSelection ? analyticsStreamSelection : 'all';
+  const analyticsQuery = useQuery({
+    queryKey: [
+      'schAdminStreamAnalytics',
+      selectedAnalyticsClass?._id || '',
+      resolvedAnalyticsStreamSelection,
+      analyticsStreams.map((stream) => stream._id).join('|'),
+    ],
+    queryFn: async () => {
+      if (resolvedAnalyticsStreamSelection !== 'all') {
+        return fetchStreamStats(resolvedAnalyticsStreamSelection);
+      }
+      const results = await Promise.all(analyticsStreams.map((stream) => fetchStreamStats(stream._id)));
+      return combineStreamStats(results, selectedAnalyticsClass?.name || 'Class');
+    },
+    enabled: activeTab === 'overview' && Boolean(selectedAnalyticsClass && analyticsStreams.length),
+    refetchInterval: activeTab === 'overview' ? 30000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const streamAnalytics = analyticsQuery.data;
+  const reportSubjects = streamAnalytics?.subjects || [];
+  const selectedReportSubject = reportSubjects.find(
+    (subject) => String(subject.subjectId) === printSubjectId
+  ) || reportSubjects[0];
+  const genderChartData = [
+    { name: 'Male', value: streamAnalytics?.genderDistribution?.male || 0, color: '#4f46e5' },
+    { name: 'Female', value: streamAnalytics?.genderDistribution?.female || 0, color: '#ec4899' },
+    { name: 'Other / unspecified', value: streamAnalytics?.genderDistribution?.other || 0, color: '#14b8a6' },
+  ].filter((entry) => entry.value > 0);
+  const subjectChartData = reportSubjects.map((subject) => ({
+    name: subject.name,
+    students: subject.enrolledCount,
+  }));
+  const performanceChartData = (streamAnalytics?.performance || []).map((exam) => ({
+    name: exam.examTitle,
+    average: Number((exam.averagePercentage || 0).toFixed(1)),
+  }));
+  const visibleReportStudents = (selectedReportSubject?.students || []).filter((student) => {
+    const query = reportStudentSearch.trim().toLowerCase();
+    return !query || `${student.name} ${student.studentId} ${student.email}`.toLowerCase().includes(query);
+  });
+
   useEffect(() => {
     if (isDark) document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
   }, [isDark]);
 
   const loadData = async () => {
-    setLoading(true);
-    const [sData, uData, subData, clsData, strData, clusData, deptData, csData] = await Promise.all([
-      fetchSchoolStats(), fetchUsers(), fetchSubjects(), fetchClasses(), fetchStreams(), fetchClusters(), fetchDepartments(), fetchClassSubjects()
+    const [sData, uData, subData, clsData, strData, clusData, deptData] = await Promise.all([
+      fetchSchoolStats(), fetchUsers(), fetchSubjects(), fetchClasses(), fetchStreams(), fetchClusters(), fetchDepartments()
     ]);
     setStats(sData);
     setUsers(uData);
@@ -322,22 +443,22 @@ export default function SchAdminDashboard() {
     setStreams(strData);
     setClusters(clusData);
     setDepartments(deptData);
-    setClassSubjects(csData);
-    setLoading(false);
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { void Promise.resolve().then(loadData); }, []);
 
   // NEW: lazy-load announcements when tab opens
   useEffect(() => {
     if (activeTab === 'announcements') {
-      setAnnLoading(true);
-      Promise.all([fetchOrgAnnouncements(), fetchSchoolAnnouncements()])
-        .then(([org, school]) => {
-          setOrgAnnouncements(org);
-          setSchoolAnnouncements(school);
-        })
-        .finally(() => setAnnLoading(false));
+      void Promise.resolve().then(() => {
+        setAnnLoading(true);
+        return Promise.all([fetchOrgAnnouncements(), fetchSchoolAnnouncements()])
+          .then(([org, school]) => {
+            setOrgAnnouncements(org);
+            setSchoolAnnouncements(school);
+          })
+          .finally(() => setAnnLoading(false));
+      });
     }
   }, [activeTab]);
 
@@ -383,8 +504,8 @@ export default function SchAdminDashboard() {
     setAnnError('');
     try {
       const fd = new FormData();
-      fd.append('file', file);
       fd.append('context', 'OTHER');
+      fd.append('file', file);
       const res = await secureFetch('/api/upload', { method: 'POST', body: fd });
       if (res.status === 404) {
         throw new Error('Upload route returned 404. Test GET /api/upload/ping — if that also 404s, restart the backend (node server.js).');
@@ -394,10 +515,10 @@ export default function SchAdminDashboard() {
       setAnnForm(f => ({
         ...f,
         attachments: [...f.attachments, {
-          url: data.file.url,
-          fileName: data.file.originalName,
-          mimeType: data.file.mimeType,
-          size: data.file.size,
+          url: data.url,
+          fileName: data.originalName || file.name,
+          mimeType: data.mimeType || file.type,
+          size: data.fileSize || file.size,
         }],
       }));
     } catch (err) {
@@ -556,7 +677,9 @@ export default function SchAdminDashboard() {
             streamId: p.streamId || prev.streamId,
           }));
         }
-      } catch (_) { /* silent */ }
+      } catch (error) {
+        console.error('[SCHOOL ADMIN STUDENT PROFILE LOAD ERROR]', error);
+      }
     } else if (u.role === 'instructor' || u.role === 'tutor') {
       try {
         const res = await secureFetch(`/api/sch-admin/instructors/${u._id}/profile`);
@@ -571,7 +694,9 @@ export default function SchAdminDashboard() {
             departmentId: p.departmentId || prev.departmentId,
           }));
         }
-      } catch (_) { /* silent */ }
+      } catch (error) {
+        console.error('[SCHOOL ADMIN INSTRUCTOR PROFILE LOAD ERROR]', error);
+      }
     }
   };
 
@@ -890,6 +1015,8 @@ export default function SchAdminDashboard() {
     { id: 'announcements', label: 'Announcements', icon: Megaphone },
     { id: 'templates', label: 'Templates', icon: LayoutTemplate },
     { id: 'reports', label: 'Reports', icon: FileBarChart },
+    { id: 'verified-documents', label: 'Document verification', icon: ShieldCheck },
+    { id: 'communications', label: 'Safeguarding & Chat', icon: MessageCircle },
     { id: 'settings', label: 'School Settings', icon: Settings },
   ];
 
@@ -982,34 +1109,209 @@ export default function SchAdminDashboard() {
                 <KPICard title="Attendance Rate" value={stats.attendance} icon={CheckCircle2} note="Today's average" />
                 <KPICard title="Fees Collected" value={stats.revenue} icon={Wallet} note="Term to date" />
               </div>
-              <div className="sa-grid-charts">
-                <div className="sa-card">
-                  <h3 className="sa-card-title">Enrollment Trend</h3>
-                  <ResponsiveContainer width="100%" height={250}>
-                    <BarChart data={[{ name: 'Term 1', students: 0 }, { name: 'Term 2', students: 0 }]}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--sa-border)" />
-                      <XAxis dataKey="name" axisLine={false} tickLine={false} />
-                      <YAxis axisLine={false} tickLine={false} />
-                      <RechartsTooltip cursor={{ fill: 'transparent' }} />
-                      <Bar dataKey="students" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+              <section className="sa-card sa-analytics-card">
+                <div className="sa-table-header">
+                  <div>
+                    <h3 className="sa-card-title" style={{ marginBottom: 4 }}>Class &amp; stream analytics</h3>
+                    <p className="sa-analytics-caption">
+                      Live enrolment, gender, subject distribution and exam averages. Refreshes every 30 seconds.
+                    </p>
+                  </div>
+                  <div className="sa-analytics-actions">
+                    <button className="sa-btn secondary" onClick={() => analyticsQuery.refetch()} disabled={!analyticsStreams.length || analyticsQuery.isFetching}>
+                      {analyticsQuery.isFetching ? 'Refreshing…' : 'Refresh'}
+                    </button>
+                    <span className="sa-refresh-status">
+                      {analyticsQuery.dataUpdatedAt ? `Updated ${new Date(analyticsQuery.dataUpdatedAt).toLocaleTimeString()}` : 'Waiting for data'}
+                    </span>
+                  </div>
                 </div>
-                <div className="sa-card">
-                  <h3 className="sa-card-title">Role Distribution</h3>
-                  <ResponsiveContainer width="100%" height={250}>
-                    <PieChart>
-                      <Pie data={[
-                        { name: 'Students', value: users.filter(u => u.role === 'student').length || 1 },
-                        { name: 'Staff', value: users.filter(u => u.role !== 'student').length || 1 }
-                      ]} innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">
-                        <Cell fill="#4f46e5" /><Cell fill="#10b981" />
-                      </Pie>
-                      <RechartsTooltip />
-                    </PieChart>
-                  </ResponsiveContainer>
+
+                <div className="sa-analytics-filters">
+                  <label>
+                    <span>Class</span>
+                    <select
+                      value={selectedAnalyticsClass?._id || ''}
+                      onChange={(event) => {
+                        setAnalyticsClassId(event.target.value);
+                        setAnalyticsStreamSelection('all');
+                        setPrintSubjectId('');
+                      }}
+                      disabled={!classes.length}
+                    >
+                      {!classes.length && <option value="">No classes available</option>}
+                      {classes.map((classItem) => (
+                        <option key={classItem._id} value={classItem._id}>{classItem.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Stream</span>
+                    <select
+                      value={resolvedAnalyticsStreamSelection}
+                      onChange={(event) => setAnalyticsStreamSelection(event.target.value)}
+                      disabled={!analyticsStreams.length}
+                    >
+                      <option value="all">All streams</option>
+                      {analyticsStreams.map((stream) => (
+                        <option key={stream._id} value={stream._id}>{stream.name}</option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
-              </div>
+
+                {analyticsQuery.isError && <div className="sa-alert">{analyticsQuery.error.message}</div>}
+                {analyticsQuery.isLoading && <div className="sa-empty">Loading class analytics…</div>}
+                {!analyticsQuery.isLoading && !analyticsStreams.length && (
+                  <div className="sa-empty">No streams are configured for this class yet.</div>
+                )}
+                {streamAnalytics && (
+                  <>
+                    <div className="sa-analytics-summary">
+                      <div><span>Students</span><strong>{streamAnalytics.totalStudents}</strong></div>
+                      <div><span>Subjects</span><strong>{reportSubjects.length}</strong></div>
+                      <div><span>Streams included</span><strong>{resolvedAnalyticsStreamSelection === 'all' ? analyticsStreams.length : 1}</strong></div>
+                    </div>
+
+                    <div className="sa-analytics-charts">
+                      <article className="sa-analytics-chart">
+                        <h4>Gender distribution</h4>
+                        {genderChartData.length ? (
+                          <ResponsiveContainer width="100%" height={245}>
+                            <PieChart>
+                              <Pie data={genderChartData} dataKey="value" nameKey="name" innerRadius={58} outerRadius={82} paddingAngle={4}>
+                                {genderChartData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
+                              </Pie>
+                              <RechartsTooltip />
+                              <Legend />
+                            </PieChart>
+                          </ResponsiveContainer>
+                        ) : <p className="sa-chart-empty">No gender data recorded.</p>}
+                      </article>
+                      <article className="sa-analytics-chart">
+                        <h4>Students by subject</h4>
+                        {subjectChartData.length ? (
+                          <ResponsiveContainer width="100%" height={245}>
+                            <BarChart data={subjectChartData} margin={{ top: 8, right: 12, left: -18, bottom: 36 }}>
+                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--sa-border)" />
+                              <XAxis dataKey="name" axisLine={false} tickLine={false} angle={-25} textAnchor="end" interval={0} height={55} />
+                              <YAxis allowDecimals={false} axisLine={false} tickLine={false} />
+                              <RechartsTooltip />
+                              <Bar dataKey="students" name="Students" fill="#4f46e5" radius={[5, 5, 0, 0]} />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        ) : <p className="sa-chart-empty">No subject enrolments recorded.</p>}
+                      </article>
+                      <article className="sa-analytics-chart sa-analytics-chart-wide">
+                        <h4>Exam averages</h4>
+                        {performanceChartData.length ? (
+                          <ResponsiveContainer width="100%" height={245}>
+                            <LineChart data={performanceChartData} margin={{ top: 8, right: 18, left: -18, bottom: 8 }}>
+                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--sa-border)" />
+                              <XAxis dataKey="name" axisLine={false} tickLine={false} />
+                              <YAxis domain={[0, 100]} unit="%" axisLine={false} tickLine={false} />
+                              <RechartsTooltip formatter={(value) => [`${value}%`, 'Average']} />
+                              <Line type="monotone" dataKey="average" name="Average" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                            </LineChart>
+                          </ResponsiveContainer>
+                        ) : <p className="sa-chart-empty">No exam results are available for this selection.</p>}
+                      </article>
+                    </div>
+
+                    <div className="sa-roster-section">
+                      <div className="sa-table-header">
+                        <div>
+                          <h4>Subject student lists</h4>
+                          <p>Select a subject to view its enrolled students and print a roster.</p>
+                        </div>
+                        <div className="sa-roster-controls">
+                          <select
+                            aria-label="Select subject roster"
+                            value={selectedReportSubject?.subjectId || ''}
+                            onChange={(event) => setPrintSubjectId(event.target.value)}
+                            disabled={!reportSubjects.length}
+                          >
+                            {!reportSubjects.length && <option value="">No subjects available</option>}
+                            {reportSubjects.map((subject) => (
+                              <option key={subject.subjectId} value={subject.subjectId}>
+                                {subject.name}{subject.isMandatory ? ' · Compulsory' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            className="sa-btn primary"
+                            onClick={() => window.print()}
+                            disabled={!selectedReportSubject?.students?.length}
+                          >
+                            Print roster
+                          </button>
+                        </div>
+                      </div>
+
+                      {selectedReportSubject && (
+                        <>
+                          <div className="sa-roster-meta">
+                            <span>{selectedReportSubject.name}</span>
+                            <span>{selectedReportSubject.isMandatory ? 'Compulsory' : 'Optional'}</span>
+                            <span>{selectedReportSubject.enrolledCount} students</span>
+                          </div>
+                          <div className="sa-search-box sa-roster-search">
+                            <Search size={16} />
+                            <input
+                              value={reportStudentSearch}
+                              onChange={(event) => setReportStudentSearch(event.target.value)}
+                              placeholder="Search name or admission number"
+                              aria-label="Search subject roster"
+                            />
+                          </div>
+                          <div className="sa-table-wrapper sa-roster-preview">
+                            <table className="sa-table">
+                              <thead><tr><th>#</th><th>Student</th><th>Admission no.</th><th>Gender</th><th>Email</th></tr></thead>
+                              <tbody>
+                                {visibleReportStudents.map((student, index) => (
+                                  <tr key={student._id}>
+                                    <td>{index + 1}</td>
+                                    <td>{student.name}</td>
+                                    <td>{student.studentId || '—'}</td>
+                                    <td>{student.gender || '—'}</td>
+                                    <td>{student.email || '—'}</td>
+                                  </tr>
+                                ))}
+                                {!visibleReportStudents.length && (
+                                  <tr><td className="sa-empty" colSpan="5">No students match this search.</td></tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {selectedReportSubject && (
+                  <div className="sa-print-roster">
+                    <h1>SomeshaKakuma</h1>
+                    <h2>{selectedAnalyticsClass?.name} — {resolvedAnalyticsStreamSelection === 'all' ? 'All streams' : streamAnalytics?.stream?.name}</h2>
+                    <h3>{selectedReportSubject.name} Student Roster</h3>
+                    <p>{selectedReportSubject.isMandatory ? 'Compulsory subject' : 'Optional subject'} · {selectedReportSubject.students.length} students · Printed {new Date().toLocaleDateString()}</p>
+                    <table>
+                      <thead><tr><th>#</th><th>Student name</th><th>Admission number</th><th>Gender</th><th>Email</th></tr></thead>
+                      <tbody>
+                        {selectedReportSubject.students.map((student, index) => (
+                          <tr key={student._id}>
+                            <td>{index + 1}</td>
+                            <td>{student.name}</td>
+                            <td>{student.studentId || '—'}</td>
+                            <td>{student.gender || '—'}</td>
+                            <td>{student.email || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
@@ -1337,6 +1639,8 @@ export default function SchAdminDashboard() {
           {/* NEW TABS */}
           {activeTab === 'templates' && <TemplatesTab />}
           {activeTab === 'reports' && <ReportsTab />}
+          {activeTab === 'verified-documents' && <DocumentVerificationTab />}
+          {activeTab === 'communications' && <CommunicationsWorkspace role="sch-admin" />}
 
           {activeTab === 'settings' && (
             <div className="sa-card"><div className="sa-empty" style={{ minHeight: '300px' }}>
@@ -1897,34 +2201,34 @@ export default function SchAdminDashboard() {
 const css = `
   :root {
     --sa-bg: #f8fafc; --sa-surface: #ffffff; --sa-text: #0f172a; --sa-muted: #64748b;
-    --sa-border: #e2e8f0; --sa-primary: #4f46e5; --sa-success: #10b981; --sa-danger: #ef4444;
+    --sa-border: #e2e8f0; --sa-primary: #1764d8; --sa-success: #10b981; --sa-danger: #ef4444;
   }
   .dark { --sa-bg: #0f172a; --sa-surface: #1e293b; --sa-text: #f8fafc; --sa-muted: #94a3b8; --sa-border: #334155; }
   * { box-sizing: border-box; }
   .sa-wrapper { display: flex; min-height: 100vh; background: var(--sa-bg); color: var(--sa-text); font-family: 'Inter', system-ui, sans-serif; transition: background 0.3s, color 0.3s; }
-  .sa-sidebar { width: 260px; background: var(--sa-surface); border-right: 1px solid var(--sa-border); display: flex; flex-direction: column; position: fixed; inset-y: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
+  .sa-sidebar { width: 260px; background: #0c1e3d; color: #f8fafc; border-right: 1px solid #1b3155; display: flex; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
   @media (min-width: 1024px) { .sa-sidebar { position: static; transform: translateX(0); } }
   .sa-sidebar.open { transform: translateX(0); }
-  .sa-brand { display: flex; align-items: center; gap: 12px; padding: 24px; border-bottom: 1px solid var(--sa-border); }
-  .sa-logo { width: 40px; height: 40px; background: var(--sa-primary); color: #fff; display: grid; place-items: center; border-radius: 12px; font-weight: 800; font-size: 20px; }
-  .sa-brand h1 { font-size: 16px; font-weight: 700; margin: 0; }
-  .sa-brand p { font-size: 12px; color: var(--sa-muted); margin: 0; }
+  .sa-brand { display: flex; align-items: center; gap: 12px; padding: 24px; border-bottom: 1px solid #263b5d; }
+  .sa-logo { width: 40px; height: 40px; background: #1764d8; color: #fff; display: grid; place-items: center; border-radius: 12px; font-weight: 800; font-size: 20px; box-shadow: 0 6px 16px rgba(23,100,216,.3); }
+  .sa-brand h1 { font-size: 15px; font-weight: 800; margin: 0; color: #fff; }
+  .sa-brand p { font-size: 12px; color: #9db0ce; margin: 3px 0 0; }
   .sa-close-btn { display: none; background: none; border: none; color: var(--sa-muted); cursor: pointer; margin-left: auto; }
   @media (max-width: 1023px) { .sa-close-btn { display: block; } }
   .sa-nav { padding: 20px 16px; flex: 1; overflow-y: auto; }
-  .sa-nav-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--sa-muted); margin-bottom: 12px; padding-left: 12px; }
-  .sa-nav-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; border: none; background: none; border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--sa-muted); cursor: pointer; transition: all 0.2s; margin-bottom: 4px; text-align: left; }
-  .sa-nav-item:hover { background: var(--sa-bg); color: var(--sa-text); }
-  .sa-nav-item.active { background: var(--sa-primary); color: #fff; }
-  .sa-sidebar-bottom { padding: 20px; border-top: 1px solid var(--sa-border); }
-  .sa-user-mini { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-  .sa-avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--sa-border); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .sa-nav-label { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .12em; color: #8297b7; margin-bottom: 12px; padding-left: 12px; }
+  .sa-nav-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; border: none; background: none; border-radius: 10px; font-size: 13px; font-weight: 600; color: #c1cde0; cursor: pointer; transition: all 0.2s; margin-bottom: 4px; text-align: left; }
+  .sa-nav-item:hover { background: #142c50; color: #fff; }
+  .sa-nav-item.active { background: #1764d8; color: #fff; box-shadow: 0 7px 18px rgba(23,100,216,.27); }
+  .sa-sidebar-bottom { padding: 20px; border-top: 1px solid #263b5d; }
+  .sa-user-mini { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: #fff; }
+  .sa-avatar { width: 36px; height: 36px; border-radius: 50%; background: #203a62; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
   .sa-user-mini p { font-size: 13px; font-weight: 600; margin: 0; }
-  .sa-user-mini span { font-size: 11px; color: var(--sa-muted); }
-  .sa-logout { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; background: none; border: 1px solid var(--sa-border); border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--sa-muted); cursor: pointer; }
-  .sa-logout:hover { color: var(--sa-danger); border-color: var(--sa-danger); }
+  .sa-user-mini span { font-size: 11px; color: #9db0ce; }
+  .sa-logout { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; background: #142c50; border: 1px solid #31486b; border-radius: 10px; font-size: 13px; font-weight: 600; color: #d3dded; cursor: pointer; }
+  .sa-logout:hover { color: #fff; border-color: #ef4444; background: #7f1d1d; }
   .sa-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .sa-topbar { height: 72px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; background: var(--sa-surface); border-bottom: 1px solid var(--sa-border); }
+  .sa-topbar { height: 72px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; background: var(--sa-surface); border-bottom: 1px solid var(--sa-border); box-shadow: 0 2px 9px rgba(15,23,42,.035); }
   .sa-topbar-left { display: flex; align-items: center; gap: 16px; }
   .sa-menu-btn { display: block; background: none; border: none; color: var(--sa-text); cursor: pointer; }
   @media (min-width: 1024px) { .sa-menu-btn { display: none; } }
@@ -1934,12 +2238,15 @@ const css = `
   .sa-icon-btn:hover { background: var(--sa-bg); }
   .sa-profile-pic { width: 36px; height: 36px; border-radius: 50%; background: var(--sa-primary); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
   .sa-content { padding: 24px; flex: 1; overflow-y: auto; }
-  .sa-card { background: var(--sa-surface); border: 1px solid var(--sa-border); border-radius: 16px; padding: 24px; margin-bottom: 24px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
+  .sa-card { background: var(--sa-surface); border: 1px solid var(--sa-border); border-radius: 16px; padding: 24px; margin-bottom: 24px; box-shadow: 0 8px 24px rgba(15,23,42,0.045); }
   .sa-card-title { font-size: 16px; font-weight: 700; margin: 0 0 20px 0; }
   .sa-grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; margin-bottom: 24px; }
-  .kpi-card { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 0; }
-  .kpi-icon { width: 48px; height: 48px; border-radius: 12px; background: #e0e7ff; color: var(--sa-primary); display: grid; place-items: center; }
-  .dark .kpi-icon { background: #312e81; color: #a5b4fc; }
+  .kpi-card { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 0; border-top: 3px solid transparent; }
+  .kpi-icon { width: 48px; height: 48px; border-radius: 12px; background: #dbeafe; color: #2563eb; display: grid; place-items: center; }
+  .sa-grid-kpi .kpi-card:nth-child(2) .kpi-icon { background: #dcfce7; color: #16a34a; }
+  .sa-grid-kpi .kpi-card:nth-child(3) .kpi-icon { background: #fce7f3; color: #db2777; }
+  .sa-grid-kpi .kpi-card:nth-child(4) .kpi-icon { background: #fef3c7; color: #d97706; }
+  .dark .kpi-icon { background: #1e3a8a; color: #93c5fd; }
   .kpi-title { font-size: 13px; color: var(--sa-muted); margin: 0 0 4px 0; font-weight: 500; }
   .kpi-value { font-size: 24px; font-weight: 800; margin: 0; }
   .kpi-note { font-size: 11px; color: var(--sa-muted); margin: 4px 0 0 0; }
@@ -2045,6 +2352,55 @@ const css = `
   .dark .sa-cluster-count.ok { background: #1e3a8a; color: #93c5fd; }
   .dark .sa-cluster-count.under { background: #78350f; color: #fbbf24; }
   .dark .sa-cluster-count.full { background: #064e3b; color: #34d399; }
+
+  .sa-analytics-card { min-width: 0; }
+  .sa-analytics-caption, .sa-refresh-status { margin: 0; color: var(--sa-muted); font-size: 12px; }
+  .sa-analytics-actions, .sa-roster-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sa-analytics-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; padding: 16px; background: var(--sa-bg); border: 1px solid var(--sa-border); border-radius: 12px; margin-bottom: 20px; }
+  .sa-analytics-filters label { display: grid; gap: 6px; color: var(--sa-muted); font-size: 12px; font-weight: 700; }
+  .sa-analytics-filters select, .sa-roster-controls select { min-width: 0; width: 100%; padding: 10px 12px; border: 1px solid var(--sa-border); border-radius: 8px; background: var(--sa-surface); color: var(--sa-text); font: inherit; }
+  .sa-analytics-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .sa-analytics-summary > div { display: grid; gap: 5px; padding: 14px 16px; border: 1px solid var(--sa-border); border-radius: 12px; background: var(--sa-bg); }
+  .sa-analytics-summary span { color: var(--sa-muted); font-size: 12px; }
+  .sa-analytics-summary strong { font-size: 22px; }
+  .sa-analytics-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 28px; }
+  .sa-analytics-chart { min-width: 0; padding: 16px; border: 1px solid var(--sa-border); border-radius: 12px; }
+  .sa-analytics-chart h4, .sa-roster-section h4 { margin: 0 0 12px; font-size: 14px; }
+  .sa-analytics-chart-wide { grid-column: 1 / -1; }
+  .sa-chart-empty { display: grid; min-height: 210px; place-items: center; margin: 0; color: var(--sa-muted); font-size: 13px; }
+  .sa-roster-section { border-top: 1px solid var(--sa-border); padding-top: 22px; }
+  .sa-roster-section .sa-table-header { margin-bottom: 14px; }
+  .sa-roster-section .sa-table-header p { margin: 0; color: var(--sa-muted); font-size: 12px; }
+  .sa-roster-controls select { width: auto; min-width: 210px; }
+  .sa-roster-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .sa-roster-meta span { padding: 5px 10px; border-radius: 999px; background: var(--sa-bg); color: var(--sa-muted); font-size: 11px; font-weight: 700; }
+  .sa-roster-search { max-width: 420px; margin-bottom: 12px; }
+  .sa-roster-preview { max-height: 360px; overflow: auto; border: 1px solid var(--sa-border); border-radius: 10px; }
+  .sa-roster-preview .sa-table th { position: sticky; top: 0; background: var(--sa-surface); }
+  .sa-roster-preview .sa-table td { padding: 10px 14px; }
+  .sa-print-roster { display: none; }
+  @media (max-width: 760px) {
+    .sa-analytics-charts { grid-template-columns: 1fr; }
+    .sa-analytics-chart-wide { grid-column: auto; }
+    .sa-analytics-card { padding: 16px; }
+    .sa-roster-controls { width: 100%; }
+    .sa-roster-controls select { flex: 1; min-width: 0; }
+  }
+  @media print {
+    @page { margin: 14mm; }
+    body * { visibility: hidden !important; }
+    .sa-content, .sa-wrapper, .sa-main { overflow: visible !important; }
+    .sa-print-roster, .sa-print-roster * { visibility: visible !important; }
+    .sa-print-roster { display: block !important; position: absolute; left: 0; top: 0; width: 100%; padding: 0; color: #111; background: #fff; font: 11pt Arial, sans-serif; }
+    .sa-print-roster h1, .sa-print-roster h2, .sa-print-roster h3, .sa-print-roster p { margin: 0 0 8px; }
+    .sa-print-roster h1 { font-size: 18pt; }
+    .sa-print-roster h2 { font-size: 14pt; }
+    .sa-print-roster h3 { margin-top: 16px; font-size: 12pt; }
+    .sa-print-roster table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    .sa-print-roster th, .sa-print-roster td { border: 1px solid #777; padding: 7px; text-align: left; }
+    .sa-print-roster th { background: #eee !important; }
+    .sa-print-roster tr { break-inside: avoid; }
+  }
 
   /* ===============================================
      NEW: Announcements UI

@@ -13,6 +13,10 @@ const materialSchema = new mongoose.Schema({
   fileSize:     { type: Number, default: 0 },
   mimeType:     { type: String, default: '', maxlength: 120 },
   thumbnailUrl: { type: String, default: '', maxlength: 2048 },
+  discussionEnabled: { type: Boolean, default: false },
+  ragStatus: { type: String, enum: ['pending', 'indexing', 'ready', 'failed'], default: 'pending', index: true },
+  ragError: { type: String, default: '', maxlength: 500 },
+  ragIndexedAt: { type: Date, default: null },
   orderIndex:   { type: Number, default: 0, index: true },
 }, { timestamps: true });
 

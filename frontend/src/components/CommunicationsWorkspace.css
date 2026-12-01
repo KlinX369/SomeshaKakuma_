@@ -1,0 +1,84 @@
+.communications-workspace { display: grid; gap: 18px; width: 100%; color: #15263a; }
+.communications-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.communications-heading h2 { margin: 3px 0 5px; font-size: clamp(1.35rem, 2.4vw, 1.8rem); }
+.communications-heading p { max-width: 700px; margin: 0; color: #64748b; font-size: .9rem; line-height: 1.55; }
+.communications-kicker { color: #16835d; font-size: .67rem; font-weight: 800; letter-spacing: .12em; }
+.communications-mode-tabs { display: flex; flex: 0 0 auto; gap: 6px; padding: 4px; border: 1px solid #dbe5e1; border-radius: 12px; background: #f8faf9; }
+.communications-mode-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px; border: 0; border-radius: 8px; color: #526476; background: transparent; font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.communications-mode-tabs button.active { color: #fff; background: #137b55; }
+.communications-context-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid #e1e9e5; border-radius: 13px; background: #fff; }
+.communications-context-bar label, .communication-compose label, .communication-start-chat label, .safeguarding-reason label { display: grid; gap: 6px; color: #425466; font-size: .76rem; font-weight: 750; }
+.communications-context-bar select, .communication-start-chat select { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid #d4dfda; border-radius: 8px; color: #203348; background: #fff; font: inherit; }
+.communication-compose { display: grid; gap: 8px; padding: 15px; border: 1px solid #dce8e2; border-radius: 13px; background: #f9fcfa; }
+.communication-compose textarea, .communication-message-compose textarea { width: 100%; min-height: 88px; resize: vertical; padding: 11px; border: 1px solid #d6e0db; border-radius: 8px; color: #203348; background: #fff; font: inherit; font-size: .88rem; }
+.communication-compose-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #78889a; font-size: .72rem; }
+.communication-compose-footer input { max-width: 220px; font-size: .74rem; }
+.communication-compose-footer span { flex: 1 1 180px; }
+.communication-compose-footer button, .communication-message-compose button, .communication-start-chat button, .safeguarding-reason button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 13px; border: 0; border-radius: 8px; color: #fff; background: #147c56; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; }
+.communication-compose-footer button:disabled, .communication-message-compose button:disabled, .communication-start-chat button:disabled, .safeguarding-reason button:disabled { opacity: .55; cursor: not-allowed; }
+.communication-post-list { display: grid; gap: 12px; }
+.communication-post { padding: 15px; border: 1px solid #e0e8e4; border-radius: 13px; background: #fff; box-shadow: 0 3px 12px rgba(28, 54, 41, .035); }
+.communication-post > header { display: flex; align-items: center; gap: 9px; }
+.communication-post > header > div:last-child { display: grid; gap: 2px; }
+.communication-post > header strong, .communication-comment strong { color: #203348; font-size: .84rem; }
+.communication-post > header span { color: #8190a0; font-size: .68rem; }
+.communication-avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: #146444; background: #e4f4ec; font-weight: 800; }
+.communication-post-body { margin: 13px 0; color: #34475b; font-size: .9rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.communication-attachments { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0; }
+.communication-attachments button { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 6px 9px; border: 1px solid #dbe5e1; border-radius: 7px; color: #216949; background: #f4faf6; font: inherit; font-size: .72rem; overflow-wrap: anywhere; cursor: pointer; }
+.communication-actions { display: flex; gap: 7px; margin: 10px 0; }
+.communication-actions button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border: 1px solid transparent; border-radius: 7px; color: #66788a; background: #f5f7f6; font: inherit; font-size: .76rem; cursor: pointer; }
+.communication-actions button[aria-pressed="true"] { border-color: #9bd6b8; color: #126d48; background: #eaf8f0; }
+.communication-comments { display: grid; gap: 8px; padding: 10px 0 0 14px; border-top: 1px solid #e9efec; }
+.communication-comment { display: grid; gap: 3px; padding: 7px 9px; border-radius: 8px; background: #f7faf8; color: #405469; font-size: .8rem; overflow-wrap: anywhere; }
+.communication-comments form { display: flex; gap: 7px; margin-top: 4px; }
+.communication-comments input { flex: 1; min-width: 0; padding: 9px; border: 1px solid #d8e2dd; border-radius: 8px; font: inherit; font-size: .8rem; }
+.communication-comments form button { padding: 7px 11px; border: 0; border-radius: 8px; color: #fff; background: #147c56; font: inherit; font-size: .76rem; cursor: pointer; }
+.communication-chat { display: grid; grid-template-columns: minmax(200px, .34fr) minmax(0, 1fr); min-height: 450px; overflow: hidden; border: 1px solid #dce6e1; border-radius: 14px; background: #fff; }
+.communication-chat-list { display: flex; flex-direction: column; gap: 8px; padding: 13px; border-right: 1px solid #e3ebe7; background: #f8fbf9; }
+.communication-chat-list > strong { padding: 4px 2px; color: #35495c; font-size: .78rem; }
+.communication-chat-list > button { display: grid; gap: 3px; padding: 10px; border: 1px solid transparent; border-radius: 9px; color: #27394b; background: transparent; text-align: left; cursor: pointer; }
+.communication-chat-list > button.selected { border-color: #c3e6d2; background: #eaf7ef; }
+.communication-chat-list > button span { font-size: .82rem; font-weight: 750; }
+.communication-chat-list > button small, .communication-chat-list p { color: #748496; font-size: .68rem; }
+.communication-start-chat { display: grid; gap: 7px; padding-bottom: 12px; border-bottom: 1px solid #e1e8e4; }
+.communication-chat-main { display: flex; min-width: 0; flex-direction: column; padding: 12px; }
+.communication-message-list { display: flex; flex: 1; flex-direction: column; gap: 9px; min-height: 300px; max-height: 540px; overflow: auto; padding: 3px; }
+.communication-message { align-self: flex-start; max-width: min(85%, 620px); padding: 9px 11px; border: 1px solid #e0e8e4; border-radius: 12px 12px 12px 3px; background: #f8fbf9; overflow-wrap: anywhere; }
+.communication-message.mine { align-self: flex-end; border-color: #c4e7d2; border-radius: 12px 12px 3px 12px; background: #ecf8f0; }
+.communication-message strong { font-size: .74rem; color: #3b5064; }
+.communication-message p { margin: 5px 0; color: #263b4f; font-size: .86rem; line-height: 1.5; white-space: pre-wrap; }
+.communication-message time { display: block; margin-top: 5px; color: #8593a1; font-size: .64rem; text-align: right; }
+.communication-message-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding-top: 9px; border-top: 1px solid #e5ece8; }
+.communication-message-compose textarea { grid-column: 1 / -1; min-height: 65px; }
+.communication-message-compose input { min-width: 0; max-width: 230px; font-size: .72rem; }
+.communication-message-compose button { justify-self: end; }
+.communication-monitor-note { margin-top: 7px; color: #7a8796; font-size: .68rem; }
+.communications-empty { display: grid; min-height: 100px; place-items: center; padding: 20px; color: #728196; font-size: .86rem; text-align: center; }
+.communications-error { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 9px; color: #991b1b; background: #fef2f2; font-size: .82rem; }
+.communications-error button { border: 0; color: inherit; background: transparent; font: inherit; font-weight: 700; cursor: pointer; }
+.safeguarding-reason { display: grid; gap: 7px; padding: 14px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+.safeguarding-reason > div { display: flex; gap: 8px; }
+.safeguarding-reason input { flex: 1; min-width: 0; padding: 10px; border: 1px solid #d7e0e8; border-radius: 8px; font: inherit; font-size: .84rem; }
+.safeguarding-grid { min-height: 360px; }
+.safeguarding-delete { align-self: flex-end; padding: 7px 10px; border: 1px solid #fecaca; border-radius: 7px; color: #991b1b; background: #fff; cursor: pointer; }
+.safeguarding-message { width: 100%; max-width: none; margin-bottom: 8px; }
+.safeguarding-officers { display: grid; gap: 8px; padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.safeguarding-officers h3 { margin: 8px 0 0; font-size: 1rem; }
+.safeguarding-officers > p { margin: 0; color: #66788a; font-size: .8rem; }
+.safeguarding-officer, .safeguarding-audit-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #edf1ef; }
+.safeguarding-officer span, .safeguarding-audit-row span { display: grid; gap: 2px; color: #35495c; font-size: .8rem; }
+.safeguarding-officer small, .safeguarding-audit-row small { color: #7b8998; font-size: .68rem; }
+.safeguarding-audit-row { align-items: flex-start; }
+.safeguarding-audit-row small { max-width: 60%; text-align: right; }
+@media (max-width: 760px) {
+  .communications-heading { flex-direction: column; }
+  .communications-mode-tabs { width: 100%; }
+  .communications-mode-tabs button { flex: 1; justify-content: center; }
+  .communications-context-bar { grid-template-columns: 1fr; }
+  .communication-chat { grid-template-columns: 1fr; }
+  .communication-chat-list { max-height: 210px; overflow: auto; border-right: 0; border-bottom: 1px solid #e3ebe7; }
+  .communication-message { max-width: 95%; }
+  .safeguarding-reason > div { flex-direction: column; }
+  .safeguarding-reason button { width: 100%; }
+}

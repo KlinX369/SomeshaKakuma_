@@ -19,6 +19,7 @@ router.get('/students/:studentId/statement', c.getStudentStatement);
 
 // Receipts
 router.get('/payments/:paymentId/receipt', c.getPaymentReceipt);
+router.post('/payments/:paymentId/verification', c.issuePaymentReceiptVerification);
 router.post('/statements/dispatch', c.dispatchArrearsStatement);
 
 module.exports = router;

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   Megaphone, RefreshCw, AlertCircle, X, Calendar, FileText,
-  Image as ImageIcon, Paperclip, ExternalLink, Eye, Clock,
+  Paperclip, ExternalLink, Clock,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -22,7 +22,7 @@ export default function Announcement() {
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const openAnnouncement = async (ann) => {
     setViewing(ann);
@@ -30,7 +30,7 @@ export default function Announcement() {
       try {
         await secureFetch(`/api/student/announcements/${ann._id}/read`, { method: 'PATCH' });
         setItems((prev) => prev.map((a) => a._id === ann._id ? { ...a, isReadByMe: true } : a));
-      } catch (_) { /* silent */ }
+      } catch { /* silent */ }
     }
   };
 

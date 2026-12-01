@@ -264,7 +264,7 @@ exports.deleteUser = async (req, res) => {
 };
 
 // =========================================================
-// CREATE STUDENT — now seeds enrolledSubjectIds from Subject.isCompulsory
+// CREATE STUDENT — seeds enrolledSubjectIds from Subject.isCompulsory
 // =========================================================
 exports.createStudent = async (req, res) => {
   try {
@@ -632,11 +632,6 @@ exports.getUserProfile = async (req, res) => {
   }
 };
 
-// =========================================================
-// GET STUDENT PROFILE — returns subjects in new shape
-// Each subject: { subjectId, name, code, isMandatory, clusterId, clusterName }
-// Auto-includes compulsory subjects from Subject.isCompulsory.
-// =========================================================
 exports.getStudentProfile = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
@@ -808,12 +803,6 @@ exports.unassignInstructorTeaching = async (req, res) => {
 
 // =========================================================
 // UPDATE STUDENT SUBJECTS — subject-based (Subject._id), cluster-aware
-// Accepts: { addSubjectId } | { removeSubjectId }
-// Legacy fallback: { addClassSubjectId } | { removeClassSubjectId }
-// Rules:
-//  - Compulsory subjects (Subject.isCompulsory) are auto-enrolled and cannot be manually added/removed.
-//  - Cluster min/max enforced on the student's class clusters.
-//  - Compulsory subjects are re-applied to the enrollment on every mutation.
 // =========================================================
 exports.updateStudentSubjects = async (req, res) => {
   try {
@@ -934,10 +923,23 @@ exports.updateStudentSubjects = async (req, res) => {
       }
     }
 
-    // Auto-apply compulsory subjects (always)
+    // Auto-apply compulsory subjects (always) — sync BOTH new and legacy fields
     const compulsory = await Subject.find({ schoolId, isCompulsory: true }).select('_id').lean();
-    const finalSet = new Set([...currentSubjectIds, ...compulsory.map((s) => String(s._id))]);
+    const compulsoryIds = compulsory.map((s) => String(s._id));
+    const finalSet = new Set([...currentSubjectIds, ...compulsoryIds]);
     enrollment.enrolledSubjectIds = Array.from(finalSet);
+
+    // ✨ FIX: re-sync legacy enrolledClassSubjectIds for compulsory subjects in this stream
+    if (compulsoryIds.length > 0 && student.streamId) {
+      const compulsoryCS = await ClassSubject.find({
+        schoolId,
+        classStreamId: student.streamId,
+        subjectId: { $in: compulsoryIds },
+      }).select('_id').lean();
+      const legacySet = new Set((enrollment.enrolledClassSubjectIds || []).map(String));
+      compulsoryCS.forEach((cs) => legacySet.add(String(cs._id)));
+      enrollment.enrolledClassSubjectIds = Array.from(legacySet);
+    }
 
     // Rebuild clusterChoices
     const newClusterChoices = [];

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Wallet, RefreshCw, AlertCircle } from 'lucide-react';
+import { RefreshCw, AlertCircle } from 'lucide-react';
+import * as Recharts from 'recharts';
 import { secureFetch } from '../../auth/authApi';
 import FeeStructureSetup from './FeeStructureSetup';
 import StudentsReceipts from './StudentsReceipts';
@@ -21,7 +22,7 @@ export default function FinanceTab() {
     finally { setLoading(false); }
   }, [year]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const subTabs = [
     { id: 'overview',    label: 'Overview' },
@@ -57,7 +58,7 @@ export default function FinanceTab() {
       {subTab === 'overview' && overview && <Overview overview={overview} />}
       {subTab === 'structures' && <FeeStructureSetup academicYear={year} onChanged={load} />}
       {subTab === 'leaderboard' && overview && (
-        <Leaderboard perClass={overview.perClass} onOpenClass={(classId) => setSubTab('students')} />
+        <Leaderboard perClass={overview.perClass} onOpenClass={() => setSubTab('students')} />
       )}
       {subTab === 'students' && <StudentsReceipts academicYear={year} classes={null} />}
     </div>
@@ -105,8 +106,7 @@ function KPI({ label, value, sub, accent }) {
 }
 
 function MiniBar({ data, dataKey, dataKeys, color }) {
-  // Recharts is already loaded in Dashboard bundle
-  const R = require('recharts');
+  const R = Recharts;
   const keys = dataKeys || [{ key: dataKey, color }];
   return (
     <R.ResponsiveContainer width="100%" height={260}>

@@ -18,31 +18,43 @@ const initials = (name) =>
   (name || 'I').split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
 export default function InstructorProfile({ instructorId, onBack, onClose }) {
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [profileResult, setProfileResult] = useState({ requestKey: '', profile: null, error: '', loading: true });
   const [reloadKey, setReloadKey] = useState(0);
+  const requestKey = JSON.stringify([instructorId || '', reloadKey]);
+  const isCurrentResult = profileResult.requestKey === requestKey;
+  const profile = isCurrentResult ? profileResult.profile : null;
+  const loading = Boolean(instructorId) && (!isCurrentResult || profileResult.loading);
+  const error = isCurrentResult ? profileResult.error : '';
 
   useEffect(() => {
     if (!instructorId) return;
     let mounted = true;
-    setLoading(true);
-    setError('');
     (async () => {
       try {
         const res = await secureFetch(`/api/sch-admin/instructors/${instructorId}/profile`);
         const data = await res.json().catch(() => ({}));
-        if (!mounted) return;
         if (!res.ok) throw new Error(data.message || 'Unable to load profile.');
-        setProfile(data.instructor || null);
+        if (mounted) {
+          setProfileResult({
+            requestKey,
+            profile: data.instructor || null,
+            error: '',
+            loading: false,
+          });
+        }
       } catch (err) {
-        if (mounted) setError(err.message || 'Unable to load profile.');
-      } finally {
-        if (mounted) setLoading(false);
+        if (mounted) {
+          setProfileResult({
+            requestKey,
+            profile: null,
+            error: err.message || 'Unable to load profile.',
+            loading: false,
+          });
+        }
       }
     })();
     return () => { mounted = false; };
-  }, [instructorId, reloadKey]);
+  }, [instructorId, reloadKey, requestKey]);
 
   const name = profile?.name || 'Instructor';
   const avatar = profile?.photoUrl || profile?.avatar || '';

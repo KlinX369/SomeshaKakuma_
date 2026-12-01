@@ -4,8 +4,10 @@ const Assignment = require('../models/Assignment');
 const AssignmentSubmission = require('../models/AssignmentSubmission');
 const ClassSubject = require('../models/ClassSubject');
 const Staff = require('../models/Schema');
-const Enrollment = require('../models/Enrollment');   
-const { notify } = require('./notificationController');   // NEW
+const Enrollment = require('../models/Enrollment');
+const Subject = require('../models/Subject');          // ✨ FIX: needed for compulsory union
+const { notify } = require('./notificationController');
+const { getProtectedMaterialUrl } = require('../services/courseRagService');
 
 const respondError = (res, error, fallback, tag) => {
   const status = error?.statusCode || 500;
@@ -17,9 +19,52 @@ async function assertEnrolledInAssignment(req, assignment) {
   const topic = await Topic.findOne({ _id: assignment.topicId, schoolId: req.user.schoolId }).lean();
   if (!topic) { const e = new Error('Topic not found.'); e.statusCode = 404; throw e; }
 
-  const enrollment = await Enrollment.findOne({ studentId: req.user._id }).lean();
-  const enrolled = (enrollment?.enrolledClassSubjectIds || []).map(String);
-  if (!enrolled.includes(String(topic.classSubjectId))) {
+  const student = await Staff.findOne({
+    _id: req.user._id,
+    schoolId: req.user.schoolId,
+    role: 'student',
+  }).select('streamId').lean();
+  if (!student?.streamId) {
+    const e = new Error('Student is not assigned to a stream.');
+    e.statusCode = 403;
+    throw e;
+  }
+
+  const classSubject = await ClassSubject.findOne({
+    _id: topic.classSubjectId,
+    schoolId: req.user.schoolId,
+    classStreamId: student.streamId,
+  }).select('subjectId').lean();
+  if (!classSubject) {
+    const e = new Error('You are not enrolled in this subject.');
+    e.statusCode = 403;
+    throw e;
+  }
+
+  const enrollment = await Enrollment.findOne({
+    studentId: student._id,
+    schoolId: req.user.schoolId,
+    streamId: student.streamId,
+  }).lean();
+  const enrolledCS = (enrollment?.enrolledClassSubjectIds || []).map(String);
+  const enrolledSubjects = (enrollment?.enrolledSubjectIds || []).map(String);
+
+  const subjectId = String(classSubject.subjectId);
+
+  const hasCS = enrolledCS.includes(String(topic.classSubjectId));
+  const hasSubject = enrolledSubjects.includes(subjectId);
+
+  let isCompulsory = false;
+  if (!hasCS && !hasSubject) {
+    const subj = await Subject.findOne({
+      _id: classSubject.subjectId,
+      schoolId: req.user.schoolId,
+      isCompulsory: true,
+    }).lean();
+    isCompulsory = Boolean(subj);
+  }
+
+  if (!hasCS && !hasSubject && !isCompulsory) {
     const e = new Error('You are not enrolled in this subject.');
     e.statusCode = 403;
     throw e;
@@ -31,11 +76,38 @@ exports.listPublishedContent = async (req, res) => {
     const student = await Staff.findById(req.user._id).lean();
     if (!student?.streamId) return res.status(400).json({ message: 'No stream assigned.' });
 
-    // FIX: use the student's real enrollment, not every subject in their stream.
+    // ✨ FIX: resolve class-subject set from ALL sources:
+    //   (1) legacy enrolledClassSubjectIds
+    //   (2) enrolledSubjectIds resolved via the stream's ClassSubjects
+    //   (3) school-wide compulsory subjects resolved via the stream's ClassSubjects
     const enrollment = await Enrollment.findOne({ studentId: req.user._id }).lean();
-    const csIds = (enrollment?.enrolledClassSubjectIds || []).map(String);
+    const csIdSet = new Set((enrollment?.enrolledClassSubjectIds || []).map(String));
+
+    const enrolledSubjectIds = (enrollment?.enrolledSubjectIds || []).map(String);
+    if (enrolledSubjectIds.length > 0) {
+      const fromSubjects = await ClassSubject.find({
+        schoolId: req.user.schoolId,
+        classStreamId: student.streamId,
+        subjectId: { $in: enrolledSubjectIds },
+      }).select('_id').lean();
+      fromSubjects.forEach((cs) => csIdSet.add(String(cs._id)));
+    }
+
+    const compulsory = await Subject.find({
+      schoolId: req.user.schoolId,
+      isCompulsory: true,
+    }).select('_id').lean();
+    if (compulsory.length > 0) {
+      const fromCompulsory = await ClassSubject.find({
+        schoolId: req.user.schoolId,
+        classStreamId: student.streamId,
+        subjectId: { $in: compulsory.map((s) => s._id) },
+      }).select('_id').lean();
+      fromCompulsory.forEach((cs) => csIdSet.add(String(cs._id)));
+    }
+
+    const csIds = Array.from(csIdSet);
     if (csIds.length === 0) {
-      // Not enrolled yet, or enrolled with no subjects → nothing to show.
       return res.status(200).json({ classSubjects: [], topics: [] });
     }
 
@@ -48,7 +120,7 @@ exports.listPublishedContent = async (req, res) => {
     const publishedTopics = await Topic.find({
       schoolId: req.user.schoolId,
       classSubjectId: { $in: csIds },
-      isPublished: true,                    // ← publish flag is the gate
+      isPublished: true,
     }).sort({ orderIndex: 1 }).lean();
 
     const topicIds = publishedTopics.map((t) => t._id);
@@ -58,11 +130,27 @@ exports.listPublishedContent = async (req, res) => {
       Assignment.find({ topicId: { $in: topicIds }, isPublished: true }).sort({ orderIndex: 1 }).lean(),
       AssignmentSubmission.find({ studentId: req.user._id }).lean(),
     ]);
+    const safeMaterials = materials.map((material) => {
+      if (material.kind === 'link') return material;
+      try {
+        return {
+          ...material,
+          fileUrl: getProtectedMaterialUrl(material.fileUrl, req.user.schoolId, material.instructorId),
+          fileAccessError: '',
+        };
+      } catch (_error) {
+        return {
+          ...material,
+          fileUrl: '',
+          fileAccessError: 'This file is unavailable. Contact your instructor.',
+        };
+      }
+    });
 
     const submissionByAssignment = new Map(submissions.map((s) => [String(s.assignmentId), s]));
 
     const materialsByTopic = new Map();
-    materials.forEach((m) => {
+    safeMaterials.forEach((m) => {
       const k = String(m.topicId);
       if (!materialsByTopic.has(k)) materialsByTopic.set(k, []);
       materialsByTopic.get(k).push(m);
@@ -103,7 +191,7 @@ exports.getAssignment = async (req, res) => {
     }).lean();
     if (!assignment) return res.status(404).json({ message: 'Assignment not found.' });
 
-    await assertEnrolledInAssignment(req, assignment);   // ← ADD
+    await assertEnrolledInAssignment(req, assignment);
 
     const submission = await AssignmentSubmission.findOne({
       assignmentId: assignment._id, studentId: req.user._id,
@@ -127,7 +215,7 @@ exports.submitAssignment = async (req, res) => {
     }).lean();
     if (!assignment) return res.status(404).json({ message: 'Assignment not found.' });
 
-    await assertEnrolledInAssignment(req, assignment);   // ← ADD
+    await assertEnrolledInAssignment(req, assignment);
 
     const hasFiles = Array.isArray(files) && files.length > 0;
     const hasText = String(textAnswer).trim().length > 0;

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
-  X, RefreshCw, ArrowLeft, Users, UserCheck, User,
-  GraduationCap, TrendingUp, BarChart3, Award, AlertCircle,
+  X, RefreshCw, ArrowLeft, Users, UserCheck,
+  TrendingUp, BarChart3, Award, AlertCircle,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, LineChart, Line, CartesianGrid,
+  Cell, LineChart, Line, CartesianGrid,
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
 
@@ -25,21 +25,24 @@ export default function ClassNStreams({ streamId, onClose, onBack }) {
   useEffect(() => {
     if (!streamId) return;
     let mounted = true;
-    setLoading(true);
-    setError('');
-    (async () => {
-      try {
-        const res = await secureFetch(`/api/sch-admin/academics/streams/${streamId}/stats`);
-        const d = await res.json().catch(() => ({}));
-        if (!mounted) return;
-        if (!res.ok) throw new Error(d.message || 'Unable to load stats.');
-        setData(d);
-      } catch (err) {
-        if (mounted) setError(err.message || 'Unable to load stats.');
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
+    void Promise.resolve().then(() => {
+      if (!mounted) return undefined;
+      setLoading(true);
+      setError('');
+      return secureFetch(`/api/sch-admin/academics/streams/${streamId}/stats`)
+        .then((res) => res.json().catch(() => ({})).then((d) => ({ res, d })))
+        .then(({ res, d }) => {
+          if (!mounted) return;
+          if (!res.ok) throw new Error(d.message || 'Unable to load stats.');
+          setData(d);
+        })
+        .catch((err) => {
+          if (mounted) setError(err.message || 'Unable to load stats.');
+        })
+        .finally(() => {
+          if (mounted) setLoading(false);
+        });
+    });
     return () => { mounted = false; };
   }, [streamId, reloadKey]);
 

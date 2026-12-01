@@ -1,15 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen, Users, FileText, CalendarDays, CheckCircle2,
-  Clock3, LogOut, Menu, Moon, Sun, RefreshCw, ShieldCheck,
-  KeyRound, X, Search, Bell, ClipboardList, GraduationCap,
-  TrendingUp, Upload, CheckSquare, UserCheck, AlertCircle
+  LogOut, Menu, Moon, Sun, RefreshCw, ShieldCheck,
+  KeyRound, X, Search, ClipboardList, GraduationCap,
+  Upload, CheckSquare, UserCheck, AlertCircle, MessageCircle
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 import MaterialsTab from './MaterialsTab';                          // NEW (was: FileUploader import)
 import NotificationBell from '../../components/NotificationBell';    // NEW
 import InstructorAssignmentsTab from './InstructorAssignmentsTab';  // NEW
+import CommunicationsWorkspace from '../../components/CommunicationsWorkspace';
 
 // =========================================================
 // HELPERS
@@ -71,8 +72,18 @@ const fetchInstructorProfile = async () => {
 
 const fetchInstructorDashboard = async () => {
   const res = await secureFetch('/api/instructor/dashboard');
-  if (!res.ok) return { exams: [], isClassTeacher: false, classTeacherAssignment: null, teachings: [] };
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.message || 'Failed to load instructor classes and exams.');
+  }
   return await res.json();
+};
+
+const fetchMyClasses = async () => {
+  const res = await secureFetch('/api/instructor/classes');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || 'Failed to load your classes.');
+  return data;
 };
 
 const fetchStudentRoster = async () => {
@@ -84,21 +95,44 @@ const fetchStudentRoster = async () => {
 
 const fetchOverview = async (date) => {
   const res = await secureFetch(`/api/instructor/attendance/overview?date=${date}`);
-  if (!res.ok) return { classOverview: null, subjectOverview: { summary: {}, bySubject: [] } };
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.message || 'Failed to load attendance overview.');
+  }
   return await res.json();
 };
 
 const fetchRoster = async (params) => {
   const q = new URLSearchParams(params).toString();
   const res = await secureFetch(`/api/instructor/attendance/roster?${q}`);
-  if (!res.ok) return { students: [] };
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.message || 'Failed to load attendance details.');
+  }
   return await res.json();
 };
 
-const fetchMarkingRoster = async (streamId, subjectId) => {
-  const q = new URLSearchParams({ streamId, ...(subjectId ? { subjectId } : {}) }).toString();
+const fetchMarkingRoster = async (streamId, subjectId, date) => {
+  const q = new URLSearchParams({
+    streamId,
+    ...(subjectId ? { subjectId } : {}),
+    ...(date ? { date } : {}),
+  }).toString();
   const res = await secureFetch(`/api/instructor/attendance/marking-roster?${q}`);
-  if (!res.ok) return { students: [] };
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.message || 'Failed to load attendance roster.');
+  }
+  return await res.json();
+};
+
+const fetchAssessmentRoster = async (classSubjectId, examId) => {
+  const q = new URLSearchParams({ classSubjectId, examId }).toString();
+  const res = await secureFetch(`/api/instructor/assessment-roster?${q}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.message || 'Failed to load assessment roster.');
+  }
   return await res.json();
 };
 
@@ -109,6 +143,13 @@ export default function InstructorDashboard() {
 
   // NEW: Shared search text for student names and admission/student IDs.
   const [studentSearch, setStudentSearch] = useState('');
+  const [assessmentSearch, setAssessmentSearch] = useState('');
+  const [classSearch, setClassSearch] = useState('');
+  const [selectedClassStreamId, setSelectedClassStreamId] = useState('');
+  const [profilePhotoUploading, setProfilePhotoUploading] = useState(false);
+  const [profilePhotoError, setProfilePhotoError] = useState('');
+  const [profilePhotoSuccess, setProfilePhotoSuccess] = useState('');
+  const queryClient = useQueryClient();
 
   // Modals & Forms
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
@@ -117,12 +158,9 @@ export default function InstructorDashboard() {
 
   // Grading State
   const [selectedExam, setSelectedExam] = useState(null);
-  const [marks, setMarks] = useState({});
-
-  // NEW: Grading tab — secure entry state
-  const [editingReason, setEditingReason] = useState({ isOpen: false, studentId: null, studentName: '', reason: '' });
-  const [originalMarks, setOriginalMarks] = useState({}); // Tracks existing marks to detect edits
   const [selectedClassSubjectId, setSelectedClassSubjectId] = useState('');
+  const [assessmentDrafts, setAssessmentDrafts] = useState({});
+  const [savingMarks, setSavingMarks] = useState(false);
 
   // Attendance State
   const [attendanceTab, setAttendanceTab] = useState('class'); // 'class' | 'subject'
@@ -130,9 +168,9 @@ export default function InstructorDashboard() {
   const [drillDown, setDrillDown] = useState(null); // { type, status, title }
   const [markClassDate, setMarkClassDate] = useState(todayISO());
   const [markSubject, setMarkSubject] = useState({ subjectStreamKey: '', date: todayISO() });
-  const [markRecords, setMarkRecords] = useState({});
-  const [markStudents, setMarkStudents] = useState([]); // NEW: full student objects for the roster
+  const [attendanceDrafts, setAttendanceDrafts] = useState({});
   const [saving, setSaving] = useState(false);
+  const [attendanceSearch, setAttendanceSearch] = useState('');
 
   // REMOVED: Material Upload State (newMaterial, isSubmittingMaterial) — handled by MaterialsTab now.
 
@@ -140,10 +178,15 @@ export default function InstructorDashboard() {
   // DATA QUERIES
   // =========================================================
   const { data: user, isLoading: userLoading } = useQuery({ queryKey: ['instructorProfile'], queryFn: fetchInstructorProfile });
-  const { data: dashboardData, isLoading: dashboardLoading, refetch: refetchDashboard } = useQuery({ queryKey: ['instructorDashboard'], queryFn: fetchInstructorDashboard });
+  const { data: dashboardData, isLoading: dashboardLoading, error: dashboardError, refetch: refetchDashboard } = useQuery({ queryKey: ['instructorDashboard'], queryFn: fetchInstructorDashboard });
   const { data: roster, isLoading: rosterLoading } = useQuery({ queryKey: ['studentRoster'], queryFn: fetchStudentRoster });
+  const { data: myClassesData, isLoading: myClassesLoading, error: myClassesError, refetch: refetchMyClasses } = useQuery({
+    queryKey: ['instructorClasses'],
+    queryFn: fetchMyClasses,
+    enabled: activeTab === 'classes',
+  });
 
-  const { data: attendanceOverview, isLoading: overviewLoading, refetch: refetchOverview } = useQuery({
+  const { data: attendanceOverview, isLoading: overviewLoading, error: overviewError, refetch: refetchOverview } = useQuery({
     queryKey: ['insOverview', overviewDate],
     queryFn: () => fetchOverview(overviewDate),
     enabled: activeTab === 'attendance',
@@ -153,9 +196,54 @@ export default function InstructorDashboard() {
   const isClassTeacher = Boolean(dashboardData?.isClassTeacher && dashboardData?.classTeacherAssignment);
   const classTeacher = dashboardData?.classTeacherAssignment;
   const teachings = dashboardData?.teachings || [];
+  const dashboardMetrics = dashboardData?.metrics || {};
+  const myClasses = myClassesData?.classes || [];
+  const selectedClass = myClasses.find((classItem) => String(classItem.streamId) === selectedClassStreamId);
+  const normalizedClassSearch = classSearch.trim().toLowerCase();
+  const filteredClasses = myClasses.filter((classItem) => (
+    `${classItem.className} ${classItem.streamName} ${classItem.subjects.map((subject) => subject.subjectName).join(' ')} ${classItem.students.map((student) => `${student.name} ${student.studentId}`).join(' ')}`
+      .toLowerCase()
+      .includes(normalizedClassSearch)
+  ));
+  const filteredClassStudents = filterAndSortStudents(selectedClass?.students, classSearch);
+  const profilePhotoUrl = user?.photoUrl || user?.avatar || '';
+  const activeMarkSubjectKey = markSubject.subjectStreamKey || String(teachings[0]?.classSubjectId || '');
+
+  const assessmentKey = `${selectedExam?._id || ''}:${selectedClassSubjectId}`;
+  const assessmentQuery = useQuery({
+    queryKey: ['instructorAssessmentRoster', selectedExam?._id, selectedClassSubjectId],
+    queryFn: () => fetchAssessmentRoster(selectedClassSubjectId, selectedExam._id),
+    enabled: Boolean(selectedExam?._id && selectedClassSubjectId),
+  });
+  const assessmentStudents = assessmentQuery.data?.students || [];
+  const assessmentMarks = assessmentDrafts[assessmentKey] || {};
+
+  const activeTeaching = teachings.find((teaching) => String(teaching.classSubjectId) === activeMarkSubjectKey);
+  const attendanceStreamId = attendanceTab === 'class' ? classTeacher?.streamId : activeTeaching?.streamId;
+  const attendanceSubjectId = attendanceTab === 'subject' ? activeTeaching?.subjectId : null;
+  const attendanceDate = attendanceTab === 'class' ? markClassDate : markSubject.date;
+  const attendanceKey = `${attendanceTab}:${attendanceStreamId || ''}:${attendanceSubjectId || ''}:${attendanceDate}`;
+  const attendanceRosterQuery = useQuery({
+    queryKey: ['instructorAttendanceRoster', attendanceKey],
+    queryFn: () => fetchMarkingRoster(attendanceStreamId, attendanceSubjectId, attendanceDate),
+    enabled: Boolean(
+      activeTab === 'attendance' &&
+      attendanceStreamId &&
+      (attendanceTab !== 'subject' || activeTeaching)
+    ),
+  });
+  const markStudents = attendanceRosterQuery.data?.students || [];
+  const markRecords = attendanceDrafts[attendanceKey] || attendanceRosterQuery.data?.attendance || {};
 
   // NEW: The shared student list is filtered and sorted before it is rendered.
   const filteredRoster = filterAndSortStudents(roster, studentSearch);
+  const filteredAssessmentStudents = filterAndSortStudents(assessmentStudents, assessmentSearch);
+  const attendanceCounts = markStudents.reduce((counts, student) => {
+    const status = markRecords[student._id];
+    if (status) counts[status] = (counts[status] || 0) + 1;
+    return counts;
+  }, {});
+  const unmarkedCount = markStudents.filter((student) => !markRecords[student._id]).length;
 
   // Dark mode
   useEffect(() => {
@@ -163,70 +251,23 @@ export default function InstructorDashboard() {
     else document.documentElement.classList.remove('dark');
   }, [isDark]);
 
-  // Auto-pick first subject-stream when subject tab opens
-  useEffect(() => {
-    if (activeTab === 'attendance' && attendanceTab === 'subject') {
-      const first = teachings?.[0];
-      if (first && !markSubject.subjectStreamKey) {
-        setMarkSubject((s) => ({ ...s, subjectStreamKey: String(first.classSubjectId) }));
-      }
-    }
-    // eslint-disable-next-line
-  }, [activeTab, attendanceTab, dashboardData]);
-
-  // Load class roster when class attendance tab is active
-  useEffect(() => {
-    if (activeTab === 'attendance' && attendanceTab === 'class' && classTeacher) loadClassRoster();
-    // eslint-disable-next-line
-  }, [activeTab, attendanceTab, classTeacher?.streamId]);
-
-  // Load subject roster when subject selector changes
-  useEffect(() => {
-    if (activeTab === 'attendance' && attendanceTab === 'subject' && markSubject.subjectStreamKey) loadSubjectRoster();
-    // eslint-disable-next-line
-  }, [activeTab, attendanceTab, markSubject.subjectStreamKey]);
-
   // =========================================================
   // HANDLERS
   // =========================================================
-  const loadClassRoster = async () => {
-    if (!classTeacher) return;
-    setSaving(true);
-    try {
-      const data = await fetchMarkingRoster(classTeacher.streamId);
-      const students = data.students || [];
-      const initial = {};
-      students.forEach((s) => { initial[s._id] = 'Present'; });
-      setMarkStudents(students); // NEW: keep the full student objects
-      setMarkRecords(initial);
-    } finally { setSaving(false); }
-  };
-
-  const loadSubjectRoster = async () => {
-    const teaching = teachings.find((t) => String(t.classSubjectId) === markSubject.subjectStreamKey);
-    if (!teaching) return;
-    setSaving(true);
-    try {
-      const data = await fetchMarkingRoster(teaching.streamId, teaching.subjectId);
-      const students = data.students || [];
-      const initial = {};
-      students.forEach((s) => { initial[s._id] = 'Present'; });
-      setMarkStudents(students); // NEW: keep the full student objects
-      setMarkRecords(initial);
-    } finally { setSaving(false); }
-  };
-
   const handleSaveAttendance = async (type) => {
-    const records = Object.keys(markRecords).map((studentId) => ({
-      studentId, status: markRecords[studentId],
-    }));
+    const records = markStudents
+      .map((student) => ({ studentId: student._id, status: markRecords[student._id] }))
+      .filter((record) => record.status);
     if (!records.length) return alert('No students to mark.');
+    if (records.length !== markStudents.length) {
+      return alert('Mark every student, or use “Mark all present” before saving.');
+    }
 
     let payload;
     if (type === 'class') {
       payload = { type: 'class', streamId: classTeacher.streamId, date: markClassDate, records };
     } else {
-      const teaching = teachings.find((t) => String(t.classSubjectId) === markSubject.subjectStreamKey);
+      const teaching = activeTeaching;
       if (!teaching) return alert('Select a subject first.');
       payload = { type: 'subject', streamId: teaching.streamId, subjectId: teaching.subjectId, date: markSubject.date, records };
     }
@@ -240,7 +281,18 @@ export default function InstructorDashboard() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to save.');
       alert('Attendance saved.');
-      refetchOverview();
+      const savedDate = type === 'class' ? markClassDate : markSubject.date;
+      setAttendanceDrafts((drafts) => {
+        const next = { ...drafts };
+        delete next[attendanceKey];
+        return next;
+      });
+      await attendanceRosterQuery.refetch();
+      if (overviewDate === savedDate) {
+        await refetchOverview();
+      } else {
+        setOverviewDate(savedDate);
+      }
     } catch (err) {
       alert(err.message);
     } finally {
@@ -250,6 +302,76 @@ export default function InstructorDashboard() {
 
   const openDrillDown = (type, status, title) => {
     setDrillDown({ type, status, title });
+  };
+
+  const handleProfilePhotoChange = async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    setProfilePhotoError('');
+    setProfilePhotoSuccess('');
+    if (!file.type.startsWith('image/')) {
+      setProfilePhotoError('Choose an image file for your profile photo.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProfilePhotoError('Profile photos must be 5 MB or smaller.');
+      return;
+    }
+
+    setProfilePhotoUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('context', 'profile-pic');
+      formData.append('file', file);
+      const uploadResponse = await secureFetch('/api/upload', { method: 'POST', body: formData });
+      const uploadData = await uploadResponse.json().catch(() => ({}));
+      if (!uploadResponse.ok || !uploadData.url) {
+        throw new Error(uploadData.message || 'Profile photo upload failed.');
+      }
+
+      const profileResponse = await secureFetch('/api/instructor/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ photoUrl: uploadData.url }),
+      });
+      const profileData = await profileResponse.json().catch(() => ({}));
+      if (!profileResponse.ok) {
+        throw new Error(profileData.message || 'The photo uploaded, but your profile could not be updated.');
+      }
+
+      const savedPhotoUrl = profileData.photoUrl || uploadData.url;
+      queryClient.setQueryData(['instructorProfile'], (current) => ({
+        ...current,
+        photoUrl: savedPhotoUrl,
+        avatar: savedPhotoUrl,
+      }));
+      setProfilePhotoSuccess('Profile photo updated and synced to your sidebar.');
+    } catch (error) {
+      setProfilePhotoError(error.message || 'Profile photo update failed.');
+    } finally {
+      setProfilePhotoUploading(false);
+    }
+  };
+
+  const navigateToTab = (tab) => {
+    setActiveTab(tab);
+    setSelectedExam(null);
+    setIsSidebarOpen(false);
+  };
+
+  const openClassAttendance = (classItem) => {
+    if (classItem.isClassTeacher || String(classTeacher?.streamId) === String(classItem.streamId)) {
+      setAttendanceTab('class');
+    } else if (classItem.subjects.length > 0) {
+      setAttendanceTab('subject');
+      setMarkSubject((current) => ({
+        ...current,
+        subjectStreamKey: String(classItem.subjects[0].classSubjectId),
+      }));
+    }
+    navigateToTab('attendance');
   };
 
   const handleLogout = async () => {
@@ -290,16 +412,21 @@ export default function InstructorDashboard() {
     );
     if (!teaching) return alert('Please select a subject & class.');
 
-    const results = Object.keys(marks).map(studentId => ({
-      studentId,
-      marksObtained: Number(marks[studentId]),
-    }));
+    const results = assessmentStudents.flatMap((student) => {
+      const value = assessmentMarks[student._id] ?? student.marksObtained;
+      if (value === '' || value === null || value === undefined) return [];
+      return [{ studentId: student._id, marksObtained: Number(value) }];
+    });
     if (results.length === 0) return alert('Please enter marks first.');
 
     // Detect edits and collect the audit reason once for all changed marks.
-    const edits = results.filter(r =>
-      originalMarks[r.studentId] !== undefined &&
-      originalMarks[r.studentId] !== r.marksObtained
+    const originalMarks = new Map(assessmentStudents.map((student) => [
+      String(student._id),
+      student.marksObtained === null || student.marksObtained === undefined ? undefined : Number(student.marksObtained),
+    ]));
+    const edits = results.filter((result) =>
+      originalMarks.get(String(result.studentId)) !== undefined &&
+      originalMarks.get(String(result.studentId)) !== result.marksObtained
     );
 
     if (edits.length > 0) {
@@ -312,6 +439,7 @@ export default function InstructorDashboard() {
       edits.forEach(e => { e.reason = reason.trim(); });
     }
 
+    setSavingMarks(true);
     try {
       const res = await secureFetch('/api/instructor/submit-marks', {
         method: 'POST',
@@ -327,24 +455,15 @@ export default function InstructorDashboard() {
       if (!res.ok) throw new Error(data.message || 'Save failed');
 
       alert('Marks saved securely!');
-      setSelectedExam(null);
-      setSelectedClassSubjectId('');
-      setMarks({});
-      setOriginalMarks({});
-      refetchDashboard();
+      setAssessmentDrafts((drafts) => {
+        const next = { ...drafts };
+        delete next[assessmentKey];
+        return next;
+      });
+      await assessmentQuery.refetch();
     } catch (err) {
       alert(err.message);
-    }
-  };
-
-  const handlePublishExam = async (examId) => {
-    if (!window.confirm('Are you sure you want to publish these results? Students will see them immediately.')) return;
-    try {
-      const res = await secureFetch(`/api/instructor/exams/${examId}/publish`, { method: 'PATCH' });
-      const data = await res.json();
-      if (res.ok) { alert('Class results published successfully!'); refetchDashboard(); }
-      else { alert(data.message); }
-    } catch (err) { alert('Failed to publish.'); }
+    } finally { setSavingMarks(false); }
   };
 
   // REMOVED: handleSaveMaterial (now fully handled by MaterialsTab).
@@ -356,6 +475,7 @@ export default function InstructorDashboard() {
     { id: 'assignments', label: 'Assignments & Grading', icon: FileText },   // NEW
     { id: 'attendance', label: 'Attendance', icon: CheckSquare },
     { id: 'materials', label: 'Learning Materials', icon: FileText },
+    { id: 'communications', label: user?.safeguardingOfficer ? 'Communications & Safeguarding' : 'Communications', icon: MessageCircle },
     { id: 'profile', label: 'My Profile', icon: ShieldCheck },
   ];
 
@@ -379,7 +499,7 @@ export default function InstructorDashboard() {
         <div className="ins-brand">
           <div className="ins-logo">S</div>
           <div>
-            <h1>Somesha</h1>
+            <h1>SomeshaKakuma</h1>
             <p>Instructor Portal</p>
           </div>
           <button className="ins-close-btn" onClick={() => setIsSidebarOpen(false)}><X size={20} /></button>
@@ -401,7 +521,9 @@ export default function InstructorDashboard() {
 
         <div className="ins-sidebar-bottom">
           <div className="ins-user-mini">
-            <div className="ins-avatar">{user?.name?.charAt(0) || 'T'}</div>
+            <div className="ins-avatar">
+              {profilePhotoUrl ? <img src={profilePhotoUrl} alt={`${user?.name || 'Instructor'} profile`} /> : user?.name?.charAt(0) || 'T'}
+            </div>
             <div>
               <p>{user?.name || 'Instructor'}</p>
               <span>{user?.email}</span>
@@ -418,15 +540,17 @@ export default function InstructorDashboard() {
         <header className="ins-topbar">
           <div className="ins-topbar-left">
             <button className="ins-menu-btn" onClick={() => setIsSidebarOpen(true)}><Menu size={24} /></button>
-            <div className="ins-search-box">
-              <Search size={18} />
-              <input
-                type="text"
-                placeholder="Search students by admission no. or name..."
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-              />
-            </div>
+            {activeTab !== 'classes' && (
+              <div className="ins-search-box">
+                <Search size={18} />
+                <input
+                  type="text"
+                  placeholder="Search students by admission no. or name..."
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                />
+              </div>
+            )}
           </div>
           <div className="ins-topbar-right">
             <button onClick={() => setIsDark(!isDark)} className="ins-icon-btn">
@@ -458,12 +582,13 @@ export default function InstructorDashboard() {
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div className="ins-fade-in">
+                {dashboardError && <p className="ins-inline-error" role="alert">{dashboardError.message}</p>}
                 <div className="ins-grid-kpi">
                   {[
-                    { title: 'Active Classes', value: '—', icon: BookOpen, color: '#3b82f6', bg: '#eff6ff' },
-                    { title: 'Total Students', value: roster?.length || '0', icon: Users, color: '#10b981', bg: '#ecfdf5' },
-                    { title: 'Pending Grading', value: exams.filter(e => e.status === 'Scheduled').length, icon: ClipboardList, color: '#f59e0b', bg: '#fffbeb' },
-                    { title: 'Portal Time', value: '—', icon: Clock3, color: '#8b5cf6', bg: '#f5f3ff' },
+                    { title: 'Active Classes', value: dashboardLoading ? '…' : dashboardError ? '—' : dashboardMetrics.activeClasses ?? 0, detail: 'Unique class and stream groups', icon: BookOpen, color: '#3b82f6', bg: '#eff6ff' },
+                    { title: 'Total Students', value: dashboardLoading ? '…' : dashboardError ? '—' : dashboardMetrics.totalStudents ?? 0, detail: 'Students across your classes', icon: Users, color: '#10b981', bg: '#ecfdf5' },
+                    { title: 'Pending Grading', value: dashboardLoading ? '…' : dashboardError ? '—' : dashboardMetrics.pendingGradings ?? 0, detail: 'Submitted work to review', icon: ClipboardList, color: '#f59e0b', bg: '#fffbeb' },
+                    { title: 'Subjects Taught', value: dashboardLoading ? '…' : dashboardError ? '—' : dashboardMetrics.subjectsTaught ?? teachings.length, detail: 'Assigned class subjects', icon: GraduationCap, color: '#8b5cf6', bg: '#f5f3ff' },
                   ].map((stat, i) => (
                     <div key={i} className="ins-card ins-kpi-card">
                       <div className="ins-kpi-icon" style={{ background: stat.bg, color: stat.color }}>
@@ -472,6 +597,7 @@ export default function InstructorDashboard() {
                       <div>
                         <p className="ins-kpi-title">{stat.title}</p>
                         <h3 className="ins-kpi-value">{stat.value}</h3>
+                        <span className="ins-kpi-detail">{stat.detail}</span>
                       </div>
                     </div>
                   ))}
@@ -480,10 +606,145 @@ export default function InstructorDashboard() {
                 <div className="ins-welcome-banner">
                   <h3>Welcome to your Workspace</h3>
                   <p>
-                    Use the sidebar to navigate to Attendance, Grading, or your Student Roster.
-                    Your Master Exams are managed by the Academic Admin, while you can create and publish Class exams directly.
+                    Review your classes, keep student registers up to date, and work through submitted assignments that are waiting for grades.
                   </p>
+                  <div className="ins-overview-actions">
+                    <button className="ins-btn secondary" onClick={() => navigateToTab('classes')}>View my classes</button>
+                    <button className="ins-btn secondary" onClick={() => navigateToTab('assignments')}>Review submissions</button>
+                    <button className="ins-btn secondary" onClick={() => navigateToTab('attendance')}>Open attendance</button>
+                  </div>
                 </div>
+              </div>
+            )}
+
+            {activeTab === 'classes' && (
+              <div className="ins-fade-in">
+                <section className="ins-card">
+                  <div className="ins-card-header ins-flex-between">
+                    <div>
+                      <h3>My Classes</h3>
+                      <p>Review your assigned class streams, student rosters, and assessment workload.</p>
+                    </div>
+                    <div className="ins-class-toolbar">
+                      <label className="ins-search-field">
+                        <Search size={16} />
+                        <input value={classSearch} onChange={(e) => setClassSearch(e.target.value)} placeholder="Search classes or students" />
+                      </label>
+                      <button className="ins-btn secondary" onClick={() => refetchMyClasses()} disabled={myClassesLoading}>
+                        <RefreshCw size={15} className={myClassesLoading ? 'animate-spin' : ''} />
+                        {myClassesLoading ? 'Refreshing…' : 'Refresh'}
+                      </button>
+                    </div>
+                  </div>
+                  {myClassesError && <p className="ins-inline-error" role="alert">{myClassesError.message}</p>}
+                  {myClassesLoading ? (
+                    <div className="ins-class-empty">Loading your classes…</div>
+                  ) : myClassesError ? null : filteredClasses.length === 0 ? (
+                    <div className="ins-class-empty">
+                      <BookOpen size={30} />
+                      <b>{normalizedClassSearch ? 'No classes match your search.' : 'No teaching assignments yet.'}</b>
+                      <span>Ask the school admin to assign you to a class stream and subject.</span>
+                    </div>
+                  ) : (
+                    <div className="ins-class-grid">
+                      {filteredClasses.map((classItem) => (
+                        <article className="ins-class-card" key={classItem.streamId}>
+                          <div className="ins-class-card-top">
+                            <span className="ins-class-icon"><BookOpen size={18} /></span>
+                            <span className="ins-class-student-count">{classItem.studentCount} students</span>
+                          </div>
+                          <h4>{classItem.className} <span>· {classItem.streamName}</span></h4>
+                          <p className="ins-class-subjects">
+                            {classItem.subjects.length
+                              ? classItem.subjects.map((subject) => subject.subjectName).join(' · ')
+                              : 'Class teacher assignment'}
+                          </p>
+                          <div className="ins-class-stats">
+                            <span>{classItem.subjects.length} subject{classItem.subjects.length === 1 ? '' : 's'}</span>
+                            <span>{classItem.subjects.reduce((sum, subject) => sum + subject.assignmentsCount, 0)} assignments</span>
+                            <span>{classItem.subjects.reduce((sum, subject) => sum + subject.pendingGradings, 0)} to grade</span>
+                          </div>
+                          <div className="ins-class-actions">
+                            <button className="ins-btn primary small" onClick={() => setSelectedClassStreamId(String(classItem.streamId))}>
+                              View roster
+                            </button>
+                            <button className="ins-btn secondary small" onClick={() => openClassAttendance(classItem)}>
+                              Attendance
+                            </button>
+                            <button className="ins-btn secondary small" onClick={() => navigateToTab('grading')}>
+                              Assessments
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {selectedClass && (
+                  <section className="ins-card">
+                    <div className="ins-card-header ins-flex-between">
+                      <div>
+                        <h3>{selectedClass.className} · {selectedClass.streamName}</h3>
+                        <p>{selectedClass.studentCount} students · {selectedClass.subjects.length} assigned subjects</p>
+                      </div>
+                      <button className="ins-btn secondary" onClick={() => setSelectedClassStreamId('')}>Close roster</button>
+                    </div>
+                    <div className="ins-class-detail-actions">
+                      <button className="ins-btn primary small" onClick={() => navigateToTab('assignments')}>Manage assignments</button>
+                      <button className="ins-btn secondary small" onClick={() => navigateToTab('grading')}>Open exam grading</button>
+                      <button className="ins-btn secondary small" onClick={() => openClassAttendance(selectedClass)}>Take attendance</button>
+                    </div>
+
+                    <h4 className="ins-class-section-title">Subjects and grading workload</h4>
+                    {selectedClass.subjects.length ? (
+                      <div className="ins-table-wrapper">
+                        <table className="ins-table">
+                          <thead><tr><th>Subject</th><th>Type</th><th>Assignments</th><th>Pending grading</th></tr></thead>
+                          <tbody>
+                            {selectedClass.subjects.map((subject) => (
+                              <tr key={subject.classSubjectId}>
+                                <td><b>{subject.subjectName}</b>{subject.subjectCode && <span className="ins-class-code"> {subject.subjectCode}</span>}</td>
+                                <td>{subject.isMandatory ? 'Compulsory' : 'Optional'}</td>
+                                <td>{subject.assignmentsCount}</td>
+                                <td>{subject.pendingGradings}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : <p className="ins-empty">No subject assignments are attached to this class stream.</p>}
+
+                    <h4 className="ins-class-section-title">Student roster</h4>
+                    {filteredClassStudents.length ? (
+                      <div className="ins-table-wrapper">
+                        <table className="ins-table">
+                          <thead><tr><th>Admission No.</th><th>Student</th><th>Email</th></tr></thead>
+                          <tbody>
+                            {filteredClassStudents.map((student) => (
+                              <tr key={student._id}>
+                                <td className="ins-td-mono">{student.studentId || '—'}</td>
+                                <td>
+                                  <span className="ins-class-student">
+                                    <span className="ins-class-student-avatar">
+                                      {student.photoUrl || student.avatar
+                                        ? <img src={student.photoUrl || student.avatar} alt="" />
+                                        : student.name?.charAt(0) || '?'}
+                                    </span>
+                                    {student.name}
+                                  </span>
+                                </td>
+                                <td>{student.email || '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="ins-class-empty">{classSearch ? 'No students match your search.' : 'No students are assigned to this stream.'}</p>
+                    )}
+                  </section>
+                )}
               </div>
             )}
 
@@ -531,7 +792,9 @@ export default function InstructorDashboard() {
                           <tr><th>Exam Title</th><th>Term/Year</th><th>Status</th><th>Actions</th></tr>
                         </thead>
                         <tbody>
-                          {dashboardLoading ? <tr><td colSpan="4" className="ins-table-empty">Loading exams...</td></tr> : exams?.map(e => (
+                          {dashboardLoading ? <tr><td colSpan="4" className="ins-table-empty">Loading exams...</td></tr> :
+                            dashboardError ? <tr><td colSpan="4" className="ins-table-empty ins-error">{dashboardError.message}</td></tr> :
+                              exams?.map(e => (
                             <tr key={e._id}>
                               <td><b>{e.title}</b></td>
                               <td>{e.term} - {e.academicYear}</td>
@@ -541,30 +804,33 @@ export default function InstructorDashboard() {
                                   <button className="ins-btn primary small" onClick={() => {
                                     setSelectedExam(e);
                                     setSelectedClassSubjectId('');
-                                    setMarks({});
-                                    setOriginalMarks({});
+                                    setAssessmentSearch('');
                                   }} disabled={e.status === 'Published'}>Enter Marks</button>
                                 </div>
                               </td>
                             </tr>
                           ))}
-                          {exams?.length === 0 && <tr><td colSpan="4" className="ins-table-empty">No exams assigned.</td></tr>}
+                          {!dashboardLoading && !dashboardError && exams.length === 0 && <tr><td colSpan="4" className="ins-table-empty">No exams assigned.</td></tr>}
                         </tbody>
                       </table>
                     </div>
                   </>
                 ) : (
                   <>
-                    <button className="ins-back-btn" onClick={() => { setSelectedExam(null); setMarks({}); setOriginalMarks({}); }}>← Back to Exams</button>
+                    <button className="ins-back-btn" onClick={() => { setSelectedExam(null); setSelectedClassSubjectId(''); }}>← Back to Exams</button>
 
                     <div className="ins-card-header">
                       <h3>{selectedExam.title} - Enter Marks</h3>
                       <p>Select your assigned subject and class to begin.</p>
                     </div>
+                    {dashboardError && <p className="ins-inline-error">{dashboardError.message}</p>}
 
                     {/* Subject & Class Selectors */}
                     <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
-                      <select className="ins-select" value={selectedClassSubjectId} onChange={e => setSelectedClassSubjectId(e.target.value)}>
+                      <select className="ins-select" value={selectedClassSubjectId} onChange={e => {
+                        setSelectedClassSubjectId(e.target.value);
+                        setAssessmentSearch('');
+                      }} disabled={dashboardLoading || Boolean(dashboardError)}>
                         <option value="">— Select Subject & Class —</option>
                         {teachings.map(t => (
                           <option key={t.classSubjectId} value={String(t.classSubjectId)}>
@@ -573,15 +839,34 @@ export default function InstructorDashboard() {
                         ))}
                       </select>
                     </div>
+                    {!dashboardLoading && !dashboardError && teachings.length === 0 && (
+                      <p className="ins-inline-error">No teaching assignments are available for this account. Ask the school admin to assign your class and subject.</p>
+                    )}
 
                     {selectedClassSubjectId && (
+                      <>
+                      <div className="ins-assessment-context">
+                        <span>{teachings.find((t) => String(t.classSubjectId) === selectedClassSubjectId)?.label}</span>
+                        <span>{assessmentStudents.length} students</span>
+                        <span>{assessmentStudents.filter((student) => student.marksObtained !== null && student.marksObtained !== undefined).length} marks already saved</span>
+                      </div>
+                      <label className="ins-search-field ins-assessment-search">
+                        <Search size={16} />
+                        <input
+                          value={assessmentSearch}
+                          onChange={(e) => setAssessmentSearch(e.target.value)}
+                          placeholder="Search this class roster by name or admission number"
+                        />
+                      </label>
                       <div className="ins-table-wrapper">
                         <table className="ins-table">
                           <thead>
                             <tr><th>Admission No.</th><th>Student Name</th><th>Marks (Max: {selectedExam.maxMarks})</th></tr>
                           </thead>
                           <tbody>
-                            {filteredRoster.map(s => (
+                            {assessmentQuery.isLoading ? <tr><td colSpan="3" className="ins-table-empty">Loading class roster…</td></tr> :
+                              assessmentQuery.error ? <tr><td colSpan="3" className="ins-table-empty ins-error">{assessmentQuery.error.message}</td></tr> :
+                              filteredAssessmentStudents.length ? filteredAssessmentStudents.map(s => (
                               <tr key={s.id || s._id}>
                                 <td className="ins-td-mono">{s.admissionNumber || s.studentId}</td>
                                 <td>{s.name}</td>
@@ -589,30 +874,35 @@ export default function InstructorDashboard() {
                                   <input
                                     type="number"
                                     className="ins-input"
-                                    value={marks[s.id || s._id] || ''}
+                                    value={assessmentMarks[s._id] ?? (s.marksObtained ?? '')}
+                                    min="0"
+                                    max={selectedExam.maxMarks}
                                     onChange={e => {
                                       const val = e.target.value;
-                                      // Check if it's an edit
-                                      const original = originalMarks[s.id || s._id];
-                                      if (original !== undefined && Number(val) !== original && val !== '') {
-                                         // In a robust app, you'd open a modal here to ask for reason.
-                                         // For this snippet, we'll just alert the user that the backend will require a reason.
-                                      }
-                                      setMarks({ ...marks, [s.id || s._id]: val });
+                                      setAssessmentDrafts((drafts) => ({
+                                        ...drafts,
+                                        [assessmentKey]: {
+                                          ...(drafts[assessmentKey] || {}),
+                                          [s._id]: val,
+                                        },
+                                      }));
                                     }}
                                     placeholder="—"
                                   />
                                 </td>
                               </tr>
-                            ))}
+                            )) : <tr><td colSpan="3" className="ins-table-empty">
+                              {assessmentSearch ? 'No students match your search.' : 'No students are assigned to this subject and stream.'}
+                            </td></tr>}
                           </tbody>
                         </table>
                       </div>
+                      </>
                     )}
 
                     {selectedClassSubjectId && (
-                      <button className="ins-btn primary" style={{ marginTop: '20px' }} onClick={handleSaveMarks}>
-                        Save Marks
+                      <button className="ins-btn primary" style={{ marginTop: '20px' }} onClick={handleSaveMarks} disabled={savingMarks || assessmentQuery.isLoading || Boolean(assessmentQuery.error)}>
+                        {savingMarks ? 'Saving…' : 'Save Marks'}
                       </button>
                     )}
                   </>
@@ -631,7 +921,8 @@ export default function InstructorDashboard() {
                 {/* ===== MARK ATTENDANCE SECTION ===== */}
                 <div className="ins-card">
                   <div className="ins-card-header">
-                    <h3>Mark Attendance</h3>
+                    <h3>Attendance register</h3>
+                    <p>Choose a class or subject, review the roster, and record each student’s status for the selected date.</p>
                   </div>
 
                   <div className="ins-sub-tabs">
@@ -649,17 +940,37 @@ export default function InstructorDashboard() {
                     <>
                       <div className="ins-attendance-header">
                         <div>
-                          <h3>Class: {classTeacher.className} {classTeacher.streamName}</h3>
-                          <p className="ins-note">Mark attendance for all students in this stream.</p>
+                          <span className="ins-eyebrow">Class register</span>
+                          <h3>{classTeacher.className} · {classTeacher.streamName}</h3>
+                          <p className="ins-note">This list includes every student assigned to your class and stream.</p>
                         </div>
                         <div className="ins-attendance-actions">
-                          <input type="date" className="ins-date-input" value={markClassDate} max={todayISO()} onChange={(e) => setMarkClassDate(e.target.value)} />
-                          <button className="ins-btn primary" onClick={() => handleSaveAttendance('class')} disabled={saving}>
-                            {saving ? 'Saving…' : 'Save Attendance'}
+                          <label className="ins-date-field">
+                            <span>Attendance date</span>
+                            <input type="date" className="ins-date-input" value={markClassDate} max={todayISO()} onChange={(e) => setMarkClassDate(e.target.value)} />
+                          </label>
+                          <button className="ins-btn secondary" onClick={() => setAttendanceDrafts((drafts) => ({
+                            ...drafts,
+                            [attendanceKey]: Object.fromEntries(markStudents.map((student) => [student._id, 'Present'])),
+                          }))} disabled={saving || attendanceRosterQuery.isLoading || !markStudents.length}>
+                            Mark all present
+                          </button>
+                          <button className="ins-btn primary" onClick={() => handleSaveAttendance('class')} disabled={saving || attendanceRosterQuery.isLoading || !markStudents.length || unmarkedCount > 0}>
+                            {saving ? 'Saving…' : unmarkedCount ? `Mark ${unmarkedCount} remaining` : 'Save register'}
                           </button>
                         </div>
                       </div>
-                      <RosterTable records={markRecords} students={markStudents} onChange={setMarkRecords} searchTerm={studentSearch} />
+                      <AttendanceSummary counts={attendanceCounts} total={markStudents.length} unmarked={unmarkedCount} />
+                      <div className="ins-roster-toolbar">
+                        <label className="ins-search-field">
+                          <Search size={16} />
+                          <input value={attendanceSearch} onChange={(e) => setAttendanceSearch(e.target.value)} placeholder="Search by student name or admission number" />
+                        </label>
+                        <span>{markStudents.length} students in this register</span>
+                      </div>
+                      {attendanceRosterQuery.error ? <p className="ins-inline-error">{attendanceRosterQuery.error.message}</p> :
+                        attendanceRosterQuery.isLoading ? <div className="ins-roster-loading">Loading class roster…</div> :
+                          <RosterTable records={markRecords} students={markStudents} onChange={(records) => setAttendanceDrafts((drafts) => ({ ...drafts, [attendanceKey]: records }))} searchTerm={attendanceSearch} />}
                     </>
                   )}
 
@@ -671,21 +982,46 @@ export default function InstructorDashboard() {
                         <>
                           <div className="ins-attendance-header">
                             <div>
-                              <h3>Subject Attendance</h3>
-                              <p className="ins-note">Pick a subject and class, then mark attendance for enrolled students.</p>
+                              <span className="ins-eyebrow">Subject register</span>
+                              <h3>Record a lesson register</h3>
+                              <p className="ins-note">Subjects use their enrolled students when available; if no enrollment is recorded, the full stream is available for marking.</p>
                             </div>
                             <div className="ins-attendance-actions">
-                              <select className="ins-select" value={markSubject.subjectStreamKey} onChange={(e) => setMarkSubject((s) => ({ ...s, subjectStreamKey: e.target.value }))}>
+                              <select aria-label="Select subject and class" className="ins-select" value={activeMarkSubjectKey} onChange={(e) => {
+                                setMarkSubject((s) => ({ ...s, subjectStreamKey: e.target.value }));
+                                setAttendanceSearch('');
+                              }}>
                                 <option value="">— Select subject & class —</option>
                                 {teachings.map((t) => <option key={t.classSubjectId} value={String(t.classSubjectId)}>{t.label}</option>)}
                               </select>
-                              <input type="date" className="ins-date-input" value={markSubject.date} max={todayISO()} onChange={(e) => setMarkSubject((s) => ({ ...s, date: e.target.value }))} />
-                              <button className="ins-btn primary" onClick={() => handleSaveAttendance('subject')} disabled={saving || !markSubject.subjectStreamKey}>
-                                {saving ? 'Saving…' : 'Save Attendance'}
+                              <label className="ins-date-field">
+                                <span>Attendance date</span>
+                                <input type="date" className="ins-date-input" value={markSubject.date} max={todayISO()} onChange={(e) => setMarkSubject((s) => ({ ...s, date: e.target.value }))} />
+                              </label>
+                              <button className="ins-btn secondary" onClick={() => setAttendanceDrafts((drafts) => ({
+                                ...drafts,
+                                [attendanceKey]: Object.fromEntries(markStudents.map((student) => [student._id, 'Present'])),
+                              }))} disabled={saving || attendanceRosterQuery.isLoading || !markStudents.length}>
+                                Mark all present
+                              </button>
+                              <button className="ins-btn primary" onClick={() => handleSaveAttendance('subject')} disabled={saving || attendanceRosterQuery.isLoading || !activeMarkSubjectKey || !markStudents.length || unmarkedCount > 0}>
+                                {saving ? 'Saving…' : unmarkedCount ? `Mark ${unmarkedCount} remaining` : 'Save register'}
                               </button>
                             </div>
                           </div>
-                          <RosterTable records={markRecords} students={markStudents} onChange={setMarkRecords} searchTerm={studentSearch} />
+                          {activeMarkSubjectKey && <>
+                            <AttendanceSummary counts={attendanceCounts} total={markStudents.length} unmarked={unmarkedCount} />
+                            <div className="ins-roster-toolbar">
+                              <label className="ins-search-field">
+                                <Search size={16} />
+                                <input value={attendanceSearch} onChange={(e) => setAttendanceSearch(e.target.value)} placeholder="Search by student name or admission number" />
+                              </label>
+                              <span>{markStudents.length} students in this register</span>
+                            </div>
+                            {attendanceRosterQuery.error ? <p className="ins-inline-error">{attendanceRosterQuery.error.message}</p> :
+                              attendanceRosterQuery.isLoading ? <div className="ins-roster-loading">Loading subject roster…</div> :
+                                <RosterTable records={markRecords} students={markStudents} onChange={(records) => setAttendanceDrafts((drafts) => ({ ...drafts, [attendanceKey]: records }))} searchTerm={attendanceSearch} />}
+                          </>}
                         </>
                       )}
                     </>
@@ -710,6 +1046,8 @@ export default function InstructorDashboard() {
                     {overviewLoading ? 'Loading…' : 'Refresh'}
                   </button>
                 </div>
+
+                {overviewError && <p className="ins-inline-error">{overviewError.message}</p>}
 
                 {isClassTeacher && attendanceOverview?.classOverview && (
                   <div className="ins-card">
@@ -746,7 +1084,7 @@ export default function InstructorDashboard() {
                       </div>
                       <div className="ins-subject-table">
                         <table>
-                          <thead><tr><th>Subject</th><th>Class</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th></tr></thead>
+                          <thead><tr><th>Subject</th><th>Class</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th><th>Students</th><th>Register</th></tr></thead>
                           <tbody>
                             {attendanceOverview?.subjectOverview?.bySubject?.map((s) => (
                               <tr key={s.classSubjectId}>
@@ -756,6 +1094,8 @@ export default function InstructorDashboard() {
                                 <td className="red">{s.summary.absent}</td>
                                 <td className="amber">{s.summary.late}</td>
                                 <td className="blue">{s.summary.excused}</td>
+                                <td>{s.summary.total}</td>
+                                <td><span className={`ins-chip ${s.marked ? '' : 'warn'}`}>{s.marked ? 'Saved' : 'Not marked'}</span></td>
                               </tr>
                             ))}
                           </tbody>
@@ -775,10 +1115,48 @@ export default function InstructorDashboard() {
               </div>
             )}
 
+            {activeTab === 'communications' && (
+              <div className="ins-fade-in">
+                <CommunicationsWorkspace
+                  role={user?.role}
+                  currentUserId={user?.id}
+                  canMonitor={Boolean(user?.safeguardingOfficer)}
+                />
+              </div>
+            )}
+
             {/* PROFILE TAB */}
             {activeTab === 'profile' && (
               <div className="ins-card ins-fade-in">
-                <div className="ins-card-header"><h3>My Profile</h3></div>
+                <div className="ins-card-header">
+                  <h3>My Profile</h3>
+                  <p>Your profile photo is shared with the instructor account shown in the navigation sidebar.</p>
+                </div>
+                <div className="ins-profile-summary">
+                  <div className="ins-profile-photo">
+                    {profilePhotoUrl
+                      ? <img src={profilePhotoUrl} alt={`${user?.name || 'Instructor'} profile`} />
+                      : <span>{user?.name?.charAt(0) || 'T'}</span>}
+                  </div>
+                  <div className="ins-profile-photo-copy">
+                    <h4>{user?.name || 'Instructor'}</h4>
+                    <p>{user?.email || '—'}</p>
+                    <label className={`ins-btn primary ${profilePhotoUploading ? 'disabled' : ''}`}>
+                      <Upload size={16} />
+                      {profilePhotoUploading ? 'Uploading photo…' : profilePhotoUrl ? 'Change profile photo' : 'Add profile photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleProfilePhotoChange}
+                        disabled={profilePhotoUploading}
+                        hidden
+                      />
+                    </label>
+                    <span className="ins-profile-photo-hint">Image files only · maximum 5 MB</span>
+                  </div>
+                </div>
+                {profilePhotoError && <p className="ins-inline-error" role="alert">{profilePhotoError}</p>}
+                {profilePhotoSuccess && <p className="ins-inline-success" role="status">{profilePhotoSuccess}</p>}
                 <div className="ins-grid-2">
                   <div className="ins-profile-box"><p>Full Name</p><h4>{user?.name || '—'}</h4></div>
                   <div className="ins-profile-box"><p>Email</p><h4>{user?.email || '—'}</h4></div>
@@ -843,8 +1221,30 @@ function StatCard({ label, value, color, onClick }) {
   );
 }
 
+function AttendanceSummary({ counts, total, unmarked }) {
+  return (
+    <div className="ins-attendance-summary">
+      {[
+        ['Present', counts.Present || 0, 'present'],
+        ['Absent', counts.Absent || 0, 'absent'],
+        ['Late', counts.Late || 0, 'late'],
+        ['Excused', counts.Excused || 0, 'excused'],
+      ].map(([label, count, color]) => (
+        <div className={`ins-attendance-count ${color}`} key={label}>
+          <span>{label}</span>
+          <strong>{count}</strong>
+        </div>
+      ))}
+      <div className={`ins-attendance-count ${unmarked ? 'unmarked' : 'complete'}`}>
+        <span>{unmarked ? 'Unmarked' : 'Roster total'}</span>
+        <strong>{unmarked || total}</strong>
+      </div>
+    </div>
+  );
+}
+
 function RosterTable({ records, students, onChange, searchTerm = '' }) {
-  const ids = Object.keys(records);
+  const ids = (students || []).map((student) => String(student._id));
   if (ids.length === 0) {
     return <p className="ins-empty">No students to mark. Choose a valid stream/subject above.</p>;
   }
@@ -918,6 +1318,7 @@ function RosterTable({ records, students, onChange, searchTerm = '' }) {
 function DrillDownModal({ drillDown, date, onClose, searchTerm = '' }) {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -926,6 +1327,8 @@ function DrillDownModal({ drillDown, date, onClose, searchTerm = '' }) {
       try {
         const data = await fetchRoster(params);
         if (mounted) setStudents(data.students || []);
+      } catch (requestError) {
+        if (mounted) setError(requestError.message);
       } finally {
         if (mounted) setLoading(false);
       }
@@ -945,7 +1348,7 @@ function DrillDownModal({ drillDown, date, onClose, searchTerm = '' }) {
           </div>
           <button className="ins-close-modal" onClick={onClose}><X size={20} /></button>
         </div>
-        {loading ? <p className="ins-empty">Loading…</p> : visibleStudents.length === 0 ? (
+        {loading ? <p className="ins-empty">Loading…</p> : error ? <p className="ins-inline-error">{error}</p> : visibleStudents.length === 0 ? (
           <p className="ins-empty">{students.length > 0 ? 'No students match your search.' : <>No students marked as <b>{drillDown.status}</b> on {date}.</>}</p>
         ) : (
           <div className="ins-drill-list">
@@ -1010,7 +1413,8 @@ const css = `
 
   .ins-sidebar-bottom { padding: 20px; border-top: 1px solid var(--ins-border); }
   .ins-user-mini { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-  .ins-avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--ins-border); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .ins-avatar { width: 36px; height: 36px; flex: 0 0 36px; overflow: hidden; border-radius: 50%; background: var(--ins-border); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .ins-avatar img { width: 100%; height: 100%; object-fit: cover; }
   .ins-user-mini p { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
   .ins-user-mini span { font-size: 11px; color: var(--ins-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; max-width: 150px; }
   .ins-logout { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; background: none; border: 1px solid var(--ins-border); border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--ins-muted); cursor: pointer; transition: 0.2s; }
@@ -1053,10 +1457,35 @@ const css = `
   .ins-kpi-icon { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; }
   .ins-kpi-title { font-size: 13px; font-weight: 500; color: var(--ins-muted); margin-bottom: 4px; }
   .ins-kpi-value { font-size: 24px; font-weight: 700; }
+  .ins-kpi-detail { display: block; margin-top: 3px; color: var(--ins-muted); font-size: 11px; }
 
   .ins-welcome-banner { background: linear-gradient(135deg, #10b981, #0f766e); border-radius: 16px; padding: 32px; color: #fff; box-shadow: 0 10px 25px -5px rgba(16, 185, 129, 0.4); }
   .ins-welcome-banner h3 { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
   .ins-welcome-banner p { font-size: 14px; opacity: 0.9; line-height: 1.6; max-width: 600px; }
+  .ins-overview-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 20px; }
+  .ins-overview-actions .ins-btn { background: rgba(255,255,255,.95); color: #065f46; }
+
+  .ins-class-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .ins-class-toolbar { display: flex; align-items: center; gap: 10px; }
+  .ins-class-toolbar .ins-search-field { width: min(100%, 300px); }
+  .ins-class-card { min-width: 0; padding: 18px; border: 1px solid var(--ins-border); border-radius: 14px; background: var(--ins-bg); }
+  .ins-class-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .ins-class-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: rgba(16,185,129,.12); color: var(--ins-primary-hover); }
+  .ins-class-student-count { padding: 5px 9px; border-radius: 999px; background: var(--ins-surface); color: var(--ins-muted); font-size: 11px; font-weight: 700; }
+  .ins-class-card h4 { font-size: 16px; font-weight: 800; }
+  .ins-class-card h4 span { color: var(--ins-muted); font-weight: 600; }
+  .ins-class-subjects { min-height: 34px; margin-top: 6px; color: var(--ins-muted); font-size: 12px; line-height: 1.5; }
+  .ins-class-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+  .ins-class-stats span { padding: 5px 8px; border: 1px solid var(--ins-border); border-radius: 7px; color: var(--ins-muted); font-size: 10px; font-weight: 700; }
+  .ins-class-actions, .ins-class-detail-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+  .ins-class-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 16px; color: var(--ins-muted); text-align: center; font-size: 12px; }
+  .ins-class-empty b { color: var(--ins-text); font-size: 14px; }
+  .ins-class-detail-actions { margin: -4px 0 20px; }
+  .ins-class-section-title { margin: 20px 0 10px; font-size: 13px; font-weight: 800; }
+  .ins-class-code { color: var(--ins-muted); font-size: 11px; }
+  .ins-class-student { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; }
+  .ins-class-student-avatar { width: 30px; height: 30px; display: grid; place-items: center; overflow: hidden; flex: 0 0 30px; border-radius: 50%; background: var(--ins-border); color: var(--ins-muted); font-size: 11px; font-weight: 800; }
+  .ins-class-student-avatar img { width: 100%; height: 100%; object-fit: cover; }
 
   /* TABLES */
   .ins-table-wrapper { overflow-x: auto; }
@@ -1099,6 +1528,15 @@ const css = `
   .ins-profile-box { background: var(--ins-bg); padding: 16px; border-radius: 12px; }
   .ins-profile-box p { font-size: 11px; font-weight: 700; color: var(--ins-muted); text-transform: uppercase; margin-bottom: 4px; }
   .ins-profile-box h4 { font-size: 15px; font-weight: 600; }
+  .ins-profile-summary { display: flex; align-items: center; gap: 20px; margin-bottom: 24px; padding: 20px; border: 1px solid var(--ins-border); border-radius: 14px; background: var(--ins-bg); }
+  .ins-profile-photo { width: 96px; height: 96px; display: grid; place-items: center; overflow: hidden; flex: 0 0 96px; border-radius: 50%; background: var(--ins-border); color: var(--ins-primary-hover); font-size: 30px; font-weight: 800; }
+  .ins-profile-photo img { width: 100%; height: 100%; object-fit: cover; }
+  .ins-profile-photo-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+  .ins-profile-photo-copy h4 { font-size: 18px; font-weight: 800; }
+  .ins-profile-photo-copy p, .ins-profile-photo-hint { color: var(--ins-muted); font-size: 12px; }
+  .ins-profile-photo-copy .ins-btn { margin-top: 5px; cursor: pointer; }
+  .ins-profile-photo-copy .ins-btn.disabled { opacity: .65; pointer-events: none; }
+  .ins-inline-success { margin: 10px 0; color: #047857; font-size: 13px; font-weight: 600; }
 
   /* MODAL */
   .ins-modal-backdrop { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 100; padding: 20px; }
@@ -1137,10 +1575,96 @@ const css = `
   .ins-chip { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 9px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
   .ins-chip.warn { background: #fffbeb; color: #92400e; border-color: #fde68a; }
 
-  /* [CSS AFTER .ins-chip.warn was truncated in the source paste you supplied — restore from your working copy:
-     .ins-stat, .ins-stat-grid, .ins-subject-table, .ins-roster, .ins-status-radio, .ins-radio,
-     .ins-drill-backdrop, .ins-drill-modal, .ins-drill-head, .ins-drill-list, .ins-drill-row,
-     .ins-drill-avatar, .ins-drill-name, .ins-drill-meta, .ins-eyebrow, .ins-sub-tabs, .ins-sub-tab,
-     .ins-attendance-header, .ins-attendance-actions, .ins-date-input, .ins-select, .ins-note,
-     .ins-td-mono, .ins-td-name, .ins-empty-big — all referenced in the JSX above. ] */
+  .ins-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0 24px; }
+  .ins-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px; border: 1px solid var(--ins-border); border-radius: 14px; background: var(--ins-surface); color: var(--ins-text); text-align: left; cursor: pointer; transition: transform 0.18s, box-shadow 0.18s; }
+  .ins-stat:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(15, 23, 42, 0.08); }
+  .ins-stat small { color: var(--ins-muted); font-size: 12px; font-weight: 700; }
+  .ins-stat strong { font-size: 25px; line-height: 1; }
+  .ins-stat.green strong, .green { color: #059669; }
+  .ins-stat.red strong, .red { color: #dc2626; }
+  .ins-stat.amber strong, .amber { color: #d97706; }
+  .ins-stat.blue strong, .blue { color: #2563eb; }
+  .ins-subject-table { overflow-x: auto; border: 1px solid var(--ins-border); border-radius: 12px; }
+  .ins-subject-table table, .ins-roster table { width: 100%; border-collapse: collapse; text-align: left; }
+  .ins-subject-table th, .ins-roster th { position: sticky; top: 0; z-index: 1; background: var(--ins-bg); color: var(--ins-muted); font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+  .ins-subject-table th, .ins-subject-table td, .ins-roster th, .ins-roster td { padding: 13px 15px; border-bottom: 1px solid var(--ins-border); white-space: nowrap; }
+  .ins-subject-table td, .ins-roster td { font-size: 13px; }
+  .ins-subject-table tr:last-child td, .ins-roster tr:last-child td { border-bottom: 0; }
+  .ins-roster { max-height: 560px; overflow: auto; border: 1px solid var(--ins-border); border-radius: 12px; }
+  .ins-roster th:first-child, .ins-roster td:first-child { width: 150px; }
+  .ins-td-mono { color: var(--ins-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px !important; }
+  .ins-td-name { color: var(--ins-text); font-weight: 700; }
+  .ins-status-radio { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ins-radio { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--ins-border); border-radius: 999px; background: var(--ins-surface); color: var(--ins-muted); cursor: pointer; font-size: 11px; font-weight: 700; transition: 0.15s ease; }
+  .ins-radio input { position: absolute; opacity: 0; pointer-events: none; }
+  .ins-radio:focus-within { outline: 2px solid var(--ins-primary); outline-offset: 2px; }
+  .ins-radio.active.present { color: #047857; background: #d1fae5; border-color: #6ee7b7; }
+  .ins-radio.active.absent { color: #b91c1c; background: #fee2e2; border-color: #fca5a5; }
+  .ins-radio.active.late { color: #b45309; background: #fef3c7; border-color: #fcd34d; }
+  .ins-radio.active.excused { color: #1d4ed8; background: #dbeafe; border-color: #93c5fd; }
+  .ins-sub-tabs { display: flex; gap: 8px; padding: 5px; width: fit-content; max-width: 100%; margin-bottom: 22px; border: 1px solid var(--ins-border); border-radius: 12px; background: var(--ins-bg); }
+  .ins-sub-tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--ins-muted); cursor: pointer; font-size: 13px; font-weight: 700; }
+  .ins-sub-tab.active { background: var(--ins-surface); color: var(--ins-primary-hover); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
+  .ins-attendance-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding: 20px; border: 1px solid var(--ins-border); border-radius: 14px; background: linear-gradient(120deg, var(--ins-bg), var(--ins-surface)); }
+  .ins-attendance-header h3 { margin: 5px 0; font-size: 18px; font-weight: 800; }
+  .ins-attendance-actions { display: flex; align-items: flex-end; justify-content: flex-end; gap: 9px; flex-wrap: wrap; }
+  .ins-date-field { display: grid; gap: 5px; color: var(--ins-muted); font-size: 10px; font-weight: 800; text-transform: uppercase; }
+  .ins-date-input, .ins-select { min-height: 40px; padding: 9px 11px; border: 1px solid var(--ins-border); border-radius: 9px; background: var(--ins-surface); color: var(--ins-text); font: inherit; font-size: 12px; }
+  .ins-select { min-width: 220px; max-width: 100%; }
+  .ins-note { margin-top: 4px; color: var(--ins-muted); font-size: 12px; line-height: 1.5; }
+  .ins-eyebrow { color: var(--ins-primary-hover); font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+  .ins-attendance-summary { display: grid; grid-template-columns: repeat(5, minmax(90px, 1fr)); gap: 10px; margin: 16px 0; }
+  .ins-attendance-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border: 1px solid var(--ins-border); border-radius: 11px; background: var(--ins-surface); }
+  .ins-attendance-count span { color: var(--ins-muted); font-size: 11px; font-weight: 700; }
+  .ins-attendance-count strong { font-size: 17px; }
+  .ins-attendance-count.present strong { color: #059669; }
+  .ins-attendance-count.absent strong { color: #dc2626; }
+  .ins-attendance-count.late strong { color: #d97706; }
+  .ins-attendance-count.excused strong { color: #2563eb; }
+  .ins-attendance-count.unmarked { background: #fff7ed; border-color: #fed7aa; }
+  .ins-attendance-count.unmarked strong { color: #c2410c; }
+  .ins-attendance-count.complete { background: #ecfdf5; border-color: #a7f3d0; }
+  .ins-attendance-count.complete strong { color: #047857; }
+  .ins-roster-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 10px; color: var(--ins-muted); font-size: 11px; font-weight: 700; }
+  .ins-search-field { display: flex; align-items: center; gap: 8px; width: min(100%, 380px); padding: 9px 11px; border: 1px solid var(--ins-border); border-radius: 9px; background: var(--ins-surface); color: var(--ins-muted); }
+  .ins-search-field input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--ins-text); font: inherit; font-size: 12px; }
+  .ins-roster-loading, .ins-empty, .ins-empty-big { padding: 28px 16px; color: var(--ins-muted); text-align: center; }
+  .ins-empty-big { display: grid; justify-items: center; gap: 10px; }
+  .ins-empty-big h4 { color: var(--ins-text); }
+  .ins-inline-error, .ins-error { color: #b91c1c !important; }
+  .ins-assessment-context { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+  .ins-assessment-context span { padding: 6px 10px; border: 1px solid var(--ins-border); border-radius: 999px; background: var(--ins-bg); color: var(--ins-muted); font-size: 11px; font-weight: 700; }
+  .ins-drill-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 18px; background: rgba(15, 23, 42, 0.56); }
+  .ins-drill-modal { width: min(100%, 520px); max-height: min(80vh, 680px); overflow: auto; padding: 22px; border: 1px solid var(--ins-border); border-radius: 16px; background: var(--ins-surface); box-shadow: 0 24px 70px rgba(15, 23, 42, 0.24); }
+  .ins-drill-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+  .ins-drill-head h3 { margin-top: 5px; font-size: 16px; }
+  .ins-close-modal { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 9px; background: var(--ins-bg); color: var(--ins-muted); cursor: pointer; }
+  .ins-drill-list { display: grid; gap: 8px; }
+  .ins-drill-row { display: flex; align-items: center; gap: 11px; padding: 10px; border: 1px solid var(--ins-border); border-radius: 11px; }
+  .ins-drill-avatar { display: grid; flex: 0 0 38px; place-items: center; width: 38px; height: 38px; overflow: hidden; border-radius: 50%; background: var(--ins-bg); color: var(--ins-primary-hover); font-weight: 800; }
+  .ins-drill-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .ins-drill-name { color: var(--ins-text); font-size: 12px; font-weight: 800; }
+  .ins-drill-meta { margin-top: 3px; color: var(--ins-muted); font-size: 10px; }
+  .dark .ins-radio.active.present { background: #064e3b; color: #6ee7b7; border-color: #047857; }
+  .dark .ins-radio.active.absent { background: #7f1d1d; color: #fca5a5; border-color: #b91c1c; }
+  .dark .ins-radio.active.late { background: #78350f; color: #fcd34d; border-color: #b45309; }
+  .dark .ins-radio.active.excused { background: #1e3a8a; color: #bfdbfe; border-color: #2563eb; }
+  .dark .ins-attendance-count.unmarked { background: #431407; border-color: #9a3412; }
+  .dark .ins-attendance-count.complete { background: #052e25; border-color: #047857; }
+  @media (max-width: 760px) {
+    .ins-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ins-attendance-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ins-attendance-header { align-items: stretch; padding: 15px; }
+    .ins-attendance-actions { justify-content: flex-start; }
+    .ins-attendance-actions > * { flex: 1 1 150px; }
+    .ins-select { min-width: 0; }
+    .ins-roster-toolbar { align-items: stretch; flex-direction: column; }
+    .ins-roster { max-height: 62vh; }
+    .ins-radio { padding: 7px 8px; }
+    .ins-profile-summary { align-items: flex-start; flex-direction: column; }
+    .ins-profile-photo { width: 76px; height: 76px; flex-basis: 76px; }
+    .ins-class-actions .ins-btn { flex: 1 1 auto; }
+    .ins-class-toolbar { align-items: stretch; flex-direction: column; width: 100%; }
+    .ins-class-toolbar .ins-search-field { width: 100%; }
+  }
 `;

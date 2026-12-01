@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react';
 import { X, Printer } from 'lucide-react';
+import QRCode from 'qrcode';
 import { secureFetch } from '../../auth/authApi';
 
 export default function PaymentReceipt({ paymentId, onClose }) {
   const [data, setData] = useState(null);
+  const [verification, setVerification] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     (async () => {
       try {
-        const res = await secureFetch(`/api/sch-admin/finance/payments/${paymentId}/receipt`);
+        const [res, verifyRes] = await Promise.all([
+          secureFetch(`/api/sch-admin/finance/payments/${paymentId}/receipt`),
+          secureFetch(`/api/sch-admin/finance/payments/${paymentId}/verification`, { method: 'POST' }),
+        ]);
         if (!res.ok) throw new Error('Failed to load receipt.');
-        setData(await res.json());
+        const [receiptData, verifyData] = await Promise.all([
+          res.json(),
+          verifyRes.json().catch(() => ({})),
+        ]);
+        if (!verifyRes.ok) throw new Error(verifyData.message || 'Failed to issue receipt verification.');
+        const qrCode = await QRCode.toDataURL(verifyData.verificationUrl, { width: 120, margin: 1 });
+        setData(receiptData);
+        setVerification({ ...verifyData, qrCode });
       } catch (e) { setError(e.message); }
     })();
   }, [paymentId]);
@@ -82,6 +94,12 @@ export default function PaymentReceipt({ paymentId, onClose }) {
             </div>
           </div>
 
+          {verification && (
+            <div className="receipt-verification">
+              <img src={verification.qrCode} alt="Receipt verification QR code" />
+              <div><b>Verify this receipt</b><span>Code: {verification.verificationCode}</span><span>{verification.verificationUrl}</span></div>
+            </div>
+          )}
           <p className="receipt-footer">Thank you for your payment. This receipt is computer-generated.</p>
         </div>
       </div>
@@ -102,6 +120,9 @@ const printCss = `
 .receipt-signature { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 60px; font-size: 11px; }
 .sig-line { border-bottom: 1px solid #0f172a; height: 24px; margin-bottom: 4px; }
 .receipt-footer { text-align: center; font-size: 10px; color: #64748b; margin-top: 40px; }
+.receipt-verification { display: flex; align-items: center; gap: 12px; margin-top: 24px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 10px; overflow-wrap: anywhere; }
+.receipt-verification img { width: 72px; height: 72px; }
+.receipt-verification div { display: grid; gap: 3px; }
 @media print {
   body * { visibility: hidden; }
   .receipt-printable, .receipt-printable * { visibility: visible; }

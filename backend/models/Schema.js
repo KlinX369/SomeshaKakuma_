@@ -139,6 +139,7 @@ const staffSchema = new mongoose.Schema(
     checkedIn:  { type: Boolean, default: false },
     isVerified: { type: Boolean, default: false, index: true },
     isActive:   { type: Boolean, default: true,  index: true },
+    safeguardingOfficer: { type: Boolean, default: false, index: true },
 
     // =========================================================
     // OTP

@@ -1,5 +1,86 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { secureFetch } from './auth/authApi';
+
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const HEARTBEAT_INTERVAL_MS = 60 * 1000;
+const ACTIVITY_STORAGE_KEY = 'someshakakuma_last_activity';
+
+const IdleSessionGuard = ({ children }) => {
+  const lastActivityAt = useRef(0);
+  const lastHeartbeatAt = useRef(0);
+
+  useEffect(() => {
+    let expired = false;
+    lastActivityAt.current = Date.now();
+    localStorage.setItem(ACTIVITY_STORAGE_KEY, String(lastActivityAt.current));
+    let lastPointerActivityAt = 0;
+    const markActivity = () => {
+      const now = Date.now();
+      if (now - lastPointerActivityAt >= 1000) {
+        lastActivityAt.current = now;
+        lastPointerActivityAt = now;
+        localStorage.setItem(ACTIVITY_STORAGE_KEY, String(now));
+      }
+    };
+
+    const expireSession = () => {
+      if (expired) return;
+      expired = true;
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user_data');
+      localStorage.removeItem(ACTIVITY_STORAGE_KEY);
+      window.location.replace('/login');
+    };
+
+    const sendHeartbeat = async () => {
+      const now = Date.now();
+      if (now - lastHeartbeatAt.current < HEARTBEAT_INTERVAL_MS) return;
+      lastHeartbeatAt.current = now;
+      try {
+        const response = await secureFetch('/api/auth/activity/heartbeat', { method: 'POST' });
+        if (response.status === 401) expireSession();
+        else if (!response.ok) console.error('Session activity heartbeat failed.', response.status);
+      } catch (error) {
+        console.error('Session activity heartbeat failed.', error);
+      }
+    };
+
+    const handleActivity = () => {
+      if (expired) return;
+      markActivity();
+    };
+    const handleStorage = (event) => {
+      if (event.key !== ACTIVITY_STORAGE_KEY || !event.newValue) return;
+      const timestamp = Number(event.newValue);
+      if (Number.isFinite(timestamp) && timestamp > lastActivityAt.current) {
+        lastActivityAt.current = timestamp;
+      }
+    };
+
+    const activityEvents = ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart'];
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, handleActivity, { passive: true }));
+    window.addEventListener('storage', handleStorage);
+    sendHeartbeat();
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (now - lastActivityAt.current >= IDLE_TIMEOUT_MS) {
+        expireSession();
+        return;
+      }
+      if (now - lastActivityAt.current < HEARTBEAT_INTERVAL_MS) sendHeartbeat();
+    }, 15000);
+
+    return () => {
+      window.clearInterval(timer);
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, handleActivity));
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  return children;
+};
 
 // =========================================================
 // PUBLIC PAGES
@@ -46,32 +127,20 @@ const ROLE_DASHBOARD_MAP = {
 // PROTECTED ROUTE
 // =========================================================
 const ProtectedRoute = ({ children, allowedRoles }) => {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
+  const [user] = useState(() => {
     const stored = localStorage.getItem('user_data');
     const token = localStorage.getItem('auth_token');
 
-    if (stored && token) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed && parsed.role) setUser(parsed);
-      } catch (_) {
-        localStorage.removeItem('user_data');
-        localStorage.removeItem('auth_token');
-      }
+    if (!stored || !token) return null;
+    try {
+      const parsed = JSON.parse(stored);
+      return parsed && parsed.role ? parsed : null;
+    } catch {
+      localStorage.removeItem('user_data');
+      localStorage.removeItem('auth_token');
+      return null;
     }
-    setLoading(false);
-  }, []);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-600"></div>
-      </div>
-    );
-  }
+  });
 
   // Not logged in → login
   if (!user) return <Navigate to="/login" replace />;
@@ -82,7 +151,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     return <Navigate to={fallback} replace />;
   }
 
-  return children;
+  return <IdleSessionGuard>{children}</IdleSessionGuard>;
 };
 
 // =========================================================

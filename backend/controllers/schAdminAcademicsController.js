@@ -129,6 +129,28 @@ exports.createStream = async (req, res) => {
 
     const stream = new ClassStream({ schoolId, classId, name: String(name).trim() });
     await stream.save();
+
+    // ✨ FIX: sync school-wide compulsory subjects into this new stream
+    //         so rosters/materials work immediately without a re-save.
+    try {
+      const compulsory = await Subject.find({ schoolId, isCompulsory: true })
+        .select('_id').lean();
+      if (compulsory.length > 0) {
+        await ClassSubject.insertMany(
+          compulsory.map((s) => ({
+            schoolId,
+            classStreamId: stream._id,
+            subjectId: s._id,
+            instructorId: null,
+            isMandatory: true,
+          })),
+          { ordered: false }
+        ).catch(() => { /* ignore duplicate-key errors */ });
+      }
+    } catch (syncErr) {
+      console.warn('[CREATE STREAM COMPULSORY SYNC WARN]', syncErr.message);
+    }
+
     res.status(201).json(stream);
   } catch (error) {
     console.error('[CREATE STREAM ERROR]', error.message);
@@ -276,8 +298,9 @@ exports.getClusters = async (req, res) => {
     res.status(500).json({ message: 'Failed to fetch clusters.' });
   }
 };
+
 // =========================================================
-// COMPULSORIES
+// COMPULSORIES — ✨ FIX: fully materialise to ClassSubject + Enrollment
 // =========================================================
 exports.saveCompulsories = async (req, res) => {
   try {
@@ -296,14 +319,90 @@ exports.saveCompulsories = async (req, res) => {
       }
     }
 
-    // Reset then set
+    // ---- 1. Reset then set the master flag on Subject ----
     await Subject.updateMany({ schoolId, isCompulsory: true }, { $set: { isCompulsory: false } });
     if (subjectIds.length > 0) {
       await Subject.updateMany({ _id: { $in: subjectIds }, schoolId }, { $set: { isCompulsory: true } });
     }
 
+    // ---- 2. Sync ClassSubject.isMandatory to match ----
+    // 2a. Demote any ClassSubject whose Subject is no longer compulsory.
+    await ClassSubject.updateMany(
+      { schoolId, subjectId: { $nin: subjectIds } },
+      { $set: { isMandatory: false } }
+    );
+
+    // 2b. Ensure every compulsory subject has a ClassSubject (isMandatory: true)
+    //     for every stream in the school.
+    let classSubjectsCreated = 0;
+    if (subjectIds.length > 0) {
+      const streams = await ClassStream.find({ schoolId }).select('_id').lean();
+      if (streams.length > 0) {
+        const bulkOps = [];
+        for (const stream of streams) {
+          for (const subjectId of subjectIds) {
+            bulkOps.push({
+              updateOne: {
+                filter: { schoolId, classStreamId: stream._id, subjectId },
+                update: { $set: { isMandatory: true } },
+                upsert: true,
+              },
+            });
+          }
+        }
+        if (bulkOps.length > 0) {
+          const result = await ClassSubject.bulkWrite(bulkOps, { ordered: false });
+          classSubjectsCreated = (result.upsertedCount || 0);
+        }
+      }
+    }
+
+    // ---- 3. Seed existing students' enrollments with the new compulsories ----
+    //     Populates BOTH canonical and legacy fields so every read path agrees.
+    const compulsoryClassSubjects = await ClassSubject.find({
+      schoolId,
+      subjectId: { $in: subjectIds },
+      isMandatory: true,
+    }).select('_id classStreamId').lean();
+
+    const csIdsByStream = new Map();
+    compulsoryClassSubjects.forEach((cs) => {
+      const key = String(cs.classStreamId);
+      if (!csIdsByStream.has(key)) csIdsByStream.set(key, []);
+      csIdsByStream.get(key).push(cs._id);
+    });
+
+    let enrollmentsUpdated = 0;
+    if (subjectIds.length > 0 || compulsoryClassSubjects.length > 0) {
+      const enrollments = await Enrollment.find({ schoolId })
+        .select('_id streamId').lean();
+
+      const enrollOps = enrollments.map((enr) => {
+        const streamCSIds = csIdsByStream.get(String(enr.streamId)) || [];
+        const add = {};
+        if (subjectIds.length) add.enrolledSubjectIds = { $each: subjectIds };
+        if (streamCSIds.length) add.enrolledClassSubjectIds = { $each: streamCSIds };
+        if (Object.keys(add).length === 0) return null;
+        return {
+          updateOne: {
+            filter: { _id: enr._id },
+            update: { $addToSet: add },
+          },
+        };
+      }).filter(Boolean);
+
+      if (enrollOps.length > 0) {
+        await Enrollment.bulkWrite(enrollOps, { ordered: false });
+        enrollmentsUpdated = enrollOps.length;
+      }
+    }
+
     const updated = await Subject.find({ schoolId, isCompulsory: true });
-    res.status(200).json({ message: 'Compulsory subjects saved.', subjects: updated });
+    res.status(200).json({
+      message: 'Compulsory subjects saved and synced to all students.',
+      subjects: updated,
+      synced: { classSubjectsCreated, enrollmentsUpdated },
+    });
   } catch (error) {
     console.error('[SAVE COMPULSORIES ERROR]', error.message);
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -433,14 +532,6 @@ exports.getClassStats = async (req, res) => {
 // =========================================================
 // NEW: GET STREAM STATS — for ClassNStreams.jsx
 // GET /api/sch-admin/academics/streams/:id/stats
-//
-// Returns:
-// - stream info (name, parent class)
-// - class teacher (with photo)
-// - gender distribution (male/female count)
-// - total student count
-// - subject breakdown: each subject, count of enrolled students, % of stream
-// - performance data: per-exam averages over time
 // =========================================================
 exports.getStreamStats = async (req, res) => {
   try {
@@ -451,12 +542,17 @@ exports.getStreamStats = async (req, res) => {
     if (!stream) return res.status(404).json({ message: 'Stream not found.' });
 
     const students = await Staff.find({ schoolId, streamId: stream._id, role: 'student' })
-      .select('name gender photoUrl avatar')
+      .select('name email studentId gender photoUrl avatar streamId')
       .lean();
     const totalStudents = students.length;
-    const maleCount = students.filter((s) => s.gender === 'Male').length;
-    const femaleCount = students.filter((s) => s.gender === 'Female').length;
-    const otherCount = totalStudents - maleCount - femaleCount;
+    const genderDistribution = students.reduce((counts, student) => {
+      const gender = String(student.gender || '').trim().toLowerCase();
+      if (gender === 'male') counts.male += 1;
+      else if (gender === 'female') counts.female += 1;
+      else if (gender === 'other') counts.other += 1;
+      else counts.unspecified += 1;
+      return counts;
+    }, { male: 0, female: 0, other: 0, unspecified: 0 });
 
     // Class teacher of this stream
     const classTeacher = await Staff.findOne({
@@ -464,24 +560,76 @@ exports.getStreamStats = async (req, res) => {
     }).select('name email photoUrl avatar').lean();
 
     // Subjects offered in this stream + per-subject enrollment counts
-    const classSubjects = await ClassSubject.find({ schoolId, classStreamId: stream._id })
-      .populate('subjectId', 'name code')
-      .lean();
+    const [classSubjects, compulsorySubjects] = await Promise.all([
+      ClassSubject.find({ schoolId, classStreamId: stream._id })
+        .populate('subjectId', 'name code isCompulsory')
+        .lean(),
+      Subject.find({ schoolId, isCompulsory: true })
+        .select('name code isCompulsory')
+        .lean(),
+    ]);
+
+    const subjectById = new Map();
+    classSubjects.forEach((classSubject) => {
+      if (classSubject.subjectId?._id) {
+        subjectById.set(String(classSubject.subjectId._id), classSubject);
+      }
+    });
+    compulsorySubjects.forEach((subject) => {
+      if (!subjectById.has(String(subject._id))) {
+        subjectById.set(String(subject._id), {
+          _id: null,
+          isMandatory: true,
+          subjectId: subject,
+        });
+      }
+    });
+    const rosterStudentIds = new Set(students.map((student) => String(student._id)));
+    const studentById = new Map(students.map((student) => [String(student._id), student]));
 
     const subjectBreakdown = await Promise.all(
-      classSubjects.map(async (cs) => {
-        const count = await Enrollment.countDocuments({
-          schoolId, streamId: stream._id,
-          enrolledClassSubjectIds: cs._id,
-        });
+      [...subjectById.values()].map(async (cs) => {
+        const subject = cs.subjectId;
+        const isMandatory = Boolean(cs.isMandatory || subject?.isCompulsory);
+        let subjectStudents;
+
+        if (isMandatory) {
+          subjectStudents = students;
+        } else {
+          const enrollmentConditions = [{ enrolledSubjectIds: subject._id }];
+          if (cs._id) enrollmentConditions.push({ enrolledClassSubjectIds: cs._id });
+          const enrollmentRows = await Enrollment.find({
+            schoolId,
+            streamId: stream._id,
+            $or: enrollmentConditions,
+          }).select('studentId').lean();
+          const subjectStudentIds = new Set(
+            enrollmentRows
+              .map((enrollment) => String(enrollment.studentId))
+              .filter((studentId) => rosterStudentIds.has(studentId))
+          );
+          subjectStudents = [...subjectStudentIds]
+            .map((studentId) => studentById.get(studentId))
+            .filter(Boolean);
+        }
+
+        const count = subjectStudents.length;
         return {
-          classSubjectId: cs._id,
-          subjectId: cs.subjectId?._id,
-          name: cs.subjectId?.name || 'Unknown',
-          code: cs.subjectId?.code || '',
-          isMandatory: Boolean(cs.isMandatory),
+          classSubjectId: cs._id || null,
+          subjectId: subject?._id,
+          name: subject?.name || 'Unknown',
+          code: subject?.code || '',
+          isMandatory,
           enrolledCount: count,
           percentage: totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0,
+          students: subjectStudents.map((student) => ({
+            _id: student._id,
+            name: student.name,
+            email: student.email || '',
+            studentId: student.studentId || '',
+            gender: student.gender || '',
+            photoUrl: student.photoUrl || student.avatar || '',
+          })),
         };
       })
     );
@@ -534,7 +682,10 @@ exports.getStreamStats = async (req, res) => {
         label: `${stream.classId?.name || ''} ${stream.name || ''}`.trim(),
       },
       totalStudents,
-      genderDistribution: { male: maleCount, female: femaleCount, other: otherCount },
+      genderDistribution: {
+        ...genderDistribution,
+        other: genderDistribution.other + genderDistribution.unspecified,
+      },
       classTeacher: classTeacher ? {
         name: classTeacher.name,
         email: classTeacher.email,

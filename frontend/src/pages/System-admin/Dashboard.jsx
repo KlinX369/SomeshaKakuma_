@@ -169,7 +169,8 @@ export default function SystemAdminDashboard() {
       if (oRes.ok) setOrganizations(Array.isArray(o) ? o : []);
       if (sRes.ok) setSchools(Array.isArray(s) ? s : []);
       if (nRes.ok) setNetworkStats(n || null);
-    } catch (_) {
+    } catch {
+      // Ignore failures for optional data.
       /* silent — networks tab is independent of main load */
     } finally {
       setNetworkLoading(false);
@@ -189,7 +190,7 @@ export default function SystemAdminDashboard() {
 
   // Load network data only when the tab is opened (initial boot unchanged)
   useEffect(() => {
-    if (tab === 'network') void loadNetwork();
+    if (tab === 'network') void Promise.resolve().then(loadNetwork);
   }, [tab]);
 
   const filtered = useMemo(() => {

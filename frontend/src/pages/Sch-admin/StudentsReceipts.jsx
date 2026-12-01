@@ -41,7 +41,7 @@ export default function StudentsReceipts({ academicYear }) {
     finally { setLoading(false); }
   }, [classId, streamId, status, q, academicYear]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const streamOptions = streams.filter(s => String(s.classId?._id || s.classId) === String(classId));
 

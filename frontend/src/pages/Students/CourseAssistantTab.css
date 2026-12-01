@@ -1,0 +1,34 @@
+.course-ai { display: grid; gap: 14px; min-height: 500px; padding: clamp(14px, 2.5vw, 24px); border: 1px solid #dfe9e4; border-radius: 16px; background: #fff; color: #172f25; }
+.course-ai-heading { display: flex; align-items: flex-start; gap: 12px; }
+.course-ai-icon { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border-radius: 12px; color: #11794f; background: #e7f6ed; }
+.course-ai-heading span { color: #16835d; font-size: .65rem; font-weight: 850; letter-spacing: .12em; }
+.course-ai-heading h2 { margin: 3px 0; font-size: 1.35rem; }
+.course-ai-heading p { max-width: 700px; margin: 0; color: #667789; font-size: .84rem; line-height: 1.5; }
+.course-ai-notice { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid #ccebd8; border-radius: 9px; color: #276247; background: #f0faf3; font-size: .77rem; line-height: 1.45; }
+.course-ai-notice svg { flex: 0 0 auto; margin-top: 1px; }
+.course-ai-messages { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 260px; max-height: 55vh; overflow-y: auto; padding: 4px; }
+.course-ai-empty { display: grid; flex: 1; place-content: center; justify-items: center; gap: 9px; padding: 20px; color: #829194; text-align: center; }
+.course-ai-empty strong { color: #455e51; font-size: .95rem; }
+.course-ai-empty span { font-size: .78rem; }
+.course-ai-message { display: flex; align-items: flex-start; gap: 9px; max-width: 92%; }
+.course-ai-message.user { align-self: flex-end; flex-direction: row-reverse; }
+.course-ai-message-icon { display: grid; place-items: center; flex: 0 0 29px; width: 29px; height: 29px; border-radius: 50%; color: #147c56; background: #e9f7ef; }
+.course-ai-message.user .course-ai-message-icon { color: #425466; background: #eef2f6; }
+.course-ai-message-content { min-width: 0; padding: 10px 12px; border: 1px solid #e4ece7; border-radius: 12px 12px 12px 3px; background: #f8fbf9; }
+.course-ai-message.user .course-ai-message-content { border-color: #d7e8f7; border-radius: 12px 12px 3px 12px; background: #f3f8fc; }
+.course-ai-message-content > span { color: #708093; font-size: .68rem; font-weight: 700; }
+.course-ai-message-content p { margin: 5px 0 0; color: #2d4051; font-size: .85rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.course-ai-citations { display: grid; gap: 4px; margin-top: 10px; padding-top: 8px; border-top: 1px solid #e1e9e4; color: #516859; font-size: .7rem; }
+.course-ai-pending { display: flex; align-items: center; gap: 8px; color: #718174; font-size: .76rem; }
+.course-ai-pending span { width: 9px; height: 9px; border-radius: 50%; background: #28a66f; animation: course-ai-pulse 1s infinite alternate; }
+.course-ai-error { padding: 9px 11px; border: 1px solid #fecaca; border-radius: 8px; color: #991b1b; background: #fef2f2; font-size: .78rem; }
+.course-ai-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-top: 10px; border-top: 1px solid #e6eeea; }
+.course-ai-form textarea { min-height: 62px; max-height: 150px; resize: vertical; padding: 10px 12px; border: 1px solid #d5e0da; border-radius: 9px; color: #25384a; font: inherit; font-size: .85rem; }
+.course-ai-form button { display: inline-flex; align-items: center; justify-content: center; align-self: end; gap: 6px; min-width: 82px; height: 40px; padding: 8px 12px; border: 0; border-radius: 9px; color: #fff; background: #147c56; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; }
+.course-ai-form button:disabled { opacity: .5; cursor: not-allowed; }
+@keyframes course-ai-pulse { to { opacity: .3; transform: scale(.75); } }
+@media (max-width: 560px) {
+  .course-ai-message { max-width: 100%; }
+  .course-ai-form { grid-template-columns: 1fr; }
+  .course-ai-form button { justify-self: end; }
+}

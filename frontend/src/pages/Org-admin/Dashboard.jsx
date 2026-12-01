@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Building2, Users, Wallet, Megaphone, LayoutDashboard, Menu,
   X, Moon, Sun, LogOut, GraduationCap, ShieldCheck, Settings, Plus,
   Trophy, Key, Trash2, Upload, Send, Calendar, AlertCircle, BarChart3,
   Award, DollarSign, Receipt, ArrowDownRight, ArrowUpRight, Lock, User,
-  Mail, RefreshCw, File, Image as ImageIcon, Edit3, Pencil, ExternalLink,
+  Mail, RefreshCw, File, Image as ImageIcon, Pencil, ExternalLink,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
@@ -165,20 +165,26 @@ export default function OrgAdminDashboard() {
     setSchools(schData);
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { void Promise.resolve().then(loadData); }, []);
 
   useEffect(() => {
     if (activeTab === 'announcements') {
-      setAnnouncementsLoading(true);
-      fetchAnnouncements().then((d) => { setAnnouncements(d); setAnnouncementsLoading(false); });
+      void Promise.resolve().then(() => {
+        setAnnouncementsLoading(true);
+        return fetchAnnouncements().then((d) => { setAnnouncements(d); setAnnouncementsLoading(false); });
+      });
     }
     if (activeTab === 'finance') {
-      setFinanceLoading(true);
-      fetchFinanceOverview().then((d) => { setFinance(d); setFinanceLoading(false); });
+      void Promise.resolve().then(() => {
+        setFinanceLoading(true);
+        return fetchFinanceOverview().then((d) => { setFinance(d); setFinanceLoading(false); });
+      });
     }
     if (activeTab === 'performance') {
-      setPerformanceLoading(true);
-      fetchPerformanceOverview().then((d) => { setPerformance(d); setPerformanceLoading(false); });
+      void Promise.resolve().then(() => {
+        setPerformanceLoading(true);
+        return fetchPerformanceOverview().then((d) => { setPerformance(d); setPerformanceLoading(false); });
+      });
     }
   }, [activeTab]);
 

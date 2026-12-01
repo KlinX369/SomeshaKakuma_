@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   BookOpen, RefreshCw, Search, AlertCircle, Plus, Trash2, Edit,
-  Calendar, Download, X, CheckCircle2, Clock, ChevronRight, FileText,
-  Upload, ExternalLink, Check, XCircle, DollarSign, Users, Library,
+  Download, X, CheckCircle2, Clock, ChevronRight, FileText,
+  Upload, ExternalLink, XCircle, DollarSign, Library,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -26,7 +26,7 @@ export default function LibraryTab() {
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const subTabs = [
     { id: 'overview',     label: 'Overview' },
@@ -187,7 +187,7 @@ function Catalog({ onChanged }) {
     } finally { setLoading(false); }
   }, [q, category]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const categories = [...new Set(books.map(b => b.category).filter(Boolean))].sort();
 
@@ -318,8 +318,8 @@ function BookFormModal({ book, onClose, onSaved }) {
     setUploadingCover(true); setError('');
     try {
       const fd = new FormData();
-      fd.append('file', file);
       fd.append('context', 'BOOK_COVER');
+      fd.append('file', file);
       const res = await secureFetch('/api/upload', { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Cover upload failed.');
@@ -550,7 +550,7 @@ function Borrowings({ onChanged }) {
     } finally { setLoading(false); }
   }, [statusFilter, q]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const returnBook = async (id) => {
     if (!window.confirm('Mark this borrowing as returned?')) return;
@@ -696,7 +696,7 @@ function Reservations({ onChanged }) {
     } finally { setLoading(false); }
   }, [status]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const fulfil = async (id) => {
     if (!window.confirm('Fulfil this reservation? (will create a borrowing)')) return;
@@ -798,7 +798,7 @@ function Members() {
     } finally { setLoading(false); }
   }, [q]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   return (
     <div className="sa-card">
@@ -917,7 +917,7 @@ function Fines({ onChanged }) {
     } finally { setLoading(false); }
   }, [filter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const waive = async (id) => {
     const reason = window.prompt('Reason for waiving this fine:');
@@ -1026,7 +1026,7 @@ function DigitalBooks() {
     } finally { setLoading(false); }
   }, [q]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   return (
     <div className="sa-card">
@@ -1104,7 +1104,7 @@ function Reports() {
     } finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const exportCSV = () => {
     if (!inventory?.byCategory) return;

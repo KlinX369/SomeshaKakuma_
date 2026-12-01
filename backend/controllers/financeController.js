@@ -1,24 +1,58 @@
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Transaction = require('../models/Transaction');
 const Staff = require('../models/Schema');
+const Invoice = require('../models/Invoice');
+const Payment = require('../models/Payment');
+const PayrollRecord = require('../models/PayrollRecord');
+const FinanceSettings = require('../models/FinanceSettings');
 
 // Helper to ensure school scoping
 const getSchoolId = (req) => {
-  if (!req.user.schoolId) throw new Error('No school assigned to this user.');
+  if (!req.user?.schoolId) {
+    const error = new Error('No school assigned to this user.');
+    error.statusCode = 403;
+    throw error;
+  }
   return req.user.schoolId;
 };
 
 exports.getFinanceStats = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
-    
-    const allTx = await Transaction.find({ schoolId });
-    
+    const [allTx, paidPayroll, invoices] = await Promise.all([
+      Transaction.find({ schoolId }),
+      PayrollRecord.aggregate([
+        { $match: { schoolId, status: 'paid' } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]),
+      Invoice.find({ schoolId }).select('studentId academicYear term totalAmount').lean(),
+    ]);
+
     const totalCollected = allTx.filter(t => t.type === 'Fee').reduce((sum, t) => sum + t.amount, 0);
-    const totalExpenses = allTx.filter(t => t.type === 'Expense' || t.type === 'Payroll').reduce((sum, t) => sum + t.amount, 0);
+    const invoicePayments = invoices.length
+      ? await Payment.find({
+        schoolId,
+        status: 'success',
+        studentId: { $in: [...new Set(invoices.map((invoice) => String(invoice.studentId)))] },
+        'feeSnapshot.academicYear': { $in: [...new Set(invoices.map((invoice) => invoice.academicYear))] },
+        'feeSnapshot.term': { $in: [...new Set(invoices.map((invoice) => invoice.term))] },
+      }).select('studentId amount feeSnapshot.academicYear feeSnapshot.term').lean()
+      : [];
+    const paidByInvoice = new Map();
+    for (const payment of invoicePayments) {
+      const key = `${payment.studentId}:${payment.feeSnapshot.academicYear}:${payment.feeSnapshot.term}`;
+      paidByInvoice.set(key, (paidByInvoice.get(key) || 0) + Number(payment.amount || 0));
+    }
+    const outstanding = invoices.reduce((sum, invoice) => {
+      const key = `${invoice.studentId}:${invoice.academicYear}:${invoice.term}`;
+      return sum + Math.max(0, invoice.totalAmount - (paidByInvoice.get(key) || 0));
+    }, 0);
+    const totalExpenses = allTx
+      .filter(t => t.type === 'Expense' || t.type === 'Payroll')
+      .reduce((sum, t) => sum + t.amount, 0)
+      + (paidPayroll[0]?.total || 0);
     const netIncome = totalCollected - totalExpenses;
-    
-    // Mocking outstanding for now (requires an Invoice model in the future)
-    const outstanding = 0; 
 
     res.status(200).json({
       totalCollected,
@@ -27,7 +61,8 @@ exports.getFinanceStats = async (req, res) => {
       outstanding
     });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch finance stats.' });
+    console.error('[financeController.getFinanceStats]', error);
+    res.status(error.statusCode || 500).json({ message: 'Failed to fetch finance stats.' });
   }
 };
 
@@ -52,7 +87,8 @@ exports.getTransactions = async (req, res) => {
 
     res.status(200).json(formatted);
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch transactions.' });
+    console.error('[financeController.getTransactions]', error);
+    res.status(error.statusCode || 500).json({ message: 'Failed to fetch transactions.' });
   }
 };
 
@@ -64,17 +100,23 @@ exports.getChartData = async (req, res) => {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
-    const agg = await Transaction.aggregate([
-      { $match: { schoolId, date: { $gte: sixMonthsAgo } } },
-      {
-        $group: {
-          _id: { 
-            month: { $month: '$date' }, 
-            type: '$type' 
+    const [agg, payrollAgg] = await Promise.all([
+      Transaction.aggregate([
+        { $match: { schoolId, date: { $gte: sixMonthsAgo } } },
+        {
+          $group: {
+            _id: {
+              month: { $month: '$date' },
+              type: '$type'
+            },
+            total: { $sum: '$amount' }
           },
-          total: { $sum: '$amount' }
         }
-      }
+      ]),
+      PayrollRecord.aggregate([
+        { $match: { schoolId, status: 'paid', paidAt: { $gte: sixMonthsAgo } } },
+        { $group: { _id: { month: { $month: '$paidAt' } }, total: { $sum: '$amount' } } },
+      ]),
     ]);
 
     // Format for Recharts
@@ -88,31 +130,70 @@ exports.getChartData = async (req, res) => {
       const mNum = d.getMonth() + 1;
       
       const income = agg.find(a => a._id.month === mNum && a._id.type === 'Fee')?.total || 0;
-      const expense = agg.filter(a => a._id.month === mNum && a._id.type !== 'Fee').reduce((s, a) => s + a.total, 0);
+      const transactionExpenses = agg
+        .filter(a => a._id.month === mNum && a._id.type !== 'Fee')
+        .reduce((s, a) => s + a.total, 0);
+      const payrollExpenses = payrollAgg.find(a => a._id.month === mNum)?.total || 0;
+      const expense = transactionExpenses + payrollExpenses;
       
       chartData.push({ name: mName, Income: income, Expenses: expense });
     }
 
     res.status(200).json(chartData);
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch chart data.' });
+    console.error('[financeController.getChartData]', error);
+    res.status(error.statusCode || 500).json({ message: 'Failed to fetch chart data.' });
   }
 };
 
 exports.recordTransaction = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
-    const { type, amount, method, description, studentId } = req.body;
+    const body = req.body || {};
+    const { type, method, description, studentId } = body;
+    const amount = body.amount;
+    const supportedTypes = ['Fee', 'Expense', 'Payroll', 'Charge'];
+    const supportedMethods = ['Cash', 'M-Pesa', 'Bank Transfer'];
+    if (!supportedTypes.includes(type)) {
+      return res.status(400).json({ message: 'Choose a valid transaction type.' });
+    }
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1000000000) {
+      return res.status(400).json({ message: 'Transaction amount must be a positive number.' });
+    }
+    if (typeof description !== 'string' || !description.trim() || description.trim().length > 500) {
+      return res.status(400).json({ message: 'Enter a description of 1–500 characters.' });
+    }
 
-    const receiptNo = `RCP-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`;
+    const settings = await FinanceSettings.findOne({ schoolId }).lean();
+    const selectedMethod = method || settings?.defaultPaymentMethod || 'M-Pesa';
+    const methodIsValid = selectedMethod === 'Charge'
+      ? type === 'Charge'
+      : supportedMethods.includes(selectedMethod)
+        && (settings?.paymentMethods || supportedMethods).includes(selectedMethod);
+    if (!methodIsValid) {
+      return res.status(400).json({ message: 'Choose an enabled payment method.' });
+    }
+
+    if (type === 'Fee') {
+      if (studentId) {
+        if (typeof studentId !== 'string' || !mongoose.Types.ObjectId.isValid(studentId)) {
+          return res.status(400).json({ message: 'Invalid student identifier.' });
+        }
+        const student = await Staff.findOne({ _id: studentId, schoolId, role: 'student' }).select('_id');
+        if (!student) return res.status(404).json({ message: 'Student was not found in this school.' });
+      }
+    }
+
+    const receiptPrefix = settings?.receiptPrefix || 'RCP';
+    const receiptNo = `${receiptPrefix}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
     const tx = new Transaction({
       schoolId,
-      studentId: type === 'Fee' ? studentId : null,
+      studentId: type === 'Fee' && studentId ? studentId : null,
       type,
-      amount: Number(amount),
-      method,
-      description,
+      amount,
+      method: selectedMethod,
+      description: description.trim(),
       receiptNo,
       createdBy: req.user._id
     });
@@ -121,6 +202,6 @@ exports.recordTransaction = async (req, res) => {
     res.status(201).json({ message: 'Transaction recorded successfully.', transaction: tx });
   } catch (error) {
     console.error('[RECORD TX ERROR]', error);
-    res.status(500).json({ message: 'Failed to record transaction.' });
+    res.status(error.statusCode || 500).json({ message: 'Failed to record transaction.' });
   }
 };

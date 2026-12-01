@@ -52,14 +52,18 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
     setUploading(true); setError('');
     try {
       const fd = new FormData();
-      fd.append('file', file);
       fd.append('context', 'PROFILE_PIC');
+      fd.append('file', file);
       const res = await secureFetch('/api/upload', { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Upload failed.');
-      set({ photoUrl: data.file.url });
+      if (!data.url) throw new Error('Upload succeeded but did not return an image URL.');
+      set({ photoUrl: data.url });
     } catch (err) { setError(err.message); }
-    finally { setUploading(false); }
+    finally {
+      setUploading(false);
+      e.target.value = '';
+    }
   };
 
   const submit = async (e) => {
@@ -138,7 +142,6 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
               disp.map((d, i) => {
                 const isSent   = d.ok && !d.mocked;
                 const isMocked = d.ok && d.mocked;
-                const isFailed = !d.ok;
                 const cls = isSent ? 'scm-ok' : isMocked ? 'scm-warn' : 'scm-bad';
                 const label = isSent ? 'sent' : isMocked ? 'mocked (dev — not actually sent)' : 'failed';
                 return (

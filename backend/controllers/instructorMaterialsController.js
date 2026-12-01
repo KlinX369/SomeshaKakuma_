@@ -1,10 +1,141 @@
 const mongoose = require('mongoose');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const Topic = require('../models/Topic');
 const Material = require('../models/Material');
 const Assignment = require('../models/Assignment');
 const AssignmentSubmission = require('../models/AssignmentSubmission');
 const ClassSubject = require('../models/ClassSubject');
 const Staff = require('../models/Schema');
+const MaterialChunk = require('../models/MaterialChunk');
+const {
+  indexMaterial,
+  getLocalMaterialPath,
+  getProtectedMaterialUrl,
+} = require('../services/courseRagService');
+const { types } = require('../middleware/courseMaterialUpload');
+const { getStudentClassSubjectIds } = require('../services/classSubjectAccess');
+
+exports.uploadMaterialFile = async (req, res) => {
+  if (!req.file) return res.status(400).json({ message: 'Select a course file to upload.' });
+  const cleanup = () => fs.promises.unlink(req.file.path).catch(() => {});
+  try {
+    const schoolId = getSchoolId(req);
+    const extension = path.extname(req.file.originalname || '').toLowerCase();
+    const type = types[extension];
+    if (!type || type.mime !== req.file.mimetype) {
+      await cleanup();
+      return res.status(400).json({ message: 'The file type is not supported.' });
+    }
+    const descriptor = await fs.promises.open(req.file.path, 'r');
+    let header;
+    try {
+      const buffer = Buffer.alloc(Math.min(req.file.size, 16));
+      const { bytesRead } = await descriptor.read(buffer, 0, buffer.length, 0);
+      header = buffer.subarray(0, bytesRead);
+    } finally {
+      await descriptor.close();
+    }
+    let valid = true;
+    if (type.mime === 'application/pdf') valid = header.subarray(0, 5).toString() === '%PDF-';
+    if (type.mime === 'image/png') valid = header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    if (type.mime === 'image/jpeg') valid = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+    if (type.mime === 'image/webp') valid = header.subarray(0, 4).toString() === 'RIFF' && header.subarray(8, 12).toString() === 'WEBP';
+    if (type.mime === 'video/mp4') valid = header.subarray(4, 8).toString() === 'ftyp';
+    if (type.mime === 'video/webm') valid = header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    if (type.mime === 'text/plain' || type.mime === 'text/markdown') valid = !header.includes(0);
+    if (!valid) {
+      await cleanup();
+      return res.status(400).json({ message: 'The uploaded file does not match its declared file type.' });
+    }
+
+    const schoolDirectory = path.join(__dirname, '..', 'uploads', 'materials', String(schoolId), String(req.user._id));
+    await fs.promises.mkdir(schoolDirectory, { recursive: true });
+    const fileName = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${type.extension}`;
+    const destination = path.join(schoolDirectory, fileName);
+    await fs.promises.rename(req.file.path, destination);
+    const relativeUrl = `/uploads/materials/${encodeURIComponent(String(schoolId))}/${encodeURIComponent(String(req.user._id))}/${encodeURIComponent(fileName)}`;
+    return res.status(201).json({
+      url: relativeUrl,
+      relativeUrl,
+      fileName,
+      originalName: path.basename(req.file.originalname || 'course-material').slice(0, 255),
+      mimeType: type.mime,
+      fileSize: req.file.size,
+    });
+  } catch (error) {
+    await cleanup();
+    console.error('[COURSE MATERIAL UPLOAD ERROR]', error.message);
+    return res.status(error.statusCode || 500).json({ message: error.message || 'Course upload failed.' });
+  }
+};
+
+exports.downloadMaterialFile = async (req, res) => {
+  try {
+    let segments;
+    try {
+      segments = String(req.path || '').split('/').filter(Boolean).map(decodeURIComponent);
+    } catch (_error) {
+      return res.status(404).json({ message: 'Course file not found.' });
+    }
+    if (segments.length !== 2 && segments.length !== 3) return res.status(404).json({ message: 'Course file not found.' });
+    const [schoolId, pathInstructorId, fileName] = segments;
+    if (
+      String(req.user.schoolId || '') !== schoolId
+      || !mongoose.isValidObjectId(schoolId)
+      || (pathInstructorId && !mongoose.isValidObjectId(pathInstructorId))
+      || path.basename(fileName) !== fileName
+    ) {
+      return res.status(404).json({ message: 'Course file not found.' });
+    }
+
+    const suffix = `/uploads/materials/${schoolId}/${pathInstructorId ? `${pathInstructorId}/` : ''}${fileName}`;
+    const escapedSuffix = suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const materials = await Material.find({
+      schoolId,
+      ...(pathInstructorId ? { instructorId: pathInstructorId } : {}),
+      fileUrl: { $regex: `${escapedSuffix}$` },
+    }).select('topicId instructorId fileUrl').lean();
+    if (!materials.length) return res.status(404).json({ message: 'Course file not found.' });
+
+    let material = null;
+    if (['instructor', 'tutor'].includes(req.user.role)) {
+      material = materials.find((item) => String(item.instructorId) === String(req.user._id)) || null;
+    } else if (req.user.role === 'student') {
+      const classSubjectIds = await getStudentClassSubjectIds(req.user);
+      for (const candidate of materials) {
+        const topic = await Topic.findOne({
+          _id: candidate.topicId,
+          schoolId,
+          isPublished: true,
+        }).select('classSubjectId').lean();
+        if (topic && classSubjectIds.includes(String(topic.classSubjectId))) {
+          material = candidate;
+          break;
+        }
+      }
+    } else if (['sch-admin', 'system-admin', 'academic'].includes(req.user.role)) {
+      material = materials[0];
+    } else {
+      return res.status(403).json({ message: 'Your role cannot access course files.' });
+    }
+    if (!material) return res.status(404).json({ message: 'Course file not found.' });
+
+    const filePath = getLocalMaterialPath(material.fileUrl, schoolId, material.instructorId, true);
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile()) return res.status(404).json({ message: 'Course file not found.' });
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.sendFile(filePath, {
+      headers: { 'Content-Disposition': 'attachment' },
+    });
+  } catch (error) {
+    if (error.code === 'ENOENT') return res.status(404).json({ message: 'Course file not found.' });
+    respondError(res, error, 'Failed to load course file.', '[COURSE FILE DOWNLOAD ERROR]');
+  }
+};
 
 const getSchoolId = (req) => {
   if (!req.user.schoolId) {
@@ -56,6 +187,22 @@ exports.listTopics = async (req, res) => {
       Material.find({ topicId: { $in: topicIds } }).sort({ orderIndex: 1, createdAt: 1 }).lean(),
       Assignment.find({ topicId: { $in: topicIds } }).sort({ orderIndex: 1, createdAt: 1 }).lean(),
     ]);
+    const safeMaterials = materials.map((material) => {
+      if (material.kind === 'link') return material;
+      try {
+        return {
+          ...material,
+          fileUrl: getProtectedMaterialUrl(material.fileUrl, schoolId, material.instructorId),
+          fileAccessError: '',
+        };
+      } catch (_error) {
+        return {
+          ...material,
+          fileUrl: '',
+          fileAccessError: 'This file is unavailable. Replace it with a new course upload.',
+        };
+      }
+    });
 
     const pendingAgg = assignments.length
       ? await AssignmentSubmission.aggregate([
@@ -66,7 +213,7 @@ exports.listTopics = async (req, res) => {
     const submissionCounts = new Map(pendingAgg.map((s) => [String(s._id), s.count]));
 
     const materialsByTopic = new Map();
-    materials.forEach((m) => {
+    safeMaterials.forEach((m) => {
       const k = String(m.topicId);
       if (!materialsByTopic.has(k)) materialsByTopic.set(k, []);
       materialsByTopic.get(k).push(m);
@@ -192,7 +339,7 @@ exports.createMaterial = async (req, res) => {
     const schoolId = getSchoolId(req);
     const {
       topicId, kind, title, description = '',
-      fileUrl, externalUrl, fileName, fileSize, mimeType, thumbnailUrl,
+      fileUrl, externalUrl, fileName, fileSize, mimeType, thumbnailUrl, discussionEnabled = false,
     } = req.body || {};
     if (!topicId || !kind || !title) return res.status(400).json({ message: 'topicId, kind, title required.' });
     if (!['video', 'image', 'document', 'link'].includes(kind)) return res.status(400).json({ message: 'Invalid kind.' });
@@ -202,18 +349,36 @@ exports.createMaterial = async (req, res) => {
 
     if (kind === 'link' && !externalUrl) return res.status(400).json({ message: 'externalUrl required for link.' });
     if (kind !== 'link' && !fileUrl) return res.status(400).json({ message: 'fileUrl required.' });
+    if (kind !== 'link') {
+      const filePath = getLocalMaterialPath(fileUrl, schoolId, req.user._id);
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile()) return res.status(400).json({ message: 'Upload a valid course file before creating material.' });
+    }
+    const storedFileUrl = kind === 'link'
+      ? ''
+      : new URL(String(fileUrl), process.env.BACKEND_URL || 'http://localhost:5000').pathname;
 
     const last = await Material.findOne({ topicId: topic._id }).sort({ orderIndex: -1 }).select('orderIndex').lean();
 
     const material = await Material.create({
       schoolId, topicId: topic._id, instructorId: req.user._id,
       kind, title: String(title).trim(), description,
-      fileUrl: fileUrl || '', externalUrl: externalUrl || '',
+      fileUrl: storedFileUrl, externalUrl: externalUrl || '',
       fileName: fileName || '', fileSize: fileSize || 0,
       mimeType: mimeType || '', thumbnailUrl: thumbnailUrl || '',
+      discussionEnabled: Boolean(discussionEnabled),
       orderIndex: (last?.orderIndex ?? -1) + 1,
     });
-    res.status(201).json({ material });
+    let responseMaterial = material;
+    if (material.kind === 'document') {
+      try {
+        await indexMaterial(material._id, schoolId, req.user._id);
+      } catch (indexError) {
+        console.error('[MATERIAL INDEX ERROR]', indexError.message);
+      }
+      responseMaterial = await Material.findById(material._id) || material;
+    }
+    res.status(201).json({ material: responseMaterial });
   } catch (error) {
     respondError(res, error, 'Failed to create material.', '[CREATE MATERIAL ERROR]');
   }
@@ -224,16 +389,39 @@ exports.updateMaterial = async (req, res) => {
     const schoolId = getSchoolId(req);
     const m = await Material.findOne({ _id: req.params.id, schoolId, instructorId: req.user._id });
     if (!m) return res.status(404).json({ message: 'Material not found.' });
-    const { title, description, externalUrl, fileUrl, fileName, fileSize, mimeType, thumbnailUrl } = req.body || {};
+    const {
+      title, description, externalUrl, fileUrl, fileName, fileSize, mimeType,
+      thumbnailUrl, discussionEnabled,
+    } = req.body || {};
+    let shouldReindex = false;
     if (title !== undefined) m.title = String(title).trim();
     if (description !== undefined) m.description = description;
     if (externalUrl !== undefined) m.externalUrl = externalUrl;
-    if (fileUrl !== undefined) m.fileUrl = fileUrl;
+    if (fileUrl !== undefined) {
+      const filePath = getLocalMaterialPath(fileUrl, schoolId, req.user._id, fileUrl === m.fileUrl);
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile()) return res.status(400).json({ message: 'Upload a valid course file before updating material.' });
+      const storedFileUrl = new URL(String(fileUrl), process.env.BACKEND_URL || 'http://localhost:5000').pathname;
+      shouldReindex = shouldReindex || m.fileUrl !== storedFileUrl;
+      m.fileUrl = storedFileUrl;
+    }
     if (fileName !== undefined) m.fileName = fileName;
     if (fileSize !== undefined) m.fileSize = fileSize;
-    if (mimeType !== undefined) m.mimeType = mimeType;
+    if (mimeType !== undefined) {
+      shouldReindex = shouldReindex || m.mimeType !== mimeType;
+      m.mimeType = mimeType;
+    }
     if (thumbnailUrl !== undefined) m.thumbnailUrl = thumbnailUrl;
+    if (typeof discussionEnabled === 'boolean') m.discussionEnabled = discussionEnabled;
     await m.save();
+    if (shouldReindex && m.kind === 'document') {
+      try {
+        await indexMaterial(m._id, schoolId, req.user._id);
+      } catch (indexError) {
+        console.error('[MATERIAL REINDEX ERROR]', indexError.message);
+      }
+      return res.status(200).json({ material: await Material.findById(m._id) });
+    }
     res.status(200).json({ material: m });
   } catch (error) {
     respondError(res, error, 'Failed to update material.', '[UPDATE MATERIAL ERROR]');
@@ -245,6 +433,7 @@ exports.deleteMaterial = async (req, res) => {
     const schoolId = getSchoolId(req);
     const m = await Material.findOne({ _id: req.params.id, schoolId, instructorId: req.user._id });
     if (!m) return res.status(404).json({ message: 'Material not found.' });
+    await MaterialChunk.deleteMany({ schoolId, materialId: m._id });
     await Material.deleteOne({ _id: m._id });
     res.status(200).json({ message: 'Material deleted.' });
   } catch (error) {
@@ -277,6 +466,25 @@ exports.reorderMaterial = async (req, res) => {
   }
 };
 
+exports.reindexMaterial = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const material = await indexMaterial(req.params.id, schoolId, req.user._id);
+    return res.status(material.ragStatus === 'ready' ? 200 : 422).json({
+      material: {
+        _id: material._id,
+        ragStatus: material.ragStatus,
+        ragError: material.ragError,
+        ragIndexedAt: material.ragIndexedAt,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 503).json({
+      message: error.message || 'Course material indexing failed.',
+    });
+  }
+};
+
 // =============== ASSIGNMENTS ===============
 
 exports.createAssignment = async (req, res) => {
@@ -285,6 +493,7 @@ exports.createAssignment = async (req, res) => {
     const {
       topicId, title, instructions = '', attachments = [],
       dueDate, maxScore = 100, submissionType = 'either', isPublished = true,
+      discussionEnabled = false,
     } = req.body || {};
     if (!topicId || !title) return res.status(400).json({ message: 'topicId and title required.' });
 
@@ -301,6 +510,7 @@ exports.createAssignment = async (req, res) => {
       maxScore: Number(maxScore) || 0,
       submissionType: ['file', 'text', 'either'].includes(submissionType) ? submissionType : 'either',
       isPublished: Boolean(isPublished),
+      discussionEnabled: Boolean(discussionEnabled),
       orderIndex: (last?.orderIndex ?? -1) + 1,
     });
     res.status(201).json({ assignment });
@@ -314,7 +524,10 @@ exports.updateAssignment = async (req, res) => {
     const schoolId = getSchoolId(req);
     const a = await Assignment.findOne({ _id: req.params.id, schoolId, instructorId: req.user._id });
     if (!a) return res.status(404).json({ message: 'Assignment not found.' });
-    const { title, instructions, attachments, dueDate, maxScore, submissionType, isPublished } = req.body || {};
+    const {
+      title, instructions, attachments, dueDate, maxScore, submissionType,
+      isPublished, discussionEnabled,
+    } = req.body || {};
     if (title !== undefined) a.title = String(title).trim();
     if (instructions !== undefined) a.instructions = instructions;
     if (Array.isArray(attachments)) a.attachments = attachments;
@@ -322,6 +535,7 @@ exports.updateAssignment = async (req, res) => {
     if (maxScore !== undefined) a.maxScore = Number(maxScore) || 0;
     if (submissionType !== undefined && ['file', 'text', 'either'].includes(submissionType)) a.submissionType = submissionType;
     if (typeof isPublished === 'boolean') a.isPublished = isPublished;
+    if (typeof discussionEnabled === 'boolean') a.discussionEnabled = discussionEnabled;
     await a.save();
     res.status(200).json({ assignment: a });
   } catch (error) {

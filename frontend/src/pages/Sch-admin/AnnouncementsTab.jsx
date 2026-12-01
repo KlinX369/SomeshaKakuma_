@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Megaphone, Plus, Search, RefreshCw, AlertCircle, X, Trash2, Edit,
+  Megaphone, Plus, RefreshCw, AlertCircle, X, Trash2, Edit,
   Send, Archive, Copy, FileText, Image as ImageIcon, Paperclip,
-  Calendar, Users, CheckCircle2, Clock, Eye, ExternalLink, Upload,
+  Calendar, Eye, ExternalLink, Upload,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -32,7 +32,7 @@ export default function AnnouncementsTab() {
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const currentList = subTab === 'school' ? schoolList : orgList;
 
@@ -283,8 +283,8 @@ function ComposeModal({ editing, onClose, onSaved }) {
       const newAttachments = [];
       for (const file of files) {
         const fd = new FormData();
-        fd.append('file', file);
         fd.append('context', 'ANNOUNCEMENT');
+        fd.append('file', file);
         const res = await secureFetch('/api/upload', { method: 'POST', body: fd });
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || 'Upload failed.');
@@ -481,13 +481,13 @@ function ViewModal({ ann, editable, onClose, onEdit, onDelete }) {
   const images = (ann.attachments || []).filter(a => (a.mimeType || '').startsWith('image/'));
   const docs = (ann.attachments || []).filter(a => !(a.mimeType || '').startsWith('image/'));
 
-  const loadReaders = async () => {
+  const loadReaders = useCallback(async () => {
     if (!editable) return;
     const res = await secureFetch(`/api/sch-admin/announcements/${ann._id}/readers`);
     if (res.ok) setReaders(await res.json());
-  };
+  }, [ann._id, editable]);
 
-  useEffect(() => { loadReaders(); }, [ann._id]);
+  useEffect(() => { void Promise.resolve().then(loadReaders); }, [loadReaders]);
 
   return (
     <div className="sa-modal-backdrop" onClick={onClose}>

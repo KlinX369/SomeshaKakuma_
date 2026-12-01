@@ -35,11 +35,20 @@ const PUBLIC_ENDPOINTS = [
 export async function secureFetch(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${BACKEND_URL}${endpoint}`;
   const headers = { ...options.headers };
-  
-  // NEW: Check if we are uploading a file
   const isFormData = options.body instanceof FormData;
-
   const method = (options.method || 'GET').toUpperCase();
+  let requestUrl;
+  let backendUrl;
+  try {
+    requestUrl = new URL(url, window.location.origin);
+    backendUrl = new URL(BACKEND_URL, window.location.origin);
+  } catch (error) {
+    throw new Error('Invalid request URL.', { cause: error });
+  }
+  if (requestUrl.origin !== backendUrl.origin) {
+    throw new Error('Secure requests must target the configured backend.');
+  }
+
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     const token = await fetchCsrfToken();
     if (token) headers['X-CSRF-Token'] = token;
@@ -50,7 +59,6 @@ export async function secureFetch(endpoint, options = {}) {
     headers['Authorization'] = `Bearer ${authToken}`;
   }
 
-  // NEW: Only set JSON content type if it's NOT a file upload
   if (options.body && !isFormData && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }

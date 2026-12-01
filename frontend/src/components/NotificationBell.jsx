@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Bell, Check, Loader2 } from 'lucide-react';
 import { secureFetch } from '../auth/authApi';
 
@@ -16,7 +16,7 @@ export default function NotificationBell({ onNavigate }) {
         const data = await res.json();
         setUnread(data.count || 0);
       }
-    } catch (_) { /* silent */ }
+    } catch { /* silent */ }
   }, []);
 
   const fetchList = useCallback(async () => {
@@ -28,18 +28,18 @@ export default function NotificationBell({ onNavigate }) {
         setItems(data.items || []);
         setUnread(data.unread || 0);
       }
-    } catch (_) { /* silent */ }
+    } catch { /* silent */ }
     finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
-    fetchUnread();
+    void Promise.resolve().then(fetchUnread);
     const interval = setInterval(fetchUnread, 45000);
     return () => clearInterval(interval);
   }, [fetchUnread]);
 
   useEffect(() => {
-    if (open) fetchList();
+    if (open) void Promise.resolve().then(fetchList);
   }, [open, fetchList]);
 
   useEffect(() => {
@@ -58,7 +58,7 @@ export default function NotificationBell({ onNavigate }) {
         await secureFetch(`/api/notifications/${n._id}/read`, { method: 'PATCH' });
         setItems((prev) => prev.map((x) => x._id === n._id ? { ...x, isRead: true } : x));
         setUnread((c) => Math.max(0, c - 1));
-      } catch (_) { /* silent */ }
+      } catch { /* silent */ }
     }
     if (onNavigate) onNavigate(n.link || '', n);
     setOpen(false);
@@ -69,7 +69,7 @@ export default function NotificationBell({ onNavigate }) {
       await secureFetch('/api/notifications/read-all', { method: 'PATCH' });
       setItems((prev) => prev.map((x) => ({ ...x, isRead: true })));
       setUnread(0);
-    } catch (_) { /* silent */ }
+    } catch { /* silent */ }
   };
 
   return (

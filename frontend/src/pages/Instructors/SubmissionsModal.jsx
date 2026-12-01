@@ -1,6 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { X, FileText } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+
+const fetchSubmissions = async (assignmentId) => {
+  const res = await secureFetch(`/api/instructor/assignments/${assignmentId}/submissions`);
+  const responseData = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(responseData.message || 'Failed to load submissions.');
+  return responseData;
+};
 
 const formatBytes = (bytes) => {
   if (!bytes) return '';
@@ -11,35 +19,32 @@ const formatBytes = (bytes) => {
 };
 
 export function SubmissionsModal({ assignment, onClose }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await secureFetch(`/api/instructor/assignments/${assignment._id}/submissions`);
-        if (!res.ok) throw new Error('Failed to load submissions.');
-        setData(await res.json());
-      } catch (err) { alert(err.message); }
-      finally { setLoading(false); }
-    })();
-  }, [assignment._id]);
+  const [gradeError, setGradeError] = useState('');
+  const submissionsQuery = useQuery({
+    queryKey: ['instructorAssignmentSubmissions', assignment._id],
+    queryFn: () => fetchSubmissions(assignment._id),
+  });
+  const data = submissionsQuery.data;
+  const error = gradeError || submissionsQuery.error?.message;
+  const loading = submissionsQuery.isLoading;
 
   const saveGrade = async (submissionId, score, feedback) => {
     setSaving(true);
+    setGradeError('');
     try {
       const res = await secureFetch(`/api/instructor/submissions/${submissionId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ score, feedback, status: 'graded' }),
       });
-      if (!res.ok) throw new Error((await res.json()).message || 'Failed to grade.');
-      const reload = await secureFetch(`/api/instructor/assignments/${assignment._id}/submissions`);
-      if (reload.ok) setData(await reload.json());
+      const responseData = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(responseData.message || 'Failed to grade.');
+      const reload = await submissionsQuery.refetch();
+      if (reload.error) throw new Error(`Grade saved, but the roster could not be refreshed: ${reload.error.message}`);
       setEditing(null);
-    } catch (err) { alert(err.message); }
+    } catch (err) { setGradeError(err.message || 'Failed to save grade.'); }
     finally { setSaving(false); }
   };
 
@@ -49,13 +54,25 @@ export function SubmissionsModal({ assignment, onClose }) {
         <div className="mt-modal-head">
           <div>
             <h3>Submissions — {assignment.title}</h3>
-            {data && <p className="mt-hint">{data.summary.submitted} submitted · {data.summary.graded} graded · {data.summary.total} students</p>}
+            {data?.summary && <p className="mt-hint">{data.summary.submitted} submitted · {data.summary.graded} graded · {data.summary.total} students</p>}
           </div>
           <button className="mt-icon-btn" onClick={onClose}><X size={18} /></button>
         </div>
 
-        {loading ? <p className="mt-empty">Loading…</p> : data?.roster.length === 0 ? (
+        {error && (
+          <div className="mt-error" role="alert">
+            <p>{error}</p>
+            {submissionsQuery.error && (
+              <button className="mt-btn ghost small" onClick={() => submissionsQuery.refetch()} disabled={loading}>
+                {loading ? 'Retrying…' : 'Retry'}
+              </button>
+            )}
+          </div>
+        )}
+        {loading ? <p className="mt-empty">Loading…</p> : submissionsQuery.error ? null : data?.roster?.length === 0 ? (
           <p className="mt-empty">No students in this class.</p>
+        ) : !Array.isArray(data?.roster) ? (
+          <p className="mt-empty">The server returned an invalid submissions roster.</p>
         ) : (
           <div className="mt-sub-list">
             {data.roster.map(({ student, submission }) => (
@@ -116,7 +133,7 @@ export function SubmissionsModal({ assignment, onClose }) {
               onChange={(e) => setEditing({ ...editing, score: e.target.value })}
             />
             <label>Feedback</label>
-            <textarea rows={3} value={editing.feedback} onChange={(e) => setEditing({ ...editing, feedback: e.target.value })} />
+            <textarea rows={3} value={editing.feedback || ''} onChange={(e) => setEditing({ ...editing, feedback: e.target.value })} />
             <div className="mt-form-actions">
               <button className="mt-btn ghost" onClick={() => setEditing(null)}>Cancel</button>
               <button
@@ -145,6 +162,8 @@ const submissionsModalCSS = `
   .mt-icon-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--ins-border, #e2e8f0); background: var(--ins-surface, #fff); color: var(--ins-muted, #64748b); cursor: pointer; display: grid; place-items: center; transition: .15s; }
   .mt-icon-btn:hover:not(:disabled) { color: var(--ins-text, #0f172a); background: var(--ins-bg, #f8fafc); }
   .mt-empty { text-align: center; padding: 32px 12px; font-size: 14px; color: var(--ins-muted, #64748b); }
+  .mt-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #fca5a5; border-radius: 10px; background: #fef2f2; color: #991b1b; font-size: 13px; }
+  .mt-error p { margin: 0; }
   .mt-hint { font-size: 11px; color: var(--ins-muted, #64748b); margin: 0; }
   .mt-sub-list { display: flex; flex-direction: column; gap: 8px; }
   .mt-sub-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--ins-border, #e2e8f0); border-radius: 10px; background: var(--ins-bg, #f8fafc); }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { CreditCard, RefreshCw, CheckCircle2, Clock, Receipt, AlertCircle } from 'lucide-react';
 import { secureFetch } from '../auth/authApi';
 import PaymentForm from './PaymentForm';
@@ -25,7 +25,7 @@ export default function FeesTab() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const handleRefresh = () => load(true);
 

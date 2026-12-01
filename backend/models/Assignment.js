@@ -37,6 +37,7 @@ const assignmentSchema = new mongoose.Schema({
   maxScore:       { type: Number, default: 100, min: 0 },
   submissionType: { type: String, enum: ['file', 'text', 'either'], default: 'either' },
   isPublished:    { type: Boolean, default: true, index: true },
+  discussionEnabled: { type: Boolean, default: false },
   orderIndex:     { type: Number, default: 0, index: true },
 }, { timestamps: true });
 

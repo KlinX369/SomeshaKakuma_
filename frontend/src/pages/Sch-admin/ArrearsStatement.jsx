@@ -21,11 +21,13 @@ export default function ArrearsStatement({ studentId, academicYear, onClose }) {
   if (error) return <div className="sa-modal-backdrop"><div className="sa-modal">{error}</div></div>;
   if (!data) return <div className="sa-modal-backdrop"><div className="sa-modal">Loading…</div></div>;
 
-  const { school, student, expected, breakdown, byTerm, paid, arrears, payments } = data;
+  const { school, student, expected, breakdown, paid, arrears, payments } = data;
   const fmt = (n) => `KES ${Number(n || 0).toLocaleString()}`;
   const today = new Date().toLocaleDateString();
-
-  let running = 0;
+  const paymentRows = payments.reduce((rows, payment) => {
+    const previousBalance = rows[rows.length - 1]?.running || 0;
+    return [...rows, { payment, running: previousBalance + payment.amount }];
+  }, []);
 
   return (
     <div className="sa-modal-backdrop" onClick={onClose}>
@@ -83,9 +85,7 @@ export default function ArrearsStatement({ studentId, academicYear, onClose }) {
             </thead>
             <tbody>
               {payments.length === 0 && <tr><td colSpan="5" style={{ textAlign: 'center', padding: 16 }}>No payments recorded.</td></tr>}
-              {payments.map(p => {
-                running += p.amount;
-                return (
+              {paymentRows.map(({ payment: p, running }) => (
                   <tr key={p._id}>
                     <td>{new Date(p.paidAt).toLocaleDateString()}</td>
                     <td>{p.receipt || '—'}</td>
@@ -93,8 +93,7 @@ export default function ArrearsStatement({ studentId, academicYear, onClose }) {
                     <td style={{ textAlign: 'right' }}>{fmt(p.amount)}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(Math.max(0, expected - running))}</td>
                   </tr>
-                );
-              })}
+              ))}
               <tr className="receipt-total">
                 <td colSpan="3">Totals</td>
                 <td style={{ textAlign: 'right' }}>{fmt(paid)}</td>

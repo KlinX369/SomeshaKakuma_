@@ -34,7 +34,7 @@ export default function FeeStructureSetup({ academicYear, onChanged }) {
     finally { setLoading(false); }
   }, [academicYear]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const modalStreams = streams.filter(s => String(s.classId?._id || s.classId) === String(form.classId));
 

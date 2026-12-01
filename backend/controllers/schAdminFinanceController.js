@@ -8,6 +8,7 @@ const ClassStream = require('../models/ClassStream');
 const School = require('../models/School');
 const { sendSecurityEmail } = require('../utils/sendEmail');
 const { sendSMS } = require('../utils/sendSMS');
+const { issueVerifiedDocument } = require('../services/documentVerificationService');
 
 const getSchoolId = (req) => {
   const sid = req.user?.schoolId;
@@ -409,6 +410,61 @@ exports.getPaymentReceipt = async (req, res) => {
       },
     });
   } catch (err) { handleErr(res, err, 'Failed to load receipt.', '[FIN RECEIPT]'); }
+};
+
+exports.issuePaymentReceiptVerification = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const payment = await Payment.findOne({
+      _id: req.params.paymentId,
+      schoolId,
+      status: 'success',
+    }).lean();
+    if (!payment) return res.status(404).json({ message: 'Successful payment not found.' });
+
+    const [student, school] = await Promise.all([
+      Staff.findOne({ _id: payment.studentId, schoolId, role: 'student' })
+        .populate('classId', 'name')
+        .populate('streamId', 'name')
+        .lean(),
+      School.findById(schoolId).select('name code address phone logo').lean(),
+    ]);
+    if (!school) return res.status(404).json({ message: 'School not found.' });
+
+    const issued = await issueVerifiedDocument({
+      schoolId,
+      issuerId: req.user._id,
+      documentType: 'receipt',
+      snapshot: {
+        title: `Payment receipt ${payment.mpesaReceiptNumber || payment._id}`,
+        school: {
+          name: school.name || '',
+          code: school.code || '',
+          address: school.address || '',
+          phone: school.phone || '',
+          logo: school.logo || '',
+        },
+        data: {
+          receiptNumber: payment.mpesaReceiptNumber || String(payment._id),
+          student: student?.name || '',
+          admissionNumber: student?.studentId || '',
+          class: student?.classId?.name || '',
+          stream: student?.streamId?.name || '',
+          amount: payment.amount,
+          purpose: payment.purpose || 'Fees',
+          paidAt: payment.paidAt || null,
+        },
+      },
+    });
+    return res.status(201).json({
+      id: issued.document._id,
+      verificationCode: issued.verificationCode,
+      verificationUrl: issued.verificationUrl,
+      issuedAt: issued.document.issuedAt,
+    });
+  } catch (err) {
+    handleErr(res, err, 'Failed to issue receipt verification.', '[FIN RECEIPT VERIFICATION]');
+  }
 };
 
 // ── DISPATCH RECEIPT (email + SMS) ─────────────────────────

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { 
   BookOpen, Bot, CalendarDays, CheckCircle2, Clock3, CreditCard, 
-  FileText, FlaskConical, KeyRound, Library, LogOut, Menu, Moon, 
-  RefreshCw, ShieldCheck, Sun, UserRound, X, Search, Bell, ArrowRight,
+  FileText, FlaskConical, KeyRound, LogOut, Menu, Moon, MessageCircle,
+  RefreshCw, ShieldCheck, Sun, UserRound, X,
   AlertCircle, Megaphone
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
@@ -13,8 +13,11 @@ import AIAssistantTab from './AIAssistantTab';
 import StudentMaterialsTab from './StudentMaterialsTab';
 import CalendarTab from './CalendarTab';
 import MyLearningTab from './MyLearningTab';
+import VirtualLabsTab from './VirtualLabsTab';
 import FeesTab from '../../payments/FeesTab';
 import Announcement from './Announcement';
+import CommunicationsWorkspace from '../../components/CommunicationsWorkspace';
+import CourseAssistantTab from './CourseAssistantTab';
 
 const dateText = (value) => value ? new Date(value).toLocaleString() : 'Never';
 const durationText = (seconds) => { 
@@ -40,8 +43,6 @@ export default function StudentDashboard() {
   const [isDark, setIsDark] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
-  const [submissionUrl, setSubmissionUrl] = useState('');
-  const [submissionFileName, setSubmissionFileName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [enrollmentData, setEnrollmentData] = useState(null);
   const [choices, setChoices] = useState({});
@@ -50,7 +51,6 @@ export default function StudentDashboard() {
   const [attendanceData, setAttendanceData] = useState(null);
   const [contentData, setContentData] = useState(null);
   const [loadingContent, setLoadingContent] = useState(false);
-  const [activeContent, setActiveContent] = useState('materials');
   const [submitFor, setSubmitFor] = useState(null);
   const [submitText, setSubmitText] = useState('');
   const [submitFile, setSubmitFile] = useState(null);
@@ -88,13 +88,13 @@ export default function StudentDashboard() {
     try {
       const res = await secureFetch('/api/student/grades');
       if (res.ok) setGradesData(await json(res));
-    } catch (_) {}
+    } catch { /* optional dashboard data */ }
   };
   const loadAttendance = async () => {
     try {
       const res = await secureFetch('/api/student/attendance');
       if (res.ok) setAttendanceData(await json(res));
-    } catch (_) {}
+    } catch { /* optional dashboard data */ }
   };
 
   const loadContent = async () => {
@@ -104,7 +104,7 @@ export default function StudentDashboard() {
   };
 
   useEffect(() => {
-    void loadContent();
+    void Promise.resolve().then(loadContent);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -142,29 +142,6 @@ export default function StudentDashboard() {
     }
   };
 
-  const handleSubmitAssignment = async (assignmentId = 'current-active-id') => {
-    if (!submissionUrl) return alert('Please upload a file first.');
-    setIsSubmitting(true);
-    try {
-      const res = await secureFetch(`/api/student/assignments/${assignmentId}/submit`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileUrl: submissionUrl })
-      });
-      if (res.ok) {
-        alert('Assignment submitted successfully!');
-        setSubmissionUrl('');
-        setSubmissionFileName('');
-      } else {
-        alert('Failed to submit assignment.');
-      }
-    } catch (err) {
-      alert('Error submitting assignment.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const handleSubmitEnrollment = async () => {
     if (!enrollmentData) return;
     for (const cluster of enrollmentData.optionalClusters) {
@@ -187,10 +164,10 @@ export default function StudentDashboard() {
         alert('Enrollment complete! Your dashboard is now ready.');
         setUser({ ...user, hasCompletedEnrollment: true });
       } else {
-        const err = await json(res);
-        alert(err.message || 'Failed to submit enrollment.');
+        const data = await json(res);
+        alert(data.message || 'Failed to submit enrollment.');
       }
-    } catch (err) {
+    } catch {
       alert('Error submitting enrollment.');
     } finally {
       setIsEnrolling(false);
@@ -294,6 +271,7 @@ export default function StudentDashboard() {
             <Nav active={tab === 'overview'} onClick={() => handleNav('overview')} icon={<CheckCircle2 size={17}/>} text="Overview"/>
             <Nav active={tab === 'learning'} onClick={() => handleNav('learning')} icon={<BookOpen size={17}/>} text="My Learning"/>
             <Nav active={tab === 'announcements'} onClick={() => handleNav('announcements')} icon={<Megaphone size={17}/>} text="Announcements"/>
+            <Nav active={tab === 'communications'} onClick={() => handleNav('communications')} icon={<MessageCircle size={17}/>} text="Discussions & Messages"/>
             <Nav active={tab === 'grades'} onClick={() => handleNav('grades')} icon={<FileText size={17}/>} text="Grades"/>
             <Nav active={tab === 'attendance'} onClick={() => handleNav('attendance')} icon={<Clock3 size={17}/>} text="Attendance"/>
             <Nav active={tab === 'labs'} onClick={() => handleNav('labs')} icon={<FlaskConical size={17}/>} text="Virtual Labs"/>
@@ -302,6 +280,7 @@ export default function StudentDashboard() {
             <Nav active={tab === 'calendar'} onClick={() => handleNav('calendar')} icon={<CalendarDays size={17}/>} text="Calendar"/>
             <Nav active={tab === 'fees'} onClick={() => handleNav('fees')} icon={<CreditCard size={17}/>} text="Fees & Payment"/>
             <Nav active={tab === 'ai-assistant'} onClick={() => handleNav('ai-assistant')} icon={<Bot size={17}/>} text="AI Assistant"/>
+            <Nav active={tab === 'course-ai'} onClick={() => handleNav('course-ai')} icon={<Bot size={17}/>} text="Course Q&A"/>
             <Nav active={tab === 'profile'} onClick={() => handleNav('profile')} icon={<UserRound size={17}/>} text="Profile"/>
           </nav>
         </div>
@@ -326,6 +305,7 @@ export default function StudentDashboard() {
                 {tab === 'overview' ? `Good to see you, ${first}`
                  : tab === 'learning' ? 'My Learning'
                  : tab === 'announcements' ? 'Announcements'
+                 : tab === 'communications' ? 'Discussions & Messages'
                  : tab === 'grades' ? 'Grades & Results'
                  : tab === 'attendance' ? 'Attendance'
                  : tab === 'labs' ? 'Virtual Labs'
@@ -334,6 +314,7 @@ export default function StudentDashboard() {
                  : tab === 'calendar' ? 'Calendar'
                  : tab === 'fees' ? 'Fees & Payment'
                  : tab === 'ai-assistant' ? 'AI Assistant'
+                 : tab === 'course-ai' ? 'Course Q&A'
                  : 'My Profile'}
               </h1>
               <p>Learning, academic work and account security in one place.</p>
@@ -509,11 +490,7 @@ export default function StudentDashboard() {
 
         {tab === 'labs' && (
           <Panel title="Virtual Labs" subtitle="Virtual experiments and hands-on practicals.">
-            <div className="empty" style={{ minHeight: '300px' }}>
-              <FlaskConical size={32} style={{ opacity: 0.5, marginBottom: '10px' }}/>
-              <b>Labs Module</b>
-              <p>The lab environment is currently under construction. Your practical simulations will appear here.</p>
-            </div>
+            <VirtualLabsTab />
           </Panel>
         )}
 
@@ -613,6 +590,14 @@ export default function StudentDashboard() {
 
         {tab === 'ai-assistant' && (
           <AIAssistantTab />
+        )}
+
+        {tab === 'course-ai' && (
+          <CourseAssistantTab />
+        )}
+
+        {tab === 'communications' && (
+          <CommunicationsWorkspace role={user?.role} currentUserId={user?.id} />
         )}
 
         {tab === 'profile' && (
@@ -784,16 +769,6 @@ function Panel({title, subtitle, children}) {
       </div>
       {children}
     </section>
-  )
-}
-
-function Feature({icon, title, text}) {
-  return (
-    <div className="feature">
-      <div className="feature-icon">{icon}</div>
-      <b>{title}</b>
-      <p>{text}</p>
-    </div>
   )
 }
 

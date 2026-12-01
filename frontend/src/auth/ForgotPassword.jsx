@@ -71,7 +71,7 @@ export default function ForgotPassword() {
     storedResetEmail
   );
 
-  const [step, setStep] = useState(currentStep);
+  const [step] = useState(currentStep);
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -94,7 +94,7 @@ export default function ForgotPassword() {
     if (/[0-9]/.test(pass)) score += 1;
     if (/[^A-Za-z0-9]/.test(pass)) score += 1;
 
-    let message = '';
+    let message;
     switch (score) {
       case 0:
       case 1:

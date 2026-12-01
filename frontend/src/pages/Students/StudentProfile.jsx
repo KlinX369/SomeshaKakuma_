@@ -31,9 +31,11 @@ export default function StudentProfile({ studentId, user: fallbackUser, onBack, 
 
   useEffect(() => {
     let mounted = true;
-    setLoading(true);
-    setError('');
-    (async () => {
+    void (async () => {
+      await Promise.resolve();
+      if (!mounted) return;
+      setLoading(true);
+      setError('');
       try {
         const res = await secureFetch(endpoint);
         const data = await res.json().catch(() => ({}));

@@ -4,6 +4,8 @@ const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
 const Schema = require('../models/Schema');
 
+const IDLE_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
+
 /* =========================================================
    RATE LIMITERS
    ========================================================= */
@@ -183,6 +185,13 @@ exports.protect = async (req, res, next) => {
       if (decoded.iat < changedAt) {
         return res.status(401).json({ message: 'Password changed. Please log in again.' });
       }
+    }
+
+    if (currentUser.lastSeenAt &&
+        Date.now() - new Date(currentUser.lastSeenAt).getTime() >= IDLE_SESSION_TIMEOUT_MS) {
+      currentUser.sessionVersion = Number(currentUser.sessionVersion || 0) + 1;
+      await currentUser.save();
+      return res.status(401).json({ message: 'Session expired due to inactivity. Please log in again.' });
     }
 
     req.user = currentUser;

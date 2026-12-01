@@ -108,6 +108,104 @@ async function sendSecurityEmail(email, subject, message) {
   }
 }
 
+async function sendReportEmail(email, report) {
+  assertEmailConfiguration();
+  if (
+    !Buffer.isBuffer(report.pdfBuffer)
+    || report.pdfBuffer.subarray(0, 5).toString() !== '%PDF-'
+    || !report.verificationCode
+  ) {
+    throw new Error('A verified PDF report attachment is required.');
+  }
+  const safeHeader = (value, fallback, maxLength) => (
+    String(value || fallback).replace(/[\r\n]+/g, ' ').slice(0, maxLength)
+  );
+  const schoolName = safeHeader(report.schoolName, 'SomeshaKakuma', 160);
+  const studentName = safeHeader(report.studentName, 'Student', 120);
+  const examTitle = safeHeader(report.examTitle, 'Academic report', 160);
+  const scoreRows = (Array.isArray(report.scores) ? report.scores : []).map((score) => (
+    `${score.subject}: ${score.marks}/${score.maxMarks} (${score.grade || '—'})`
+  ));
+  const metrics = report.metrics || {};
+  const verificationCode = safeHeader(report.verificationCode, '', 64);
+  const attachmentName = `Report-${safeHeader(studentName, 'Student', 80).replace(/[^A-Za-z0-9._-]+/g, '-')}-${verificationCode}.pdf`;
+  const text = [
+    `${schoolName} — ${examTitle}`,
+    `Student: ${studentName}`,
+    `Admission number: ${report.admissionNumber || '—'}`,
+    `Class: ${report.className || '—'} ${report.streamName || ''}`.trim(),
+    `Academic year: ${report.academicYear || '—'} · ${report.term || ''}`,
+    '',
+    ...scoreRows,
+    '',
+    `Total: ${metrics.totalMarks || 0}/${metrics.maxMarks || 0}`,
+    `Average: ${metrics.percentage || 0}%`,
+    `Overall grade: ${metrics.overallGrade || '—'}`,
+    `Attendance: ${metrics.attendance?.rate || 0}%`,
+    '',
+    `Verified PDF attached. Verification code: ${verificationCode}`,
+    'This report was sent by the school through SomeshaKakuma.',
+  ].join('\n');
+  const htmlRows = (Array.isArray(report.scores) ? report.scores : []).map((score) => `
+    <tr>
+      <td style="padding:8px;border:1px solid #dbe3ee">${escapeHtml(score.subject)}</td>
+      <td style="padding:8px;border:1px solid #dbe3ee;text-align:center">${escapeHtml(score.marks)} / ${escapeHtml(score.maxMarks)}</td>
+      <td style="padding:8px;border:1px solid #dbe3ee;text-align:center">${escapeHtml(score.grade || '—')}</td>
+    </tr>`).join('');
+  const subject = safeHeader(`${examTitle} report for ${studentName}`, 'Student report', 200);
+
+  try {
+    await transporter.sendMail({
+      from: { name: schoolName, address: emailUser },
+      ...(supportEmail ? { replyTo: supportEmail } : {}),
+      to: email,
+      subject,
+      text,
+      attachments: [{
+        filename: attachmentName,
+        content: report.pdfBuffer,
+        contentType: 'application/pdf',
+        contentDisposition: 'attachment',
+      }],
+      html: `<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#14213d">
+  <main style="max-width:680px;margin:0 auto;background:#fff;border:1px solid #dbe3ee;border-radius:14px;overflow:hidden">
+    <header style="padding:22px 26px;background:#10254b;color:#fff">
+      <div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;opacity:.8">${escapeHtml(schoolName)}</div>
+      <h1 style="font-size:22px;margin:8px 0 0">${escapeHtml(examTitle)}</h1>
+    </header>
+    <section style="padding:24px 26px">
+      <h2 style="font-size:18px;margin:0 0 6px">${escapeHtml(studentName)}</h2>
+      <p style="margin:0 0 18px;color:#64748b">${escapeHtml(report.admissionNumber || '—')} · ${escapeHtml(report.className || '—')} ${escapeHtml(report.streamName || '')}</p>
+      <p style="color:#475569">${escapeHtml(report.academicYear || '—')} · ${escapeHtml(report.term || '')}</p>
+      <table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="background:#edf2f8"><th style="padding:8px;border:1px solid #dbe3ee;text-align:left">Subject</th><th style="padding:8px;border:1px solid #dbe3ee">Marks</th><th style="padding:8px;border:1px solid #dbe3ee">Grade</th></tr></thead>
+        <tbody>${htmlRows || '<tr><td colspan="3" style="padding:10px;border:1px solid #dbe3ee">No marks have been recorded.</td></tr>'}</tbody>
+      </table>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:18px;padding:14px;background:#f8fafc;border:1px solid #dbe3ee;border-radius:10px">
+        <span><b>Total</b> ${escapeHtml(metrics.totalMarks || 0)} / ${escapeHtml(metrics.maxMarks || 0)}</span>
+        <span><b>Average</b> ${escapeHtml(metrics.percentage || 0)}%</span>
+        <span><b>Grade</b> ${escapeHtml(metrics.overallGrade || '—')}</span>
+        <span><b>Attendance</b> ${escapeHtml(metrics.attendance?.rate || 0)}%</span>
+      </div>
+      <p style="margin:20px 0 0;padding:14px;background:#f8fafc;border:1px solid #dbe3ee;border-radius:8px;color:#334155;font-size:12px">
+        The colored, verified report card is attached as a PDF. Verification code: <b>${escapeHtml(verificationCode)}</b>
+      </p>
+      <p style="margin:14px 0 0;color:#64748b;font-size:12px">This academic report was sent by the school through SomeshaKakuma.</p>
+    </section>
+  </main>
+</body>
+</html>`,
+    });
+  } catch (error) {
+    console.error('[REPORT_EMAIL_ERROR]', error);
+    throw new Error('Could not send the student report email.');
+  }
+}
+
 module.exports = sendOTPEmail;
 module.exports.sendOTPEmail = sendOTPEmail;
 module.exports.sendSecurityEmail = sendSecurityEmail;
+module.exports.sendReportEmail = sendReportEmail;

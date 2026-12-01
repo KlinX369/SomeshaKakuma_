@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, Trash2, Send, X, AlertCircle, RefreshCw, Award } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Plus, Trash2, Send, X, AlertCircle, Award } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
 // =========================================================
@@ -73,23 +73,27 @@ export default function ExamMatrixTab() {
   };
 
   useEffect(() => {
-    loadExams();
-    loadStreams();
+    void Promise.resolve().then(() => {
+      loadExams();
+      loadStreams();
+    });
   }, []);
 
   // ---------------- MATRIX FETCH ----------------
   useEffect(() => {
-    if (!selectedExam || !selectedStream) {
-      setMatrixData(null);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    secureFetch(`/api/academic/exams/${selectedExam}/class/${selectedStream}/matrix`)
-      .then(res => res.ok ? res.json() : Promise.reject(new Error('Failed to load matrix')))
-      .then(data => setMatrixData(data))
-      .catch(err => setError(err.message))
-      .finally(() => setLoading(false));
+    void Promise.resolve().then(() => {
+      if (!selectedExam || !selectedStream) {
+        setMatrixData(null);
+        return;
+      }
+      setLoading(true);
+      setError('');
+      secureFetch(`/api/academic/exams/${selectedExam}/class/${selectedStream}/matrix`)
+        .then(res => res.ok ? res.json() : Promise.reject(new Error('Failed to load matrix')))
+        .then(data => setMatrixData(data))
+        .catch(err => setError(err.message))
+        .finally(() => setLoading(false));
+    });
   }, [selectedExam, selectedStream]);
 
   // ---------------- DERIVED ----------------

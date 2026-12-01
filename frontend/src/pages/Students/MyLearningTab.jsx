@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { BookOpen, FileText, ClipboardList, CheckCircle2, ArrowRight, Inbox } from 'lucide-react';
 
 export default function MyLearningTab({ data, loading, onOpenMaterials, onOpenAssignments }) {

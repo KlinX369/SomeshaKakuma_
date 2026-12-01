@@ -1,14 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Wallet, TrendingUp, TrendingDown, DollarSign, LayoutDashboard, 
-  Search, Bell, Menu, X, Moon, Sun, LogOut, ArrowUpRight, 
-  ArrowDownRight, Printer, Plus, FileText, Settings, Users
+  Bell, Menu, X, Moon, Sun, LogOut, Printer, Plus, FileText, Settings, Users
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
   ResponsiveContainer, PieChart, Pie, Cell 
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import FinanceWorkflows from './FinanceWorkflows';
+
+const DEFAULT_FINANCE_SETTINGS = {
+  receiptPrefix: 'RCP',
+  paymentMethods: ['Cash', 'M-Pesa', 'Bank Transfer'],
+  defaultPaymentMethod: 'M-Pesa',
+};
 
 // =========================================================
 // SAFE API FETCHERS
@@ -40,7 +46,7 @@ const fetchChartData = async () => {
 // =========================================================
 // COMPONENTS
 // =========================================================
-const KPICard = ({ title, value, icon: Icon, note, trend, isNegative }) => (
+const KPICard = ({ title, value, icon: Icon, note, isNegative }) => (
   <div className="fn-card kpi-card">
     <div className="kpi-icon" style={{ 
       background: isNegative ? '#fee2e2' : '#e0e7ff', 
@@ -96,6 +102,9 @@ export default function FinanceDashboard() {
   const [transactions, setTransactions] = useState([]);
   const [chartData, setChartData] = useState([]);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [financeSettings, setFinanceSettings] = useState(DEFAULT_FINANCE_SETTINGS);
+  const [settingsError, setSettingsError] = useState('');
+  const [transactionError, setTransactionError] = useState('');
 
   // Modals
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -112,6 +121,39 @@ export default function FinanceDashboard() {
     else document.documentElement.classList.remove('dark');
   }, [isDark]);
 
+  useEffect(() => {
+    let active = true;
+    const loadSettings = async () => {
+      try {
+        const res = await secureFetch('/api/finance/settings');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'Unable to load finance settings.');
+        if (active) {
+          const methods = Array.isArray(data.paymentMethods) && data.paymentMethods.length
+            ? data.paymentMethods
+            : DEFAULT_FINANCE_SETTINGS.paymentMethods;
+          const defaultMethod = methods.includes(data.defaultPaymentMethod)
+            ? data.defaultPaymentMethod
+            : methods[0];
+          setFinanceSettings({
+            ...DEFAULT_FINANCE_SETTINGS,
+            ...data,
+            paymentMethods: methods,
+            defaultPaymentMethod: defaultMethod,
+          });
+          setSettingsError('');
+        }
+      } catch (error) {
+        console.error('Failed to load finance settings:', error);
+        if (active) setSettingsError(error.message || 'Unable to load finance settings.');
+      }
+    };
+    void loadSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const loadData = async () => {
     const [sData, txData, cData] = await Promise.all([fetchStats(), fetchTransactions(), fetchChartData()]);
     setStats(sData);
@@ -119,7 +161,7 @@ export default function FinanceDashboard() {
     setChartData(cData);
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { void Promise.resolve().then(loadData); }, []);
 
   const handleLogout = () => {
     localStorage.removeItem('auth_token');
@@ -127,22 +169,41 @@ export default function FinanceDashboard() {
     window.location.href = '/login';
   };
 
+  const openTransactionModal = (type) => {
+    const method = financeSettings.paymentMethods.includes(formData.method)
+      ? formData.method
+      : financeSettings.defaultPaymentMethod;
+    setFormData({ ...formData, type, method });
+    setTransactionError('');
+    setIsPaymentModalOpen(type === 'Fee');
+    setIsExpenseModalOpen(type === 'Expense');
+  };
+
   const handleRecordTransaction = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setTransactionError('');
     try {
       const res = await secureFetch('/api/finance/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...formData, amount: Number(formData.amount) })
       });
-      if (res.ok) {
-        setIsPaymentModalOpen(false);
-        setIsExpenseModalOpen(false);
-        setFormData({ amount: '', description: '', method: 'M-Pesa', type: 'Fee' });
-        loadData();
-      }
-    } catch (err) { console.error(err); }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Unable to save the transaction.');
+      setIsPaymentModalOpen(false);
+      setIsExpenseModalOpen(false);
+      setFormData({
+        amount: '',
+        description: '',
+        method: financeSettings.defaultPaymentMethod,
+        type: 'Fee',
+      });
+      loadData();
+    } catch (err) {
+      console.error('Failed to record finance transaction:', err);
+      setTransactionError(err.message || 'Unable to save the transaction.');
+    }
     finally { setIsSubmitting(false); }
   };
 
@@ -229,6 +290,7 @@ export default function FinanceDashboard() {
         </header>
 
         <div className="fn-content">
+          {settingsError && <div className="fm-alert error" role="alert">{settingsError}</div>}
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
             <div className="fn-tab-content">
@@ -285,10 +347,10 @@ export default function FinanceDashboard() {
                   <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--fn-muted)' }}>Record and view all financial activities.</p>
                 </div>
                 <div style={{ display: 'flex', gap: '12px' }}>
-                  <button className="fn-btn secondary" onClick={() => { setFormData({ ...formData, type: 'Expense' }); setIsExpenseModalOpen(true); }}>
+                  <button className="fn-btn secondary" onClick={() => openTransactionModal('Expense')}>
                     <TrendingDown size={16} /> Record Expense
                   </button>
-                  <button className="fn-btn primary" onClick={() => { setFormData({ ...formData, type: 'Fee' }); setIsPaymentModalOpen(true); }}>
+                  <button className="fn-btn primary" onClick={() => openTransactionModal('Fee')}>
                     <Plus size={16} /> Record Payment
                   </button>
                 </div>
@@ -336,13 +398,7 @@ export default function FinanceDashboard() {
 
           {/* OTHER TABS */}
           {['payroll', 'invoices', 'settings'].includes(activeTab) && (
-            <div className="fn-card">
-              <div className="fn-empty" style={{ minHeight: '300px' }}>
-                <Settings size={48} className="fn-empty-icon" style={{ color: 'var(--fn-primary)' }} />
-                <h4 style={{ fontSize: '18px', fontWeight: 'bold' }}>Module Coming Soon</h4>
-                <p>The <b>{navItems.find(n => n.id === activeTab)?.label}</b> module is under construction.</p>
-              </div>
-            </div>
+            <FinanceWorkflows activeTab={activeTab} onSettingsChange={setFinanceSettings} />
           )}
         </div>
       </main>
@@ -356,6 +412,7 @@ export default function FinanceDashboard() {
               <button type="button" onClick={() => { setIsPaymentModalOpen(false); setIsExpenseModalOpen(false); }} className="fn-icon-btn"><X size={20} /></button>
             </div>
 
+            {transactionError && <div className="fm-alert error" role="alert">{transactionError}</div>}
             <div className="fn-form-group">
               <label>Amount (KES)</label>
               <input type="number" required min="1" value={formData.amount} onChange={e => setFormData({ ...formData, amount: e.target.value })} placeholder="e.g. 5000" />
@@ -367,9 +424,9 @@ export default function FinanceDashboard() {
             <div className="fn-form-group">
               <label>Payment Method</label>
               <select value={formData.method} onChange={e => setFormData({ ...formData, method: e.target.value })}>
-                <option value="M-Pesa">M-Pesa</option>
-                <option value="Cash">Cash</option>
-                <option value="Bank Transfer">Bank Transfer</option>
+                {financeSettings.paymentMethods.map((method) => (
+                  <option key={method} value={method}>{method}</option>
+                ))}
               </select>
             </div>
 
@@ -445,6 +502,9 @@ const css = `
   .fn-profile-pic { width: 36px; height: 36px; border-radius: 50%; background: var(--fn-primary); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
 
   .fn-content { padding: 24px; flex: 1; overflow-y: auto; }
+  .fm-alert { padding: 12px 14px; margin-bottom: 14px; border-radius: 10px; font-size: 13px; }
+  .fm-alert.error { background: #fee2e2; color: #991b1b; }
+  .fm-alert.success { background: #dcfce7; color: #166534; }
   .fn-card { background: var(--fn-surface); border: 1px solid var(--fn-border); border-radius: 16px; padding: 24px; margin-bottom: 24px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
   .fn-card-title { font-size: 16px; font-weight: 700; margin: 0 0 20px 0; }
 

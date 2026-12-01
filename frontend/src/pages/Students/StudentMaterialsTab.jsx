@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   FileText, Video, Image as ImageIcon, Link as LinkIcon,
   ChevronRight, ClipboardList, AlertCircle,
 } from 'lucide-react';
+import { secureFetch } from '../../auth/authApi';
 
 const formatBytes = (bytes) => {
   if (!bytes) return '';
@@ -18,12 +19,8 @@ const totalPoints = (qs) => (qs || []).reduce((s, q) => s + (Number(q.points) ||
 export default function StudentMaterialsTab({ data, loading, onSubmitAssignment }) {
   const [selectedCS, setSelectedCS] = useState('');
   const [expanded, setExpanded] = useState({});
-
-  useEffect(() => {
-    if (!data?.classSubjects?.length) return;
-    const ids = data.classSubjects.map((cs) => String(cs.classSubjectId));
-    if (!ids.includes(selectedCS)) setSelectedCS(ids[0]);
-  }, [data, selectedCS]);
+  const subjectIds = (data?.classSubjects || []).map((cs) => String(cs.classSubjectId));
+  const activeCS = selectedCS && subjectIds.includes(selectedCS) ? selectedCS : subjectIds[0] || '';
 
   const toggle = (id) => setExpanded((e) => ({ ...e, [id]: !e[id] }));
 
@@ -52,8 +49,8 @@ export default function StudentMaterialsTab({ data, loading, onSubmitAssignment 
     );
   }
 
-  const visibleTopics = (data.topics || []).filter((t) => String(t.classSubjectId) === selectedCS);
-  const activeSubject = data.classSubjects.find((cs) => String(cs.classSubjectId) === selectedCS);
+  const visibleTopics = (data.topics || []).filter((t) => String(t.classSubjectId) === activeCS);
+  const activeSubject = data.classSubjects.find((cs) => String(cs.classSubjectId) === activeCS);
 
   return (
     <div className="smt-wrap">
@@ -61,7 +58,7 @@ export default function StudentMaterialsTab({ data, loading, onSubmitAssignment 
 
       <div className="smt-subjects" role="tablist">
         {data.classSubjects.map((cs) => {
-          const active = String(cs.classSubjectId) === selectedCS;
+          const active = String(cs.classSubjectId) === activeCS;
           return (
             <button
               key={cs.classSubjectId}
@@ -168,7 +165,7 @@ export default function StudentMaterialsTab({ data, loading, onSubmitAssignment 
                         <div className="smt-video-grid">
                           {videos.map((m) => (
                             <div className="smt-video-card" key={m._id}>
-                              <video src={m.fileUrl} controls preload="metadata" playsInline />
+                              <SecureVideo material={m} />
                               <div className="smt-video-meta">
                                 <b>{m.title}</b>
                                 {m.fileSize ? <span>{formatBytes(m.fileSize)}</span> : null}
@@ -219,25 +216,95 @@ function Section({ title, Icon, color, count, children }) {
 }
 
 function MaterialRow({ material }) {
-  const url = material.kind === 'link' ? material.externalUrl : material.fileUrl;
   const Icon = material.kind === 'image' ? ImageIcon
     : material.kind === 'link' ? LinkIcon
     : material.kind === 'video' ? Video
     : FileText;
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState(material.fileAccessError || '');
+  const openMaterial = async (event) => {
+    if (material.kind === 'link') return;
+    event.preventDefault();
+    if (opening) return;
+    setOpening(true);
+    setError('');
+    try {
+      const response = await secureFetch(material.fileUrl);
+      if (!response.ok) throw new Error('You are not authorized to access this course file.');
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = String(material.fileName || material.title || 'course-material').replace(/[\\/:*?"<>|]/g, '_');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    } catch (openError) {
+      setError(openError.message || 'Unable to open course file.');
+    } finally {
+      setOpening(false);
+    }
+  };
+  if (material.kind === 'link') {
+    return (
+      <a className="smt-row material" href={material.externalUrl} target="_blank" rel="noopener noreferrer">
+        <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
+        <div className="smt-row-main"><b>{material.title}</b><span>link</span></div>
+        <span className="smt-row-open">Open →</span>
+      </a>
+    );
+  }
+  if (!material.fileUrl) {
+    return (
+      <div className="smt-row material" role="status">
+        <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
+        <div className="smt-row-main"><b>{material.title}</b><span>{error || 'Course file is unavailable.'}</span></div>
+      </div>
+    );
+  }
   return (
-    <a className="smt-row material" href={url} target="_blank" rel="noopener noreferrer">
+    <a className="smt-row material" href="#" onClick={openMaterial} aria-disabled={opening}>
       <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
       <div className="smt-row-main">
         <b>{material.title}</b>
         <span>
           {material.kind}
+          {error ? ` · ${error}` : ''}
           {material.fileName ? ` · ${material.fileName}` : ''}
           {material.fileSize ? ` · ${formatBytes(material.fileSize)}` : ''}
         </span>
       </div>
-      <span className="smt-row-open">Open →</span>
+      <span className="smt-row-open">{opening ? 'Loading…' : 'Download →'}</span>
     </a>
   );
+}
+
+function SecureVideo({ material }) {
+  const [url, setUrl] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(material.fileAccessError || '');
+  useEffect(() => {
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [url]);
+  const loadVideo = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await secureFetch(material.fileUrl);
+      if (!response.ok) throw new Error('You are not authorized to access this course file.');
+      setUrl(URL.createObjectURL(await response.blob()));
+    } catch (loadError) {
+      setError(loadError.message || 'Unable to load course video.');
+    } finally {
+      setLoading(false);
+    }
+  };
+  if (error) return <p role="alert">{error}</p>;
+  if (!material.fileUrl) return <p role="status">Course video is unavailable.</p>;
+  if (!url) return <button type="button" onClick={loadVideo} disabled={loading}>{loading ? 'Loading protected video…' : 'Load video'}</button>;
+  return <video src={url} controls preload="metadata" playsInline />;
 }
 
 const smtCSS = `

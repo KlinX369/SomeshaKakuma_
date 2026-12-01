@@ -3,9 +3,11 @@ const router = express.Router();
 const instructorController = require('../controllers/instructorController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
-router.use(protect, authorize('instructor', 'system-admin'));
+router.use(protect, authorize('instructor', 'tutor', 'system-admin'));
 
 router.get('/dashboard', instructorController.getMyDashboard);
+router.get('/classes', instructorController.getMyClasses);
+router.patch('/profile', instructorController.updateMyProfilePhoto);
 router.post('/submit-marks', instructorController.submitMarks);
 router.patch('/exams/:examId/publish', instructorController.publishClassExam);
 
@@ -14,6 +16,7 @@ router.post('/attendance', instructorController.saveAttendance);
 router.get('/attendance/overview', instructorController.getAttendanceOverview);
 router.get('/attendance/roster', instructorController.getAttendanceRoster);
 router.get('/attendance/marking-roster', instructorController.getRosterForMarking);
+router.get('/assessment-roster', instructorController.getAssessmentRoster);
 
 // Materials
 // Topics

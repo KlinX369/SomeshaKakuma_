@@ -1,13 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { secureFetch } from '../auth/authApi';
+import VerifiedDocumentCopy from '../components/VerifiedDocumentCopy';
+
+const fetchDocumentVerification = async (code) => {
+  const response = await secureFetch(`/api/document-verification/public/${encodeURIComponent(String(code || '').trim().toUpperCase())}`);
+  const result = await response.json().catch(() => ({}));
+  return { ok: response.ok, result };
+};
 
 export default function LandingPage() {
   const navigate = useNavigate();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [toast, setToast] = useState({ visible: false, message: '' });
   const [modal, setModal] = useState({ isOpen: false, title: '', copy: '', interest: '' });
-  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyCode, setVerifyCode] = useState(
+    () => new URLSearchParams(window.location.search).get('verify') || ''
+  );
   const [verifyMessage, setVerifyMessage] = useState('');
+  const [verificationResult, setVerificationResult] = useState(null);
+  const [isVerifying, setIsVerifying] = useState(() => (
+    /^SK-[A-F0-9]{32}$/i.test(new URLSearchParams(window.location.search).get('verify') || '')
+  ));
   const [formData, setFormData] = useState({ name: '', email: '', interest: 'School / institution' });
 
   const showToast = (message) => {
@@ -38,14 +52,57 @@ export default function LandingPage() {
     return () => { document.body.style.overflow = ''; };
   }, [isMenuOpen]);
 
-  const handleVerify = (e) => {
-    e.preventDefault();
-    setVerifyMessage(
-      verifyCode.trim()
-        ? 'Demo only: the verification service is not connected yet. No authenticity result has been issued.'
-        : 'Enter a document reference to continue.'
-    );
+  const verifyDocument = async (value) => {
+    const code = String(value || '').trim().toUpperCase();
+    try {
+      const { ok, result } = await fetchDocumentVerification(code);
+      setVerificationResult(result);
+      setVerifyMessage(ok
+        ? 'Authenticity confirmed. The read-only issued copy is shown below.'
+        : result.message || 'No matching document was found.');
+    } catch (error) {
+      setVerificationResult(null);
+      setVerifyMessage(error.message || 'Verification is temporarily unavailable.');
+    } finally {
+      setIsVerifying(false);
+    }
   };
+
+  const handleVerify = (event) => {
+    event.preventDefault();
+    if (!String(verifyCode || '').trim()) {
+      setVerifyMessage('Enter a document reference to continue.');
+      setVerificationResult(null);
+      return;
+    }
+    setIsVerifying(true);
+    setVerificationResult(null);
+    setVerifyMessage('');
+    void verifyDocument(verifyCode);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const code = new URLSearchParams(window.location.search).get('verify');
+    if (!/^SK-[A-F0-9]{32}$/i.test(code || '')) return () => { active = false; };
+    fetchDocumentVerification(code)
+      .then(({ ok, result }) => {
+        if (!active) return;
+        setVerificationResult(result);
+        setVerifyMessage(ok
+          ? 'Authenticity confirmed. The read-only issued copy is shown below.'
+          : result.message || 'No matching document was found.');
+      })
+      .catch((error) => {
+        if (!active) return;
+        setVerificationResult(null);
+        setVerifyMessage(error.message || 'Verification is temporarily unavailable.');
+      })
+      .finally(() => {
+        if (active) setIsVerifying(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   const openModal = (title, copy, interest) => {
     setModal({ isOpen: true, title, copy, interest });
@@ -303,23 +360,24 @@ export default function LandingPage() {
                 <span className="section-kicker section-kicker-light">05 / DOCUMENT CONFIDENCE</span>
                 <div className="verify-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 20 6v5c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6l8-3Z" /><path d="m8.5 12 2.2 2.2 4.8-5" /></svg></div>
                 <h2>Verify an academic document.</h2>
-                <p>Use a document reference or verification code to confirm a certificate or academic record issued through a participating institution.</p>
+                <p>Use the document reference to confirm the issuer and open its signed, read-only copy.</p>
                 <div className="verify-tags"><span>Instant lookup</span><span>Tamper-evident</span><span>Issuer-signed</span></div>
               </div>
               <form className="verify-form" onSubmit={handleVerify}>
                 <div className="form-overline">DOCUMENT LOOKUP</div>
                 <h3>Check a document</h3>
-                <p>Enter the unique reference shown on the academic document.</p>
+                <p>Enter the unique reference printed on an issued school document.</p>
                 <label htmlFor="document-code">Document reference / verification code</label>
                 <div className="verify-input-wrap">
-                  <input id="document-code" name="document-code" placeholder="e.g. SK-2026-000123" required autoComplete="off" value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)} />
-                  <button className="button button-green" type="submit">Verify <span>→</span></button>
+                  <input id="document-code" name="document-code" placeholder="e.g. SK-4D7A… (32 characters)" required autoComplete="off" value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)} />
+                  <button className="button button-green" type="submit" disabled={isVerifying}>{isVerifying ? 'Checking…' : 'Verify'} <span>→</span></button>
                 </div>
                 <span className="verify-help">Enter the code exactly as it appears on the document.</span>
                 <div className="verify-message" role="status" aria-live="polite">{verifyMessage}</div>
+                <VerifiedDocumentCopy result={verificationResult} />
               </form>
             </div>
-            <p className="disclaimer">Verification lookup is a front-end demonstration. A live issuer registry and verification API must be connected before public launch.</p>
+            <p className="disclaimer">Verification codes are unguessable and institution-scoped. Only an issued, active document can be viewed here.</p>
           </div>
         </section>
 
@@ -752,6 +810,7 @@ const css = `
     .faq-layout { gap: 55px; }
   }
   @media (max-width: 900px) {
+    html, body { overflow-x: clip; }
     :root { --nav-height: 70px; }
     .desktop-nav, .nav-login, .nav-start { display: none; }.menu-toggle { display: block; }
     .mobile-drawer { position: fixed; z-index: 102; top: var(--nav-height); right: 0; width: min(370px, 90vw); height: calc(100dvh - var(--nav-height)); display: flex; flex-direction: column; padding: 22px; border-left: 1px solid #e2eae3; background: #fff; box-shadow: -20px 20px 50px rgba(9,41,28,.12); transform: translateX(105%); transition: transform .28s cubic-bezier(.2,.8,.2,1); overflow-y: auto; }

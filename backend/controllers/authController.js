@@ -46,9 +46,11 @@ function sanitizeUser(user) {
     name: user.name || 'User',
     role: user.role,
     department: user.department || 'Unassigned',
-    avatar: user.avatar || '',
+    avatar: user.avatar || user.photoUrl || '',
+    photoUrl: user.photoUrl || user.avatar || '',
     isVerified: Boolean(user.isVerified),
     isActive: Boolean(user.isActive),
+    safeguardingOfficer: Boolean(user.safeguardingOfficer),
     // NEW: enrollment + placement (needed by frontend gate and dashboards)
     hasCompletedEnrollment: Boolean(user.hasCompletedEnrollment),
     classId: user.classId ? String(user.classId) : null,

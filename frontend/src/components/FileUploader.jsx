@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Upload, X, Loader2, FileText } from 'lucide-react';
 import { secureFetch } from '../auth/authApi'; // Note: goes up one level to src/auth
 

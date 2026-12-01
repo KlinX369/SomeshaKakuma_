@@ -6,22 +6,28 @@
 require('dotenv').config();
 
 const express = require('express');
+const http = require('http');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const helmet = require('helmet');
 const axios = require('axios');
-const jwt = require('jsonwebtoken');
 const fs = require('fs');              
 const path = require('path');          
 const { rateLimit } = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
+const { Server } = require('socket.io');
+const instructorMaterialsController = require('./controllers/instructorMaterialsController');
+const { protect } = require('./middleware/authMiddleware');
 
 const authRoutes = require('./routes/authRoutes');
 const librarianRoutes = require('./routes/librarianRoutes');
 const schAdminRoutes = require('./routes/schAdminRoutes');
 const schAdminAnnouncementsRoutes = require('./routes/schAdminAnnouncementsRoutes');
 const schAdminAcademicsRoutes = require('./routes/schAdminAcademicsRoutes'); 
+const schAdminTemplatesRoutes = require('./routes/schAdminTemplatesRoutes');
+const schAdminReportsRoutes = require('./routes/schAdminReportsRoutes');
 const orgAdminRoutes = require('./routes/orgAdminRoutes');
 const financeRoutes = require('./routes/financeRoutes');
 const academicRoutes = require('./routes/academicRoutes');
@@ -35,6 +41,11 @@ const notificationRoutes = require('./routes/notifications');
 const mpesaRoutes = require('./routes/mpesaRoutes');
 const studentFeesRoutes = require('./routes/studentFeesRoutes');
 const Staff = require('./models/Schema');
+const aiRoutes = require('./routes/aiRoutes');   // NEW (AI assistant)
+const communicationsRoutes = require('./routes/communicationsRoutes');
+const documentVerificationRoutes = require('./routes/documentVerificationRoutes');
+const ChatConversation = require('./models/ChatConversation');
+const { assertConversationAccess } = require('./services/classSubjectAccess');
 
 const app = express();
 
@@ -90,7 +101,7 @@ function logStartupDiagnostics() {
   console.log(`    GOOGLE_CLIENT_SECRET : ${present('GOOGLE_CLIENT_SECRET')}`);
   console.log(`    callback             : ${BACKEND_URL}/auth/google/callback`);
   console.log('\n  --- Admin ---');
-  console.log(`    ADMIN_BOOTSTRAP_EMAIL : ${process.env.ADMIN_BOOTSTRAP_EMAIL || 'MISSING'}`);
+  console.log(`    ADMIN_BOOTSTRAP_EMAIL : ${present('ADMIN_BOOTSTRAP_EMAIL')}`);
   console.log('=====================================================\n');
 }
 
@@ -155,12 +166,31 @@ const oauthLimiter = rateLimit({
 /* =========================================================
    API ROUTES
    ========================================================= */
-app.use('/uploads', express.static(uploadsDir)); 
+app.use('/uploads/materials', protect, instructorMaterialsController.downloadMaterialFile);
+app.use('/uploads', (req, res, next) => {
+  let decodedPath = req.path;
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const decoded = decodeURIComponent(decodedPath);
+      if (decoded === decodedPath) break;
+      decodedPath = decoded;
+    }
+  } catch (_error) {
+    return res.status(404).end();
+  }
+  const normalizedPath = path.posix.normalize(decodedPath.replace(/\\/g, '/')).toLowerCase();
+  if (normalizedPath === '/materials' || normalizedPath.startsWith('/materials/')) {
+    return res.status(404).end();
+  }
+  return next();
+}, express.static(uploadsDir));
 app.use('/api/auth', authRoutes);
 app.use('/api/librarian', librarianRoutes);
 app.use('/api/sch-admin', schAdminRoutes);
 app.use('/api/sch-admin/announcements', schAdminAnnouncementsRoutes);
 app.use('/api/sch-admin/academics', schAdminAcademicsRoutes); 
+app.use('/api/sch-admin/templates', schAdminTemplatesRoutes);
+app.use('/api/sch-admin/reports', schAdminReportsRoutes);
 app.use('/api/org-admin', orgAdminRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/academic', academicRoutes);
@@ -173,6 +203,9 @@ app.use('/api/student-materials', studentMaterialsRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/mpesa', mpesaRoutes);
 app.use('/api/student', studentFeesRoutes);
+app.use('/api/ai', aiRoutes);                    // NEW (AI assistant)
+app.use('/api/communications', communicationsRoutes);
+app.use('/api/document-verification', documentVerificationRoutes);
 
 /* =========================================================
    GOOGLE OAUTH
@@ -355,6 +388,69 @@ app.use((err, req, res, next) => {
 /* =========================================================
    DATABASE + START
    ========================================================= */
+const httpServer = http.createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: FRONTEND_URLS,
+    credentials: true,
+  },
+  allowRequest(req, callback) {
+    const origin = req.headers.origin;
+    callback(null, !origin || FRONTEND_URLS.includes(String(origin).replace(/\/$/, '')));
+  },
+});
+app.set('io', io);
+
+io.use(async (socket, next) => {
+  try {
+    const token = String(socket.handshake.auth?.token || '');
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (!decoded?.id) return next(new Error('Authentication required.'));
+    const user = await Staff.findById(decoded.id).select(
+      '+sessionVersion +isActive +isVerified +passwordChangedAt'
+    );
+    if (
+      !user ||
+      !user.isActive ||
+      !user.isVerified ||
+      (decoded.sv !== undefined && Number(decoded.sv) !== Number(user.sessionVersion || 0))
+    ) return next(new Error('Session expired.'));
+    if (user.passwordChangedAt && decoded.iat &&
+        decoded.iat < Math.floor(new Date(user.passwordChangedAt).getTime() / 1000)) {
+      return next(new Error('Session expired.'));
+    }
+    if (user.lastSeenAt && Date.now() - new Date(user.lastSeenAt).getTime() >= 30 * 60 * 1000) {
+      return next(new Error('Session expired due to inactivity.'));
+    }
+    socket.data.user = user;
+    return next();
+  } catch (_error) {
+    return next(new Error('Authentication required.'));
+  }
+});
+
+io.on('connection', (socket) => {
+  socket.on('conversation:join', async (payload, acknowledge) => {
+    try {
+      const conversationId = String(payload?.conversationId || '');
+      if (!mongoose.isValidObjectId(conversationId)) throw new Error('Conversation not found.');
+      const conversation = await ChatConversation.findOne({
+        _id: conversationId,
+        schoolId: socket.data.user.schoolId,
+      }).lean();
+      await assertConversationAccess(socket.data.user, conversation);
+      socket.join(`conversation:${conversation._id}`);
+      if (typeof acknowledge === 'function') acknowledge({ ok: true });
+    } catch (error) {
+      if (typeof acknowledge === 'function') acknowledge({ ok: false, message: error.message });
+    }
+  });
+  socket.on('conversation:leave', (payload) => {
+    const conversationId = String(payload?.conversationId || '');
+    if (mongoose.isValidObjectId(conversationId)) socket.leave(`conversation:${conversationId}`);
+  });
+});
+
 async function connectDB() {
   mongoose.set('strictQuery', true);
   mongoose.set('sanitizeFilter', false); 
@@ -375,7 +471,7 @@ async function connectDB() {
 async function startServer() {
   await connectDB();
   logStartupDiagnostics();
-  app.listen(PORT, () => {
+  httpServer.listen(PORT, () => {
     console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);
     console.log(`[Server] Frontend: ${FRONTEND_URL}`);
     console.log(`[Server] Backend: ${BACKEND_URL}`);

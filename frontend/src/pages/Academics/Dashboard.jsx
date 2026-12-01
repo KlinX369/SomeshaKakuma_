@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { 
-  GraduationCap, BookOpen, Trophy, LayoutDashboard, Search, Bell, 
+  GraduationCap, BookOpen, Trophy, LayoutDashboard, Bell,
   Menu, X, Moon, Sun, LogOut, Plus, FileText, Settings, CheckCircle2, 
-  Clock, Play, CheckSquare, Edit3
+  Clock, Play, Edit3
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
@@ -87,7 +87,7 @@ export default function AcademicDashboard() {
     if (eData.length > 0) setSelectedExamId(eData[0]._id);
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { void Promise.resolve().then(loadData); }, []);
 
   // Fetch rankings when an exam is selected
   useEffect(() => {
@@ -139,7 +139,7 @@ export default function AcademicDashboard() {
       } else {
         alert(data.message);
       }
-    } catch (err) { alert('Failed to publish.'); }
+    } catch { alert('Failed to publish.'); }
   };
 
   const handleSaveScale = async () => {
@@ -151,7 +151,7 @@ export default function AcademicDashboard() {
         body: JSON.stringify(scale)
       });
       if (res.ok) alert('Grading scale saved successfully!');
-    } catch (err) { alert('Failed to save scale.'); }
+    } catch { alert('Failed to save scale.'); }
     finally { setIsSavingScale(false); }
   };
 

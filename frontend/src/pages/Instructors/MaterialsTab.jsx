@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Plus, X, FileText, Video, Image as ImageIcon, Link as LinkIcon,
   ChevronDown, ChevronRight, Trash2, Edit3, ArrowUp, ArrowDown,
-  Eye, EyeOff, ClipboardList, CheckCircle2, AlertCircle, Upload as UploadIcon,
+  Eye, EyeOff, ClipboardList, AlertCircle, Upload as UploadIcon,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 import { SubmissionsModal } from './SubmissionsModal';
@@ -27,7 +27,7 @@ async function uploadFile(file, context = 'materials') {
   const fd = new FormData();
   fd.append('file', file);
   fd.append('context', context);
-  const res = await secureFetch('/api/uploads', { method: 'POST', body: fd });
+  const res = await secureFetch('/api/instructor-materials/upload', { method: 'POST', body: fd });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
     throw new Error(d.message || 'Upload failed.');
@@ -55,23 +55,24 @@ export default function MaterialsTab({ teachings = [] }) {
   const [addAssignmentFor, setAddAssignmentFor] = useState(null);
   const [submissionsFor, setSubmissionsFor] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [reindexingId, setReindexingId] = useState('');
 
-  useEffect(() => {
-    if (!selectedSubject && teachings.length > 0) setSelectedSubject(String(teachings[0].classSubjectId));
-  }, [teachings, selectedSubject]);
+  const activeSubject = selectedSubject || (teachings.length > 0 ? String(teachings[0].classSubjectId) : '');
 
-  useEffect(() => { if (selectedSubject) loadTopics(); /* eslint-disable-next-line */ }, [selectedSubject]);
-
-  const loadTopics = async () => {
+  const loadTopics = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await secureFetch(`/api/instructor/topics?classSubjectId=${selectedSubject}`);
+      const res = await secureFetch(`/api/instructor/topics?classSubjectId=${activeSubject}`);
       if (!res.ok) throw new Error('Failed to load topics.');
       const data = await res.json();
       setTopics(data.topics || []);
     } catch (err) { alert(err.message); }
     finally { setLoading(false); }
-  };
+  }, [activeSubject]);
+
+  useEffect(() => {
+    if (activeSubject) void Promise.resolve().then(loadTopics);
+  }, [activeSubject, loadTopics]);
 
   const toggle = (id) => setExpanded((e) => ({ ...e, [id]: !e[id] }));
 
@@ -83,7 +84,7 @@ export default function MaterialsTab({ teachings = [] }) {
       const res = await secureFetch('/api/instructor/topics', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newTopicForm, classSubjectId: selectedSubject }),
+        body: JSON.stringify({ ...newTopicForm, classSubjectId: activeSubject }),
       });
       if (!res.ok) throw new Error((await res.json()).message || 'Failed.');
       setNewTopicOpen(false);
@@ -169,6 +170,23 @@ export default function MaterialsTab({ teachings = [] }) {
     } catch (err) { alert(err.message); }
   };
 
+  const reindexMaterial = async (material) => {
+    setReindexingId(String(material._id));
+    try {
+      const response = await secureFetch(`/api/instructor-materials/materials/${encodeURIComponent(material._id)}/index`, {
+        method: 'POST',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || data.material?.ragError || 'Indexing failed.');
+      await loadTopics();
+    } catch (error) {
+      alert(error.message || 'Course indexing failed.');
+      await loadTopics();
+    } finally {
+      setReindexingId('');
+    }
+  };
+
   const deleteAssignment = async (a) => {
     if (!window.confirm(`Delete assignment "${a.title}" and all submissions?`)) return;
     try {
@@ -180,7 +198,24 @@ export default function MaterialsTab({ teachings = [] }) {
 
   const openMaterial = (m) => {
     const url = m.kind === 'link' ? m.externalUrl : m.fileUrl;
-    if (url) window.open(url, '_blank', 'noopener');
+    if (!url) return;
+    if (m.kind === 'link') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    secureFetch(url).then(async (response) => {
+      if (!response.ok) throw new Error('You are not authorized to access this course file.');
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = String(m.fileName || 'course-material').replace(/[\\/:*?"<>|]/g, '_');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    }).catch((error) => {
+      window.alert(error.message || 'Unable to download course file.');
+    });
   };
 
   return (
@@ -294,9 +329,17 @@ export default function MaterialsTab({ teachings = [] }) {
                               <span className="mt-row-sub">
                                 {m.kind}
                                 {m.fileSize ? ` · ${formatBytes(m.fileSize)}` : ''}
+                                {m.discussionEnabled ? ' · Discussion enabled' : ''}
+                                {m.fileAccessError ? ` · ${m.fileAccessError}` : ''}
+                                {m.kind === 'document' ? ` · Course AI: ${m.ragStatus || 'pending'}` : ''}
                               </span>
                             </div>
                             <div className="mt-row-actions">
+                              {m.kind === 'document' && m.ragStatus !== 'ready' && (
+                                <button className="mt-btn ghost small" onClick={() => void reindexMaterial(m)} disabled={reindexingId === String(m._id)}>
+                                  {reindexingId === String(m._id) ? 'Indexing…' : 'Index for AI'}
+                                </button>
+                              )}
                               <button className="mt-icon-btn" onClick={() => reorderItem('material', m, 'up')} disabled={i === 0}><ArrowUp size={13} /></button>
                               <button className="mt-icon-btn" onClick={() => reorderItem('material', m, 'down')} disabled={i === topic.materials.length - 1}><ArrowDown size={13} /></button>
                               <button className="mt-icon-btn danger" onClick={() => deleteMaterial(m)}><Trash2 size={13} /></button>
@@ -436,6 +479,7 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
   const [externalUrl, setExternalUrl] = useState('');
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [discussionEnabled, setDiscussionEnabled] = useState(false);
 
   const onFilePick = (e) => {
     const f = e.target.files?.[0];
@@ -449,7 +493,7 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
     e.preventDefault();
     setUploading(true);
     try {
-      let payload = { topicId, kind, title, description };
+      let payload = { topicId, kind, title, description, discussionEnabled };
       if (kind === 'link') {
         payload.externalUrl = externalUrl;
       } else {
@@ -496,10 +540,19 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
         ) : (
           <>
             <label>File (max 300 MB)</label>
-            <input type="file" onChange={onFilePick} />
+            <input
+              type="file"
+              accept={kind === 'image' ? 'image/png,image/jpeg,image/webp' : kind === 'video' ? 'video/mp4,video/webm' : '.pdf,.txt,.md'}
+              onChange={onFilePick}
+            />
             {file && <p className="mt-hint">{file.name} · {formatBytes(file.size)}</p>}
           </>
         )}
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+          <input type="checkbox" checked={discussionEnabled} onChange={(event) => setDiscussionEnabled(event.target.checked)} />
+          Enable a student discussion for this material
+        </label>
 
         <div className="mt-form-actions">
           <button type="button" className="mt-btn ghost" onClick={onClose}>Cancel</button>
@@ -519,6 +572,7 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
   const [dueDate, setDueDate] = useState('');
   const [maxScore, setMaxScore] = useState('');        // was 100 → now blank, auto-suggested from question points
   const [submissionType, setSubmissionType] = useState('either');
+  const [discussionEnabled, setDiscussionEnabled] = useState(false);
   const [questions, setQuestions] = useState([]);       // NEW
   const [saving, setSaving] = useState(false);
 
@@ -596,6 +650,7 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
         dueDate: dueDate || null,
         submissionType,
         isPublished: true,
+        discussionEnabled,
         questions: payloadQuestions,
       };
       if (maxScore !== '') body.maxScore = Number(maxScore);
@@ -648,6 +703,11 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
           <option value="text">Text only</option>
           <option value="file">File only</option>
         </select>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+          <input type="checkbox" checked={discussionEnabled} onChange={(event) => setDiscussionEnabled(event.target.checked)} />
+          Enable a student discussion for this assignment
+        </label>
 
         {/* ====== NEW: Question builder ====== */}
         <div className="mt-q-section">

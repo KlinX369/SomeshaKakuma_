@@ -1,17 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, Archive, ArrowDownLeft, ArrowUpRight, Bell, BookOpen,
-  BookOpenCheck, CalendarDays, Check, ChevronDown, ChevronLeft,
-  ChevronRight, CircleAlert, Clock3, Download, Ellipsis, Filter,
+  BookOpenCheck, CalendarDays, Check, ChevronDown,
+  ChevronRight, CircleAlert, Clock3, Filter,
   Gauge, Library, Mail, Menu, MoreHorizontal, Plus, Search, Settings,
-  ShieldCheck, SlidersHorizontal, Sparkles, Users, X, Bookmark,
-  ChartNoAxesCombined, Headphones, RefreshCw, CircleHelp, Clock,
+  ShieldCheck, Sparkles, Users, X, Bookmark,
+  ChartNoAxesCombined, Headphones, RefreshCw, Clock,
   BookPlus, UserPlus, ClipboardList, RotateCcw, PanelLeftClose
 } from "lucide-react";
-import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie,
-  PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis
-} from "recharts";
 
 /*
  * SomeshaKakuma — Librarian Dashboard
@@ -38,7 +34,7 @@ import {
 
 const API_BASE =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
-  (typeof process !== "undefined" && process.env?.REACT_APP_API_URL) ||
+  globalThis.process?.env?.REACT_APP_API_URL ||
   "";
 
 const RANGE_OPTIONS = [
@@ -228,7 +224,7 @@ export default function Dashboard({
   }, [range, request]);
 
   useEffect(() => {
-    loadDashboard();
+    void Promise.resolve().then(loadDashboard);
   }, [loadDashboard]);
 
   useEffect(() => {
@@ -785,4 +781,6 @@ const styles = `
 @media(min-width:1200px){.sk-dashboard{padding:32px 5vw}.sk-sidebar{width:180px;flex-basis:180px;padding:16px 12px}.sk-main{padding:0 14px 14px}.sk-brand{font-size:11px}.sk-nav-item{height:28px;font-size:9px}.sk-nav-label{font-size:8px}.sk-metric{height:76px;padding:11px 13px}.sk-metric-value{font-size:20px}.sk-capacity-panel,.sk-distribution-panel{height:185px}.sk-gauge-area{height:153px}.sk-gauge{transform:scale(1.12);transform-origin:bottom center}.sk-bottom-grid .sk-panel{height:175px}.sk-table td{padding:7px}.sk-hour-cells span{height:15px}}
 @media(max-width:760px){.sk-dashboard{padding:0;min-height:100vh;background:var(--bg)}.sk-sidebar{position:fixed;left:0;top:0;bottom:0;height:100vh;min-height:0;width:235px;transform:translateX(-105%);transition:transform .22s ease;border-radius:0 12px 12px 0;padding:16px 13px}.sk-sidebar.open{transform:translateX(0)}.sk-sidebar-collapse{display:grid;place-items:center}.sk-brand{font-size:12px}.sk-nav-item{height:34px;font-size:10px}.sk-nav-label{font-size:8px}.sk-sidebar-search{height:30px}.sk-sidebar-search input{font-size:10px}.sk-capacity-card{padding:12px}.sk-capacity-title{font-size:8px}.sk-capacity-sub,.sk-capacity-numbers span{font-size:7px}.sk-capacity-numbers strong{font-size:12px}.sk-capacity-card>button{height:29px;font-size:9px}.sk-mobile-scrim{position:fixed;inset:0;background:#0009;border:0;z-index:4}.sk-main{border:0;border-radius:0;padding:0 13px 20px}.sk-topbar{height:52px}.sk-mobile-menu{display:grid;place-items:center}.sk-breadcrumb{gap:7px;font-size:9px}.sk-top-actions{gap:6px}.sk-welcome-row{align-items:flex-start;gap:10px;padding:17px 1px 13px}.sk-welcome-row h1{font-size:16px}.sk-mobile-subtitle{display:block;color:#727d81;font-size:8px;margin:5px 0 0}.sk-welcome-actions{flex-wrap:wrap;justify-content:flex-end}.sk-date-button,.sk-view-activity{font-size:7px;padding:0 6px;height:25px}.sk-metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.sk-metric{height:76px;padding:10px}.sk-metric-heading{font-size:8px}.sk-metric-value{font-size:20px;line-height:21px}.sk-small{font-size:7px}.sk-change{font-size:7px}.sk-middle-grid{grid-template-columns:1fr;gap:8px}.sk-capacity-panel,.sk-distribution-panel{height:180px}.sk-gauge-area{height:148px}.sk-gauge{transform:scale(1.08);transform-origin:bottom center}.sk-distribution-content{padding:13px 12px}.sk-distribution-bars{gap:11px}.sk-distribution-row{grid-template-columns:100px 1fr 34px;font-size:8px}.sk-distribution-row b{font-size:8px}.sk-bar-track{height:14px}.sk-distribution-footer{margin-left:107px}.sk-bottom-grid{grid-template-columns:1fr;gap:8px}.sk-bottom-grid .sk-panel{height:auto;min-height:150px}.sk-borrowing-panel{min-height:190px!important}.sk-table th{font-size:7px}.sk-table td{font-size:8px;padding:7px}.sk-book-cell strong{font-size:8px}.sk-book-cell small{font-size:7px}.sk-status{font-size:7px}.sk-clubs-panel{min-height:145px!important}.sk-clubs-content{padding:12px}.sk-no-clubs p{font-size:8px}.sk-no-clubs small{font-size:7px}.sk-create-club{height:25px;font-size:8px}.sk-hourly-panel{min-height:150px!important}.sk-hourly-chart{padding:12px 14px}.sk-hour-row{margin-bottom:6px}.sk-hour-cells span{height:15px}.sk-hour-row>span{font-size:7px}.sk-hour-axis small{font-size:6px}.sk-footer-note{font-size:6px;gap:10px}.sk-footer-note span:last-child{text-align:right}.sk-table-search{width:100px;height:23px}.sk-filter-button{height:23px;font-size:8px}.sk-borrowing-heading{height:39px}.sk-quick-add{height:25px}.sk-icon-button{height:25px;width:25px}}
 @media(max-width:390px){.sk-welcome-row{flex-direction:column}.sk-welcome-actions{width:100%;justify-content:flex-start}.sk-top-actions{gap:4px}.sk-breadcrumb{font-size:8px}.sk-quick-add{padding:0 6px}.sk-table-search{width:83px}.sk-distribution-row{grid-template-columns:85px 1fr 30px}}
+@media(min-width:761px){.sk-sidebar{width:190px;flex-basis:190px}.sk-brand{height:34px;font-size:13px}.sk-nav-label{font-size:10px}.sk-nav-item{height:32px;font-size:12px}.sk-sidebar-search{height:30px}.sk-sidebar-search input{font-size:12px}.sk-sidebar-search kbd{font-size:10px}.sk-capacity-title{font-size:10px}.sk-capacity-sub{font-size:9px}.sk-capacity-numbers strong{font-size:15px}.sk-capacity-numbers span{font-size:10px}.sk-capacity-numbers b{font-size:10px}.sk-capacity-card>button{height:30px;font-size:10px}.sk-breadcrumb{font-size:11px}.sk-quick-add{height:30px;font-size:11px}.sk-icon-button{width:30px;height:30px}.sk-welcome-row h1{font-size:19px}.sk-date-button,.sk-view-activity{height:29px;font-size:10px}.sk-section-heading{font-size:11px}.sk-metric-heading{font-size:10px}.sk-metric-value{font-size:22px;line-height:24px}.sk-small{font-size:9px}.sk-change{font-size:9px}.sk-panel-heading>div:first-child{font-size:10px}.sk-gauge-labels{font-size:9px}.sk-gauge-inner span{font-size:9px}.sk-gauge-inner small{font-size:8px}.sk-distribution-row,.sk-distribution-row b{font-size:9px}.sk-distribution-footer{font-size:8px}.sk-table th,.sk-table td{font-size:9px}.sk-book-cell strong{font-size:9px}.sk-book-cell small{font-size:8px}.sk-status{font-size:8px}.sk-table-footer,.sk-table-footer button{font-size:8px}.sk-no-clubs p,.sk-create-club{font-size:9px}.sk-no-clubs small{font-size:8px}.sk-hour-row>span{font-size:8px}.sk-hour-axis small{font-size:7px}.sk-footer-note{font-size:8px}}
+@media(max-width:760px){.sk-nav-label{font-size:10px}.sk-nav-item{font-size:12px}.sk-capacity-title{font-size:10px}.sk-capacity-sub,.sk-capacity-numbers span{font-size:9px}.sk-capacity-card>button{font-size:10px}.sk-breadcrumb{font-size:10px}.sk-mobile-subtitle{font-size:10px}.sk-date-button,.sk-view-activity{font-size:9px}.sk-metric-heading{font-size:9px}.sk-small,.sk-change{font-size:9px}.sk-panel-heading>div:first-child{font-size:10px}.sk-gauge-labels{font-size:8px}.sk-gauge-inner span{font-size:9px}.sk-gauge-inner small{font-size:8px}.sk-distribution-row,.sk-distribution-row b{font-size:9px}.sk-distribution-footer{font-size:8px}.sk-table th,.sk-table td{font-size:9px}.sk-book-cell strong{font-size:9px}.sk-book-cell small{font-size:8px}.sk-status{font-size:8px}.sk-table-footer,.sk-table-footer button{font-size:8px}.sk-no-clubs p,.sk-create-club{font-size:9px}.sk-no-clubs small{font-size:8px}.sk-hour-row>span{font-size:8px}.sk-hour-axis small{font-size:7px}.sk-footer-note{font-size:8px}}
 `;
