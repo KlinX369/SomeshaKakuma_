@@ -1,10 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const schAdminController = require('../controllers/schAdminController');
+const schoolSettingsController = require('../controllers/schoolSettingsController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 router.use(protect, authorize('sch-admin', 'system-admin'));
 
+router.get('/settings', schoolSettingsController.getSchoolSettings);
+router.patch('/settings', schoolSettingsController.updateSchoolSettings);
 router.get('/stats', schAdminController.getDashboardStats);
 router.get('/users', schAdminController.getSchoolUsers);
 router.post('/users', schAdminController.createUser);

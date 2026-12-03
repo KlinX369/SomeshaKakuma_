@@ -1,245 +1,232 @@
 import { useState } from 'react';
-import { FlaskConical, RotateCcw, Zap } from 'lucide-react';
+import { ExternalLink, FlaskConical, Atom, Dna, Waves } from 'lucide-react';
 
-const labs = [
-  { id: 'circuit', label: 'Electric circuit', detail: 'Voltage, resistance, and current' },
-  { id: 'fractions', label: 'Fraction model', detail: 'Compare parts of a whole' },
-  { id: 'water', label: 'States of water', detail: 'Explore temperature and phase' },
+const subjects = [
+  {
+    id: 'physics',
+    label: 'Physics',
+    Icon: Waves,
+    experiments: [
+      {
+        id: 'circuit-construction-kit-dc',
+        title: 'Circuit Construction Kit: DC',
+        detail: 'Build circuits and explore current, voltage, and resistance.',
+        url: 'https://phet.colorado.edu/sims/html/circuit-construction-kit-dc/latest/circuit-construction-kit-dc_en.html',
+      },
+      {
+        id: 'forces-and-motion-basics',
+        title: 'Forces and Motion: Basics',
+        detail: 'Explore how forces affect an object’s motion.',
+        url: 'https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_en.html',
+      },
+      {
+        id: 'wave-on-a-string',
+        title: 'Wave on a String',
+        detail: 'Investigate wave speed, amplitude, and frequency.',
+        url: 'https://phet.colorado.edu/sims/html/wave-on-a-string/latest/wave-on-a-string_en.html',
+      },
+      {
+        id: 'gravity-and-orbits',
+        title: 'Gravity and Orbits',
+        detail: 'Model the forces and paths of orbiting bodies.',
+        url: 'https://phet.colorado.edu/sims/html/gravity-and-orbits/latest/gravity-and-orbits_en.html',
+      },
+    ],
+  },
+  {
+    id: 'chemistry',
+    label: 'Chemistry',
+    Icon: Atom,
+    experiments: [
+      {
+        id: 'build-an-atom',
+        title: 'Build an Atom',
+        detail: 'Combine protons, neutrons, and electrons to explore atoms.',
+        url: 'https://phet.colorado.edu/sims/html/build-an-atom/latest/build-an-atom_en.html',
+      },
+      {
+        id: 'ph-scale',
+        title: 'pH Scale',
+        detail: 'Compare solutions and explore concentration and pH.',
+        url: 'https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_en.html',
+      },
+      {
+        id: 'molecule-shapes',
+        title: 'Molecule Shapes',
+        detail: 'Build molecules and explore their three-dimensional shapes.',
+        url: 'https://phet.colorado.edu/sims/html/molecule-shapes/latest/molecule-shapes_en.html',
+      },
+      {
+        id: 'reactants-products-leftovers',
+        title: 'Reactants, Products and Leftovers',
+        detail: 'Balance chemical reactions with a visual model.',
+        url: 'https://phet.colorado.edu/sims/html/reactants-products-and-leftovers/latest/reactants-products-and-leftovers_en.html',
+      },
+    ],
+  },
+  {
+    id: 'biology',
+    label: 'Biology',
+    Icon: Dna,
+    experiments: [
+      {
+        id: 'natural-selection',
+        title: 'Natural Selection',
+        detail: 'Explore how traits and environmental pressures shape populations.',
+        url: 'https://phet.colorado.edu/sims/html/natural-selection/latest/natural-selection_en.html',
+      },
+      {
+        id: 'gene-expression-essentials',
+        title: 'Gene Expression Essentials',
+        detail: 'Model transcription, translation, and protein production.',
+        url: 'https://phet.colorado.edu/sims/html/gene-expression-essentials/latest/gene-expression-essentials_en.html',
+      },
+      {
+        id: 'membrane-channels',
+        title: 'Membrane Channels',
+        detail: 'Investigate how molecules move across cell membranes.',
+        url: 'https://phet.colorado.edu/sims/html/membrane-channels/latest/membrane-channels_en.html',
+      },
+    ],
+  },
 ];
 
 export default function VirtualLabsTab() {
-  const [activeLab, setActiveLab] = useState('circuit');
-  const [switchOn, setSwitchOn] = useState(false);
-  const [voltage, setVoltage] = useState(6);
-  const [resistance, setResistance] = useState(20);
-  const [denominator, setDenominator] = useState(4);
-  const [numerator, setNumerator] = useState(2);
-  const [temperature, setTemperature] = useState(20);
-
-  const currentMilliamps = switchOn ? (voltage / resistance) * 1000 : 0;
-  const brightness = switchOn ? Math.min(1, currentMilliamps / 500) : 0;
-  const fractionPercent = (numerator / denominator) * 100;
-  const waterPhase = temperature < 0 ? 'Solid (ice)' : temperature < 100 ? 'Liquid' : 'Gas (water vapour)';
-
-  const resetCircuit = () => {
-    setSwitchOn(false);
-    setVoltage(6);
-    setResistance(20);
-  };
+  const [subjectId, setSubjectId] = useState('physics');
+  const [experimentIds, setExperimentIds] = useState({
+    physics: 'circuit-construction-kit-dc',
+    chemistry: 'build-an-atom',
+    biology: 'natural-selection',
+  });
+  const subject = subjects.find((item) => item.id === subjectId) || subjects[0];
+  const experiment = subject.experiments.find((item) => item.id === experimentIds[subjectId]) || subject.experiments[0];
+  const SubjectIcon = subject.Icon;
 
   return (
-    <div className="virtual-labs">
+    <section className="virtual-labs">
       <style>{styles}</style>
-      <div className="vl-notice" role="note">
-        These interactive models run in this browser only. They are practice activities; no scores or student data are saved.
-      </div>
+      <header className="vl-heading">
+        <div className="vl-heading-icon"><FlaskConical size={21} /></div>
+        <div>
+          <span>INTERACTIVE LEARNING</span>
+          <h2>Virtual science labs</h2>
+          <p>Choose a subject and explore PhET simulations. Experiments open here in a secure embedded view.</p>
+        </div>
+      </header>
 
-      <div className="vl-picker" role="tablist" aria-label="Choose a virtual lab">
-        {labs.map((lab) => (
+      <div className="vl-subject-tabs" role="tablist" aria-label="Choose a lab subject">
+        {subjects.map(({ id, label, Icon }) => (
           <button
-            key={lab.id}
-            className={`vl-picker-item ${activeLab === lab.id ? 'active' : ''}`}
+            key={id}
+            id={`vl-tab-${id}`}
             type="button"
             role="tab"
-            aria-selected={activeLab === lab.id}
-            aria-controls={`virtual-lab-${lab.id}`}
-            onClick={() => setActiveLab(lab.id)}
+            aria-selected={subjectId === id}
+            aria-controls={`vl-panel-${id}`}
+            className={subjectId === id ? 'active' : ''}
+            onClick={() => setSubjectId(id)}
           >
-            <b>{lab.label}</b>
-            <span>{lab.detail}</span>
+            <Icon size={17} />{label}
           </button>
         ))}
       </div>
 
-      {activeLab === 'circuit' && (
-        <section className="vl-lab" id="virtual-lab-circuit" role="tabpanel">
-          <div className="vl-lab-heading">
-            <div className="vl-icon"><Zap size={22} /></div>
-            <div>
-              <h3>Build a simple circuit</h3>
-              <p>Change the voltage and resistance, then close the switch to observe current and bulb brightness.</p>
-            </div>
+      <div
+        className="vl-lab-layout"
+        id={`vl-panel-${subject.id}`}
+        role="tabpanel"
+        aria-labelledby={`vl-tab-${subject.id}`}
+      >
+        <aside className="vl-experiment-list" aria-label={`${subject.label} experiments`}>
+          <div className="vl-list-heading">
+            <SubjectIcon size={17} />
+            <div><strong>{subject.label} labs</strong><small>{subject.experiments.length} interactive experiments</small></div>
           </div>
-          <div className="vl-circuit-stage">
-            <div className={`vl-bulb ${switchOn ? 'lit' : ''}`} style={{ '--brightness': brightness }}>
-              <span aria-hidden="true" />
-              <b>{switchOn ? 'Circuit closed' : 'Circuit open'}</b>
-            </div>
-            <div className="vl-circuit-controls">
-              <label>
-                <span>Voltage <b>{voltage} V</b></span>
-                <input type="range" min="1" max="12" value={voltage} onChange={(event) => setVoltage(Number(event.target.value))} />
-              </label>
-              <label>
-                <span>Resistance <b>{resistance} Ω</b></span>
-                <input type="range" min="5" max="100" step="5" value={resistance} onChange={(event) => setResistance(Number(event.target.value))} />
-              </label>
-              <div className="vl-action-row">
-                <button className="vl-action primary" type="button" onClick={() => setSwitchOn((value) => !value)}>
-                  {switchOn ? 'Open switch' : 'Close switch'}
-                </button>
-                <button className="vl-action" type="button" onClick={resetCircuit}>
-                  <RotateCcw size={15} /> Reset
-                </button>
-              </div>
-              <div className="vl-readout" aria-live="polite">
-                <span>Current</span>
-                <strong>{currentMilliamps.toFixed(0)} mA</strong>
-                <small>Ohm’s law: current = voltage ÷ resistance.</small>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {activeLab === 'fractions' && (
-        <section className="vl-lab" id="virtual-lab-fractions" role="tabpanel">
-          <div className="vl-lab-heading">
-            <div className="vl-icon"><FlaskConical size={22} /></div>
-            <div>
-              <h3>Explore fractions</h3>
-              <p>Choose how many equal parts make a whole, then shade some parts.</p>
-            </div>
-          </div>
-          <div className="vl-fraction-stage">
-            <div className="vl-fraction-controls">
-              <label>
-                <span>Parts in the whole</span>
-                <select
-                  value={denominator}
-                  onChange={(event) => {
-                    const nextDenominator = Number(event.target.value);
-                    setDenominator(nextDenominator);
-                    setNumerator((value) => Math.min(value, nextDenominator));
-                  }}
-                >
-                  {[2, 3, 4, 5, 8].map((value) => <option key={value} value={value}>{value} equal parts</option>)}
-                </select>
-              </label>
-              <label>
-                <span>Shaded parts <b>{numerator}</b></span>
-                <input
-                  type="range"
-                  min="1"
-                  max={denominator}
-                  value={numerator}
-                  onChange={(event) => setNumerator(Number(event.target.value))}
-                />
-              </label>
-              <div className="vl-readout">
-                <span>Fraction shaded</span>
-                <strong>{numerator}/{denominator}</strong>
-                <small>{fractionPercent.toFixed(0)}% of the whole</small>
-              </div>
-            </div>
-            <div
-              className="vl-fraction-bar"
-              role="img"
-              aria-label={`${numerator} of ${denominator} equal parts shaded`}
-              style={{ '--parts': denominator, '--shaded': numerator }}
+          {subject.experiments.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={experiment.id === item.id ? 'selected' : ''}
+              aria-current={experiment.id === item.id ? 'true' : undefined}
+              onClick={() => setExperimentIds((current) => ({ ...current, [subject.id]: item.id }))}
             >
-              {Array.from({ length: denominator }, (_, index) => (
-                <span key={index} className={index < numerator ? 'shaded' : ''} />
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
+              <strong>{item.title}</strong>
+              <span>{item.detail}</span>
+            </button>
+          ))}
+        </aside>
 
-      {activeLab === 'water' && (
-        <section className="vl-lab" id="virtual-lab-water" role="tabpanel">
-          <div className="vl-lab-heading">
-            <div className="vl-icon"><FlaskConical size={22} /></div>
-            <div>
-              <h3>Change the temperature</h3>
-              <p>Explore a simplified model of water’s physical state at standard pressure.</p>
-            </div>
+        <main className="vl-simulation">
+          <div className="vl-simulation-heading">
+            <div><span>{subject.label.toUpperCase()} EXPERIMENT</span><h3>{experiment.title}</h3><p>{experiment.detail}</p></div>
+            <a href={experiment.url} target="_blank" rel="noopener noreferrer">
+              Open in PhET <ExternalLink size={14} />
+            </a>
           </div>
-          <div className="vl-water-stage">
-            <label className="vl-temperature">
-              <span>Temperature <b>{temperature}°C</b></span>
-              <input type="range" min="-20" max="120" value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} />
-              <span className="vl-range-labels"><small>-20°C</small><small>120°C</small></span>
-            </label>
-            <div className="vl-water-result" aria-live="polite">
-              <div className={`vl-water-visual ${temperature < 0 ? 'ice' : temperature >= 100 ? 'vapour' : 'liquid'}`} aria-hidden="true">
-                <span /><span /><span />
-              </div>
-              <div>
-                <small>Modelled state</small>
-                <strong>{waterPhase}</strong>
-                <p>In this simplified model, water freezes at 0°C and boils at 100°C.</p>
-              </div>
-            </div>
+          <div className="vl-frame-wrap">
+            <iframe
+              key={experiment.id}
+              src={experiment.url}
+              title={`PhET ${experiment.title} simulation`}
+              loading="lazy"
+              allow="fullscreen"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock allow-downloads allow-presentation"
+            />
           </div>
-        </section>
-      )}
-    </div>
+          <p className="vl-attribution">PhET Interactive Simulations · University of Colorado Boulder. Simulations are hosted by PhET; availability and language options are managed by PhET.</p>
+        </main>
+      </div>
+    </section>
   );
 }
 
 const styles = `
-  .virtual-labs { display: grid; gap: 16px; }
-  .vl-notice { padding: 12px 14px; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; color: #1e3a8a; font-size: 13px; line-height: 1.5; }
-  .vl-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .vl-picker-item { min-width: 0; display: grid; gap: 5px; text-align: left; padding: 13px 15px; border: 1px solid var(--border, #e2e8f0); border-radius: 12px; background: var(--surface, #fff); color: var(--text, #0f172a); cursor: pointer; }
-  .vl-picker-item.active { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.12); }
-  .vl-picker-item b { font-size: 14px; }
-  .vl-picker-item span { color: var(--muted, #64748b); font-size: 12px; }
-  .vl-lab { min-width: 0; padding: 20px; border: 1px solid var(--border, #e2e8f0); border-radius: 14px; background: var(--surface, #fff); }
-  .vl-lab-heading { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 20px; }
-  .vl-icon { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 12px; background: #dbeafe; color: #1d4ed8; }
-  .vl-lab-heading h3 { margin: 0 0 5px; font-size: 17px; }
-  .vl-lab-heading p { margin: 0; color: var(--muted, #64748b); font-size: 13px; line-height: 1.5; }
-  .vl-circuit-stage, .vl-fraction-stage, .vl-water-stage { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(0, 1.2fr); gap: 24px; align-items: center; }
-  .vl-bulb { display: grid; justify-items: center; gap: 12px; color: var(--muted, #64748b); }
-  .vl-bulb > span { width: 92px; height: 92px; border: 5px solid #94a3b8; border-radius: 50%; background: #e2e8f0; box-shadow: 0 0 0 10px #f1f5f9; transition: background .2s, box-shadow .2s; }
-  .vl-bulb.lit > span { background: #fde68a; border-color: #f59e0b; box-shadow: 0 0 30px rgba(245,158,11,var(--brightness)), 0 0 0 10px #fef3c7; }
-  .vl-circuit-controls, .vl-fraction-controls { display: grid; gap: 16px; }
-  .vl-circuit-controls label, .vl-fraction-controls label, .vl-temperature { display: grid; gap: 8px; color: var(--text, #0f172a); font-size: 13px; }
-  .vl-circuit-controls label span, .vl-fraction-controls label span, .vl-temperature > span:first-child { display: flex; justify-content: space-between; gap: 10px; }
-  .vl-circuit-controls input[type=range], .vl-fraction-controls input[type=range], .vl-temperature input[type=range] { width: 100%; accent-color: #2563eb; }
-  .vl-fraction-controls select { min-height: 40px; padding: 8px 10px; border: 1px solid var(--border, #cbd5e1); border-radius: 8px; background: var(--surface, #fff); color: var(--text, #0f172a); }
-  .vl-action-row { display: flex; flex-wrap: wrap; gap: 8px; }
-  .vl-action { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 8px 13px; border: 1px solid var(--border, #cbd5e1); border-radius: 8px; background: var(--surface, #fff); color: var(--text, #0f172a); font-weight: 600; cursor: pointer; }
-  .vl-action.primary { border-color: #1d4ed8; background: #1d4ed8; color: white; }
-  .vl-readout { display: grid; gap: 3px; padding: 12px 14px; border-radius: 10px; background: var(--page, #f8fafc); }
-  .vl-readout span, .vl-readout small { color: var(--muted, #64748b); font-size: 12px; }
-  .vl-readout strong { font-size: 19px; }
-  .vl-fraction-bar { display: grid; grid-template-columns: repeat(var(--parts), minmax(0, 1fr)); gap: 5px; min-height: 104px; }
-  .vl-fraction-bar span { border: 1px solid #93c5fd; border-radius: 7px; background: #eff6ff; }
-  .vl-fraction-bar span.shaded { border-color: #2563eb; background: #3b82f6; }
-  .vl-temperature { max-width: 460px; }
-  .vl-range-labels { display: flex; justify-content: space-between; color: var(--muted, #64748b); }
-  .vl-water-result { display: flex; align-items: center; gap: 18px; padding: 18px; border: 1px solid var(--border, #e2e8f0); border-radius: 12px; }
-  .vl-water-result > div:last-child { display: grid; gap: 4px; }
-  .vl-water-result small, .vl-water-result p { margin: 0; color: var(--muted, #64748b); font-size: 12px; }
-  .vl-water-result strong { font-size: 17px; }
-  .vl-water-visual { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 78px; height: 78px; border-radius: 50%; background: #dbeafe; }
-  .vl-water-visual span { width: 8px; height: 8px; border-radius: 50%; background: #2563eb; }
-  .vl-water-visual.ice span { border-radius: 2px; background: #0ea5e9; }
-  .vl-water-visual.vapour span { animation: vl-float 1.2s ease-in-out infinite alternate; }
-  .vl-water-visual.vapour span:nth-child(2) { animation-delay: .2s; }
-  .vl-water-visual.vapour span:nth-child(3) { animation-delay: .4s; }
-  @keyframes vl-float { to { transform: translateY(-12px); opacity: .45; } }
-  html.dark-theme .vl-picker-item, html.dark-theme .vl-lab { background: #1e293b; border-color: #334155; color: #f8fafc; }
-  html.dark-theme .vl-picker-item span, html.dark-theme .vl-lab-heading p, html.dark-theme .vl-readout span,
-  html.dark-theme .vl-readout small, html.dark-theme .vl-range-labels, html.dark-theme .vl-water-result small,
-  html.dark-theme .vl-water-result p { color: #94a3b8; }
-  html.dark-theme .vl-picker-item.active { border-color: #60a5fa; }
-  html.dark-theme .vl-notice { background: #172554; border-color: #1d4ed8; color: #bfdbfe; }
-  html.dark-theme .vl-fraction-bar span { background: #0f172a; border-color: #334155; }
-  html.dark-theme .vl-fraction-bar span.shaded { background: #2563eb; border-color: #3b82f6; }
-  html.dark-theme .vl-fraction-controls select, html.dark-theme .vl-action { background: #0f172a; border-color: #475569; color: #f8fafc; }
-  html.dark-theme .vl-action.primary { background: #1d4ed8; border-color: #1d4ed8; }
-  html.dark-theme .vl-readout, html.dark-theme .vl-water-result { background: #0f172a; border-color: #334155; }
-  html.dark-theme .vl-bulb > span { background: #334155; border-color: #64748b; box-shadow: 0 0 0 10px #0f172a; }
-  html.dark-theme .vl-bulb.lit > span { background: #fde68a; border-color: #f59e0b; box-shadow: 0 0 30px rgba(245,158,11,var(--brightness)), 0 0 0 10px #422006; }
-  @media (max-width: 700px) {
-    .vl-picker { grid-template-columns: minmax(0, 1fr); }
-    .vl-circuit-stage, .vl-fraction-stage, .vl-water-stage { grid-template-columns: minmax(0, 1fr); }
-    .vl-lab { padding: 16px; }
-    .vl-bulb { padding: 8px 0; }
-    .vl-water-result { align-items: flex-start; padding: 14px; }
+  .virtual-labs { --vl-ink: #17233c; --vl-muted: #728097; --vl-line: #e2e8f0; --vl-surface: #fff; --vl-page: #f7f9fc; display: grid; gap: 18px; color: var(--vl-ink); }
+  .vl-heading { display: flex; align-items: flex-start; gap: 13px; }
+  .vl-heading-icon { display: grid; flex: 0 0 44px; height: 44px; place-items: center; border-radius: 13px; background: #eaf0ff; color: #295ed8; }
+  .vl-heading span, .vl-simulation-heading > div > span { color: #3564c7; font-size: 10px; font-weight: 850; letter-spacing: .1em; }
+  .vl-heading h2 { margin: 3px 0 4px; font-size: 21px; letter-spacing: -.03em; }
+  .vl-heading p { max-width: 720px; margin: 0; color: var(--vl-muted); font-size: 13px; line-height: 1.55; }
+  .vl-subject-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 5px; border: 1px solid var(--vl-line); border-radius: 14px; background: var(--vl-page); }
+  .vl-subject-tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #5e6d84; font: inherit; font-size: 13px; font-weight: 750; cursor: pointer; }
+  .vl-subject-tabs button.active { border-color: #d7e3ff; background: var(--vl-surface); color: #2355c2; box-shadow: 0 3px 10px rgba(28, 48, 90, .07); }
+  .vl-lab-layout { display: grid; grid-template-columns: minmax(220px, .31fr) minmax(0, 1fr); min-height: 520px; overflow: hidden; border: 1px solid var(--vl-line); border-radius: 16px; background: var(--vl-surface); box-shadow: 0 8px 26px rgba(28, 45, 80, .045); }
+  .vl-experiment-list { display: flex; flex-direction: column; gap: 7px; padding: 15px 11px; border-right: 1px solid var(--vl-line); background: #f9fbfe; }
+  .vl-list-heading { display: flex; align-items: center; gap: 9px; padding: 3px 8px 12px; color: #3862b7; }
+  .vl-list-heading div { display: grid; gap: 2px; }
+  .vl-list-heading strong { color: var(--vl-ink); font-size: 12px; }
+  .vl-list-heading small { color: var(--vl-muted); font-size: 10px; }
+  .vl-experiment-list > button { display: grid; gap: 5px; padding: 11px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--vl-ink); text-align: left; cursor: pointer; }
+  .vl-experiment-list > button.selected { border-color: #d9e4ff; background: #edf3ff; }
+  .vl-experiment-list > button strong { font-size: 12px; line-height: 1.35; }
+  .vl-experiment-list > button span { color: var(--vl-muted); font-size: 10px; line-height: 1.45; }
+  .vl-simulation { display: flex; min-width: 0; flex-direction: column; padding: 17px; }
+  .vl-simulation-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding-bottom: 14px; }
+  .vl-simulation-heading h3 { margin: 3px 0; font-size: 16px; }
+  .vl-simulation-heading p { margin: 0; color: var(--vl-muted); font-size: 11px; line-height: 1.5; }
+  .vl-simulation-heading a { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 7px 9px; border: 1px solid var(--vl-line); border-radius: 8px; color: #2b5dc6; font-size: 10px; font-weight: 750; text-decoration: none; }
+  .vl-frame-wrap { position: relative; flex: 1; min-height: 390px; overflow: hidden; border: 1px solid var(--vl-line); border-radius: 11px; background: #f8fafc; }
+  .vl-frame-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .vl-attribution { margin: 9px 0 0; color: var(--vl-muted); font-size: 9px; line-height: 1.5; }
+  html.dark-theme .virtual-labs { --vl-ink: #f1f5f9; --vl-muted: #9aa8bb; --vl-line: #334155; --vl-surface: #172033; --vl-page: #111827; }
+  html.dark-theme .vl-heading-icon { background: #1e3158; color: #9bb9ff; }
+  html.dark-theme .vl-subject-tabs button.active { border-color: #334f8f; background: #1e3158; color: #bfceff; }
+  html.dark-theme .vl-experiment-list { background: #111827; }
+  html.dark-theme .vl-experiment-list > button.selected { border-color: #334f8f; background: #1e3158; }
+  html.dark-theme .vl-simulation-heading a { border-color: #475569; color: #bfceff; }
+  html.dark-theme .vl-frame-wrap { background: #0f172a; }
+  @media (max-width: 760px) {
+    .vl-lab-layout { grid-template-columns: minmax(0, 1fr); }
+    .vl-experiment-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-right: 0; border-bottom: 1px solid var(--vl-line); }
+    .vl-list-heading { grid-column: 1 / -1; }
+    .vl-simulation { min-height: 480px; padding: 12px; }
+    .vl-frame-wrap { min-height: 380px; }
+  }
+  @media (max-width: 480px) {
+    .vl-subject-tabs button { gap: 5px; font-size: 11px; }
+    .vl-experiment-list { grid-template-columns: minmax(0, 1fr); }
+    .vl-simulation-heading { flex-direction: column; }
   }
 `;

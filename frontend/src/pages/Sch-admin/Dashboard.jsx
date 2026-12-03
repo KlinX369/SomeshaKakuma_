@@ -26,6 +26,7 @@ import ReportsTab from './ReportsTab';
 import DocumentVerificationTab from './DocumentVerificationTab';
 import ExamMatrixTab from './ExamMatrixTab';
 import CommunicationsWorkspace from '../../components/CommunicationsWorkspace';
+import SchoolSettingsTab from './SchoolSettingsTab';
 
 // =========================================================
 // SAFE API FETCHERS
@@ -1643,10 +1644,7 @@ export default function SchAdminDashboard() {
           {activeTab === 'communications' && <CommunicationsWorkspace role="sch-admin" />}
 
           {activeTab === 'settings' && (
-            <div className="sa-card"><div className="sa-empty" style={{ minHeight: '300px' }}>
-              <ShieldCheck size={48} style={{ color: 'var(--sa-primary)' }} />
-              <h4 style={{ fontSize: '18px', fontWeight: 'bold' }}>Module Pending</h4>
-            </div></div>
+            <SchoolSettingsTab />
           )}
         </div>
       </main>

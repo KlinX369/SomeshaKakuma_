@@ -11,6 +11,7 @@ const chatMessageSchema = new mongoose.Schema({
   schoolId: { type: mongoose.Schema.Types.ObjectId, ref: 'School', required: true, index: true },
   conversationId: { type: mongoose.Schema.Types.ObjectId, ref: 'ChatConversation', required: true, index: true },
   senderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Staff', required: true, index: true },
+  replyTo: { type: mongoose.Schema.Types.ObjectId, ref: 'ChatMessage', default: null },
   body: { type: String, default: '', trim: true, maxlength: 5000 },
   attachments: { type: [attachmentSchema], default: [] },
   deletedAt: { type: Date, default: null },

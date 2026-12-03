@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { MessageCircle, MessagesSquare, Paperclip, Send, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { CornerUpLeft, MessageCircle, MessagesSquare, Paperclip, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { BACKEND_URL, secureFetch } from '../auth/authApi';
 import SafeguardingPanel from './SafeguardingPanel';
 import './CommunicationsWorkspace.css';
@@ -43,6 +43,7 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState('');
   const [messages, setMessages] = useState([]);
+  const [replyTarget, setReplyTarget] = useState(null);
   const [teachers, setTeachers] = useState([]);
   const [teachersContextId, setTeachersContextId] = useState('');
   const [teacherId, setTeacherId] = useState('');
@@ -280,6 +281,7 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
     if (!contextId || !currentTeacherId) return;
     setError('');
     setMessages([]);
+    setReplyTarget(null);
     try {
       const data = await requestJson('/api/communications/chat/conversations', {
         method: 'POST',
@@ -298,6 +300,7 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
     if (!conversationId || sending) return;
     const formData = new FormData();
     formData.append('body', messageText);
+    if (replyTarget) formData.append('replyToId', String(replyTarget._id));
     messageFiles.forEach((file) => formData.append('attachments', file));
     setSending(true);
     setError('');
@@ -310,6 +313,7 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
         ? current
         : [...current, data.message]);
       setMessageText('');
+      setReplyTarget(null);
       setMessageFiles([]);
       if (messageFileRef.current) messageFileRef.current.value = '';
     } catch (sendError) {
@@ -428,7 +432,7 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
                 {conversations.map((conversation) => {
                   const person = role === 'student' ? conversation.instructorId : conversation.studentId;
                   return (
-                    <button type="button" key={conversation._id} className={conversationId === String(conversation._id) ? 'selected' : ''} onClick={() => { setMessages([]); setConversationId(String(conversation._id)); }}>
+                    <button type="button" key={conversation._id} className={conversationId === String(conversation._id) ? 'selected' : ''} onClick={() => { setMessages([]); setReplyTarget(null); setConversationId(String(conversation._id)); }}>
                       <span>{person?.name || 'User'}</span>
                       <small>{conversation.classSubjectId?.subjectId?.name || 'Subject'} · {conversation.isClosed ? 'Closed' : 'Open'}</small>
                     </button>
@@ -442,9 +446,23 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
                     <div className="communication-message-list">
                       {messages.map((message) => (
                         <article key={message._id} className={`communication-message ${String(message.senderId?._id) === String(currentUserId || '') ? 'mine' : ''}`}>
+                          {message.replyTo && (
+                            <div className="communication-message-quote">
+                              <strong>{message.replyTo.senderId?.name || 'Previous message'}</strong>
+                              <span>{message.replyTo.body || 'Attachment'}</span>
+                            </div>
+                          )}
                           <strong>{message.senderId?.name || 'User'}</strong>
                           {message.body && <p>{message.body}</p>}
                           <AttachmentButtons attachments={message.attachments} onOpen={openAttachment} />
+                          <button
+                            className="communication-message-reply"
+                            type="button"
+                            onClick={() => setReplyTarget(message)}
+                            aria-label={`Reply to ${message.senderId?.name || 'message'}`}
+                          >
+                            <CornerUpLeft size={13} />Reply
+                          </button>
                           <time>{new Date(message.createdAt).toLocaleString()}</time>
                         </article>
                       ))}
@@ -453,6 +471,15 @@ export default function CommunicationsWorkspace({ role, currentUserId, canMonito
                     </div>
                     {!selectedConversation.isClosed && (
                       <form className="communication-message-compose" onSubmit={sendMessage}>
+                        {replyTarget && (
+                          <div className="communication-replying-to">
+                            <span>
+                              Replying to <strong>{replyTarget.senderId?.name || 'message'}</strong>
+                              <small>{replyTarget.body || 'Attachment'}</small>
+                            </span>
+                            <button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply"><X size={15} /></button>
+                          </div>
+                        )}
                         <textarea aria-label="Message" value={messageText} onChange={(event) => setMessageText(event.target.value)} maxLength={5000} placeholder="Write a message…" />
                         <input ref={messageFileRef} type="file" multiple accept={attachmentTypes} onChange={(event) => setMessageFiles(Array.from(event.target.files || []))} />
                         <button type="submit" disabled={sending || (!messageText.trim() && !messageFiles.length)}><Send size={15} />Send</button>

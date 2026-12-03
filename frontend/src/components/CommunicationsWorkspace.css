@@ -82,3 +82,87 @@
   .safeguarding-reason > div { flex-direction: column; }
   .safeguarding-reason button { width: 100%; }
 }
+
+.communications-workspace { gap: 20px; color: #172033; }
+.communications-heading { align-items: center; padding: 2px 2px 4px; }
+.communications-heading h2 { color: #14213a; font-size: clamp(1.45rem, 2.5vw, 2rem); letter-spacing: -.035em; }
+.communications-heading p { color: #738096; }
+.communications-kicker { color: #2864dc; }
+.communications-mode-tabs { gap: 3px; padding: 5px; border-color: #e2e8f0; border-radius: 999px; background: #f1f5f9; }
+.communications-mode-tabs button { padding: 9px 15px; border-radius: 999px; color: #64748b; }
+.communications-mode-tabs button.active { background: #2563eb; box-shadow: 0 3px 9px rgba(37, 99, 235, .2); }
+.communications-context-bar { padding: 16px; border-color: #e5eaf2; border-radius: 16px; background: #fff; box-shadow: 0 5px 20px rgba(28, 45, 80, .035); }
+.communications-context-bar label { color: #53627a; }
+.communications-context-bar select, .communication-start-chat select { min-height: 43px; border-color: #dce3ee; border-radius: 10px; background: #fbfcfe; }
+.communication-compose { padding: 17px; border-color: #e2e8f0; border-radius: 16px; background: #fff; }
+.communication-compose textarea, .communication-message-compose textarea { border-color: #e0e6ef; border-radius: 11px; background: #f9fbfe; }
+.communication-compose-footer button, .communication-message-compose button, .communication-start-chat button { background: #2563eb; }
+.communication-post-list { gap: 14px; }
+.communication-post { padding: 18px; border-color: #e5eaf2; border-radius: 16px; box-shadow: 0 6px 22px rgba(28, 45, 80, .045); }
+.communication-avatar { width: 40px; height: 40px; color: #2152bc; background: #e8efff; }
+.communication-post-body { color: #34425a; }
+.communication-actions button { padding: 7px 10px; border-radius: 999px; background: #f1f5f9; }
+.communication-actions button[aria-pressed="true"] { border-color: #bfdbfe; color: #1d4ed8; background: #eff6ff; }
+.communication-comments { padding-left: 12px; }
+.communication-comment { border-radius: 10px; background: #f4f6fa; }
+.communication-comments input { border-color: #e0e6ef; border-radius: 10px; background: #fbfcfe; }
+.communication-comments form button { border-radius: 9px; background: #2563eb; }
+.communication-chat { grid-template-columns: minmax(245px, .34fr) minmax(0, 1fr); min-height: 580px; border-color: #e1e7f0; border-radius: 18px; box-shadow: 0 9px 28px rgba(28, 45, 80, .06); }
+.communication-chat-list { gap: 8px; padding: 17px 13px; border-color: #e7ebf2; background: #f8faff; }
+.communication-chat-list > strong { padding: 8px 9px 3px; color: #6b7890; font-size: .71rem; text-transform: uppercase; letter-spacing: .07em; }
+.communication-start-chat { padding: 3px 5px 14px; }
+.communication-start-chat label { color: #4a5870; }
+.communication-start-chat button { border-radius: 9px; }
+.communication-chat-list > button { position: relative; gap: 4px; padding: 12px 12px 12px 44px; border-radius: 12px; }
+.communication-chat-list > button::before { content: ''; position: absolute; left: 11px; top: 13px; width: 25px; height: 25px; border-radius: 50%; background: #e5edff; }
+.communication-chat-list > button.selected { border-color: #d7e3ff; background: #edf3ff; }
+.communication-chat-list > button span { color: #263650; }
+.communication-chat-list > button small { color: #7b879a; }
+.communication-chat-main { min-height: 0; padding: 0; }
+.communication-message-list { min-height: 0; max-height: none; gap: 12px; padding: 18px; background: linear-gradient(180deg, #fff 0%, #fbfcff 100%); }
+.communication-message { display: grid; gap: 3px; padding: 11px 13px; border-color: #e6eaf1; border-radius: 15px 15px 15px 5px; background: #f1f4f9; }
+.communication-message.mine { border-color: #bfd1ff; border-radius: 15px 15px 5px 15px; background: #e8efff; }
+.communication-message strong { color: #52617a; font-size: .7rem; }
+.communication-message p { margin: 2px 0; color: #25334b; }
+.communication-message time { margin-top: 2px; color: #8a95a7; }
+.communication-message-quote { display: grid; gap: 2px; margin-bottom: 5px; padding: 7px 9px; border-left: 3px solid #6b8ee9; border-radius: 5px; background: rgba(255,255,255,.65); }
+.communication-message-quote strong { color: #536da9; }
+.communication-message-quote span { color: #66748b; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.communication-message-reply { justify-self: start; display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; color: #64748b; background: transparent; font: inherit; font-size: .68rem; cursor: pointer; }
+.communication-message-reply:hover { color: #1d4ed8; }
+.communication-message-compose { grid-template-columns: minmax(0, 1fr) auto; gap: 9px; padding: 13px 17px 16px; border-color: #e7ebf2; background: #fff; }
+.communication-message-compose textarea { grid-column: 1 / -1; min-height: 72px; }
+.communication-message-compose input { align-self: center; }
+.communication-message-compose button { min-width: 92px; border-radius: 10px; }
+.communication-replying-to { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; border-left: 3px solid #3b72ed; border-radius: 8px; background: #f0f5ff; color: #475569; font-size: .75rem; }
+.communication-replying-to span { display: grid; gap: 3px; min-width: 0; }
+.communication-replying-to small { overflow: hidden; color: #748198; text-overflow: ellipsis; white-space: nowrap; }
+.communication-replying-to button { display: grid; place-items: center; min-width: 30px; min-height: 30px; padding: 5px; color: #52627b; background: transparent; }
+.communication-monitor-note { padding: 0 17px 12px; background: #fff; }
+.communications-empty { color: #7b879a; }
+html.dark-theme .communications-workspace { color: #e2e8f0; }
+html.dark-theme .communications-heading h2 { color: #f1f5f9; }
+html.dark-theme .communications-heading p, html.dark-theme .communication-post-body { color: #a7b2c4; }
+html.dark-theme .communications-mode-tabs, html.dark-theme .communications-context-bar,
+html.dark-theme .communication-compose, html.dark-theme .communication-post,
+html.dark-theme .communication-chat, html.dark-theme .communication-chat-main,
+html.dark-theme .communication-message-compose, html.dark-theme .communication-monitor-note { border-color: #334155; background: #172033; }
+html.dark-theme .communications-context-bar label, html.dark-theme .communication-start-chat label,
+html.dark-theme .communication-post > header strong, html.dark-theme .communication-comment strong,
+html.dark-theme .communication-chat-list > button span, html.dark-theme .communication-message p { color: #dbe5f4; }
+html.dark-theme .communications-context-bar select, html.dark-theme .communication-start-chat select,
+html.dark-theme .communication-compose textarea, html.dark-theme .communication-message-compose textarea,
+html.dark-theme .communication-comments input { border-color: #475569; background: #111827; color: #e2e8f0; }
+html.dark-theme .communication-chat-list { border-color: #334155; background: #111827; }
+html.dark-theme .communication-chat-list > button.selected { border-color: #334f8f; background: #1e3158; }
+html.dark-theme .communication-message-list { background: linear-gradient(180deg, #172033 0%, #111827 100%); }
+html.dark-theme .communication-message { border-color: #374151; background: #253147; }
+html.dark-theme .communication-message.mine { border-color: #35559a; background: #1e3158; }
+html.dark-theme .communication-message-quote, html.dark-theme .communication-comment { background: rgba(15, 23, 42, .65); }
+html.dark-theme .communication-replying-to { background: #1e3158; color: #dbe5f4; }
+html.dark-theme .communication-actions button { background: #253147; }
+@media (max-width: 760px) {
+  .communication-chat { min-height: 620px; }
+  .communication-message-list { min-height: 300px; }
+  .communication-message-compose { padding: 11px; }
+}

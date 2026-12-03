@@ -17,6 +17,14 @@ const materialSchema = new mongoose.Schema({
   ragStatus: { type: String, enum: ['pending', 'indexing', 'ready', 'failed'], default: 'pending', index: true },
   ragError: { type: String, default: '', maxlength: 500 },
   ragIndexedAt: { type: Date, default: null },
+  aiSummary: { type: String, default: '', maxlength: 4000 },
+  flashcards: {
+    type: [{
+      question: { type: String, required: true, maxlength: 500 },
+      answer: { type: String, required: true, maxlength: 1000 },
+    }],
+    default: [],
+  },
   orderIndex:   { type: Number, default: 0, index: true },
 }, { timestamps: true });
 

@@ -442,7 +442,15 @@ exports.listMessages = async (req, res) => {
       conversationId: conversation._id,
       deletedAt: null,
       ...(before ? { createdAt: { $lt: before } } : {}),
-    }).sort({ createdAt: -1 }).limit(limit).populate('senderId', 'name role photoUrl').lean();
+    }).sort({ createdAt: -1 }).limit(limit)
+      .populate('senderId', 'name role photoUrl')
+      .populate({
+        path: 'replyTo',
+        match: { schoolId: conversation.schoolId, conversationId: conversation._id, deletedAt: null },
+        select: 'body senderId createdAt',
+        populate: { path: 'senderId', select: 'name role' },
+      })
+      .lean();
     return res.json({
       messages: messages.reverse().map((message) => ({
         ...message,
@@ -470,16 +478,36 @@ exports.sendMessage = async (req, res) => {
       isClosed: false,
     });
     await assertConversationAccess(req.user, conversation);
+    const replyToId = String(req.body.replyToId || '').trim();
+    if (replyToId) {
+      assertObjectId(replyToId, 'Reply message ID');
+      const parentMessage = await ChatMessage.exists({
+        _id: replyToId,
+        schoolId: conversation.schoolId,
+        conversationId: conversation._id,
+        deletedAt: null,
+      });
+      if (!parentMessage) throw fail(404, 'The message you are replying to is not available in this conversation.');
+    }
     const message = await ChatMessage.create({
       schoolId: req.user.schoolId,
       conversationId: conversation._id,
       senderId: req.user._id,
+      replyTo: replyToId || null,
       body,
       attachments: files.map(formatAttachment),
     });
     conversation.lastMessageAt = message.createdAt;
     await conversation.save();
-    await message.populate('senderId', 'name role photoUrl');
+    await message.populate([
+      { path: 'senderId', select: 'name role photoUrl' },
+      {
+        path: 'replyTo',
+        match: { schoolId: conversation.schoolId, conversationId: conversation._id, deletedAt: null },
+        select: 'body senderId createdAt',
+        populate: { path: 'senderId', select: 'name role' },
+      },
+    ]);
     const formatted = {
       ...message.toObject(),
       attachments: message.attachments.map(attachmentUrl),

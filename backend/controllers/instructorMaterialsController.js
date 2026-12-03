@@ -370,7 +370,7 @@ exports.createMaterial = async (req, res) => {
       orderIndex: (last?.orderIndex ?? -1) + 1,
     });
     let responseMaterial = material;
-    if (material.kind === 'document') {
+    if (material.kind !== 'link') {
       try {
         await indexMaterial(material._id, schoolId, req.user._id);
       } catch (indexError) {
@@ -414,7 +414,7 @@ exports.updateMaterial = async (req, res) => {
     if (thumbnailUrl !== undefined) m.thumbnailUrl = thumbnailUrl;
     if (typeof discussionEnabled === 'boolean') m.discussionEnabled = discussionEnabled;
     await m.save();
-    if (shouldReindex && m.kind === 'document') {
+    if (shouldReindex && m.kind !== 'link') {
       try {
         await indexMaterial(m._id, schoolId, req.user._id);
       } catch (indexError) {

@@ -331,13 +331,14 @@ export default function MaterialsTab({ teachings = [] }) {
                                 {m.fileSize ? ` · ${formatBytes(m.fileSize)}` : ''}
                                 {m.discussionEnabled ? ' · Discussion enabled' : ''}
                                 {m.fileAccessError ? ` · ${m.fileAccessError}` : ''}
-                                {m.kind === 'document' ? ` · Course AI: ${m.ragStatus || 'pending'}` : ''}
+                                {m.kind !== 'link' ? ` · AI study guide: ${m.ragStatus || 'pending'}` : ''}
+                                {m.ragStatus === 'failed' && m.ragError ? ` · ${m.ragError}` : ''}
                               </span>
                             </div>
                             <div className="mt-row-actions">
-                              {m.kind === 'document' && m.ragStatus !== 'ready' && (
+                              {m.kind !== 'link' && m.ragStatus !== 'ready' && (
                                 <button className="mt-btn ghost small" onClick={() => void reindexMaterial(m)} disabled={reindexingId === String(m._id)}>
-                                  {reindexingId === String(m._id) ? 'Indexing…' : 'Index for AI'}
+                                  {reindexingId === String(m._id) ? 'Preparing…' : 'Prepare AI guide'}
                                 </button>
                               )}
                               <button className="mt-icon-btn" onClick={() => reorderItem('material', m, 'up')} disabled={i === 0}><ArrowUp size={13} /></button>

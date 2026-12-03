@@ -11,6 +11,7 @@ AI_CHAT_MODEL=<chat model>
 AI_EMBEDDING_DIMENSIONS=1536
 AI_BASE_URL=<optional OpenAI-compatible API URL>
 ATLAS_VECTOR_INDEX_NAME=course_material_vector
+AI_TRANSCRIPTION_MODEL=whisper-1
 ```
 
 `AI_API_KEY` may instead be supplied as `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. When using OpenRouter, the service selects its OpenAI-compatible base URL unless `AI_BASE_URL` is set. Set `AI_EMBEDDING_DIMENSIONS` to the exact output dimension of the selected embedding model.
@@ -28,7 +29,9 @@ Create an Atlas Vector Search index on the `materialchunks` collection. Use the 
 }
 ```
 
-If the vector index has a different name or dimension, update the matching environment values. Course documents are indexed only after an instructor uploads and saves them as a document material. Students can retrieve context only from published materials belonging to subjects they are enrolled in.
+If the vector index has a different name or dimension, update the matching environment values. Course files are indexed when an instructor saves them as material. Students can retrieve context only from published materials belonging to subjects they are enrolled in.
+
+Course file study tools also support PNG, JPEG, and WebP image text extraction, plus MP4/WebM audio transcription. Image extraction requires a multimodal chat model; video transcription uses `AI_TRANSCRIPTION_MODEL` (default `whisper-1`). The AI indexing pipeline currently accepts files up to 30 MB, with images limited to 10 MB. On successful indexing it stores a short summary and flashcards on the material. The per-file student assistant retrieves excerpts only from the selected published material; student access is checked against enrolled subjects.
 
 ## Verified documents
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   FileText, Video, Image as ImageIcon, Link as LinkIcon,
-  ChevronRight, ClipboardList, AlertCircle,
+  ChevronRight, ClipboardList, AlertCircle, Bot, Send, Sparkles, RotateCcw,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -170,6 +170,7 @@ export default function StudentMaterialsTab({ data, loading, onSubmitAssignment 
                                 <b>{m.title}</b>
                                 {m.fileSize ? <span>{formatBytes(m.fileSize)}</span> : null}
                               </div>
+                              <FileStudyAssistant material={m} />
                             </div>
                           ))}
                         </div>
@@ -263,19 +264,138 @@ function MaterialRow({ material }) {
     );
   }
   return (
-    <a className="smt-row material" href="#" onClick={openMaterial} aria-disabled={opening}>
-      <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
-      <div className="smt-row-main">
-        <b>{material.title}</b>
-        <span>
-          {material.kind}
-          {error ? ` · ${error}` : ''}
-          {material.fileName ? ` · ${material.fileName}` : ''}
-          {material.fileSize ? ` · ${formatBytes(material.fileSize)}` : ''}
-        </span>
-      </div>
-      <span className="smt-row-open">{opening ? 'Loading…' : 'Download →'}</span>
-    </a>
+    <div className="smt-study-resource">
+      <a className="smt-row material" href="#" onClick={openMaterial} aria-disabled={opening}>
+        <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
+        <div className="smt-row-main">
+          <b>{material.title}</b>
+          <span>
+            {material.kind}
+            {error ? ` · ${error}` : ''}
+            {material.fileName ? ` · ${material.fileName}` : ''}
+            {material.fileSize ? ` · ${formatBytes(material.fileSize)}` : ''}
+          </span>
+        </div>
+        <span className="smt-row-open">{opening ? 'Loading…' : 'Download →'}</span>
+      </a>
+      <FileStudyAssistant material={material} />
+    </div>
+  );
+}
+
+function FileStudyAssistant({ material }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [cardIndex, setCardIndex] = useState(0);
+  const [showAnswer, setShowAnswer] = useState(false);
+  const flashcards = material.flashcards || [];
+  const card = flashcards[cardIndex];
+  const ready = material.ragStatus === 'ready';
+
+  const send = async (event) => {
+    event.preventDefault();
+    const message = draft.trim();
+    if (!message || sending || !ready) return;
+    const history = messages.slice(-6).map(({ role, content }) => ({ role, content }));
+    setMessages((current) => [...current, { role: 'user', content: message }]);
+    setDraft('');
+    setError('');
+    setSending(true);
+    try {
+      const response = await secureFetch(`/api/ai/materials/${encodeURIComponent(material._id)}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, history }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'The file assistant is unavailable.');
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        content: data.answer,
+        citations: data.citations || [],
+      }]);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to send your question.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="smt-file-ai">
+      <button
+        className="smt-file-ai-toggle"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        disabled={!ready}
+      >
+        <Bot size={14} />
+        {ready ? 'AI study guide' : material.ragStatus === 'indexing' ? 'Preparing AI guide…' : 'AI guide unavailable'}
+      </button>
+      {!ready && material.ragError && <span className="smt-file-ai-status" role="status">{material.ragError}</span>}
+      {open && ready && (
+        <div className="smt-file-ai-panel">
+          <div className="smt-file-ai-summary">
+            <strong><Sparkles size={14} /> Brief summary</strong>
+            <p>{material.aiSummary || 'No summary is available for this file.'}</p>
+          </div>
+          {flashcards.length > 0 && (
+            <div className="smt-flashcards">
+              <div className="smt-flashcards-heading">
+                <strong>Flashcards</strong>
+                <span>{cardIndex + 1} / {flashcards.length}</span>
+              </div>
+              <button
+                type="button"
+                className="smt-flashcard"
+                onClick={() => setShowAnswer((value) => !value)}
+                aria-label={showAnswer ? 'Show flashcard question' : 'Show flashcard answer'}
+              >
+                <small>{showAnswer ? 'ANSWER' : 'QUESTION'} · click to flip</small>
+                <span>{showAnswer ? card.answer : card.question}</span>
+              </button>
+              <div className="smt-flashcard-controls">
+                <button type="button" onClick={() => { setCardIndex((cardIndex + flashcards.length - 1) % flashcards.length); setShowAnswer(false); }}>
+                  Previous
+                </button>
+                <button type="button" onClick={() => { setCardIndex((cardIndex + 1) % flashcards.length); setShowAnswer(false); }}>
+                  Next <RotateCcw size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="smt-file-ai-chat">
+            <strong>Ask about this file</strong>
+            <div className="smt-file-ai-messages" aria-live="polite">
+              {messages.map((item, index) => (
+                <p className={`smt-file-ai-message ${item.role}`} key={`${item.role}-${index}`}>
+                  <b>{item.role === 'user' ? 'You' : 'AI'}:</b> {item.content}
+                  {item.citations?.length > 0 && <small>{item.citations.map((citation) => citation.page ? `p. ${citation.page}` : 'File content').join(' · ')}</small>}
+                </p>
+              ))}
+              {!messages.length && <span>Answers use only this course file.</span>}
+            </div>
+            {error && <p className="smt-file-ai-error" role="alert">{error}</p>}
+            <form onSubmit={send}>
+              <input
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                maxLength={2000}
+                placeholder="Ask a question about this file…"
+                aria-label={`Ask about ${material.title}`}
+                disabled={sending}
+              />
+              <button type="submit" disabled={sending || !draft.trim()} aria-label="Send question"><Send size={14} /></button>
+            </form>
+            {sending && <small className="smt-file-ai-pending">Searching this file…</small>}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -493,6 +613,36 @@ const smtCSS = `
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .smt-video-meta span { font-size: 10px; color: var(--smt-muted); }
+  .smt-study-resource { display: grid; gap: 7px; }
+  .smt-file-ai { display: grid; gap: 6px; padding: 0 2px; }
+  .smt-file-ai-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid #bfdbfe; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font: inherit; font-size: 11px; font-weight: 750; cursor: pointer; }
+  .smt-file-ai-toggle:disabled { color: #64748b; border-color: var(--smt-border); background: var(--smt-bg); cursor: not-allowed; }
+  .smt-file-ai-status { color: #64748b; font-size: 11px; }
+  .smt-file-ai-panel { display: grid; gap: 12px; padding: 13px; border: 1px solid #bfdbfe; border-radius: 12px; background: var(--smt-surface); }
+  .smt-file-ai-summary { display: grid; gap: 6px; }
+  .smt-file-ai-summary strong { display: inline-flex; align-items: center; gap: 6px; color: var(--smt-text); font-size: 12px; }
+  .smt-file-ai-summary p { margin: 0; color: var(--smt-muted); font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
+  .smt-flashcards { display: grid; gap: 7px; }
+  .smt-flashcards-heading, .smt-flashcard-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .smt-flashcards-heading { color: var(--smt-text); font-size: 12px; }
+  .smt-flashcards-heading span, .smt-flashcard small { color: var(--smt-muted); font-size: 10px; }
+  .smt-flashcard { display: grid; gap: 7px; min-height: 85px; padding: 12px; border: 1px solid var(--smt-border); border-radius: 9px; background: var(--smt-bg); color: var(--smt-text); text-align: left; cursor: pointer; }
+  .smt-flashcard span { font-size: 13px; line-height: 1.5; }
+  .smt-flashcard-controls button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border: 0; border-radius: 6px; background: var(--smt-bg); color: var(--smt-primary); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+  .smt-file-ai-chat { display: grid; gap: 7px; border-top: 1px solid var(--smt-border); padding-top: 10px; }
+  .smt-file-ai-chat > strong { color: var(--smt-text); font-size: 12px; }
+  .smt-file-ai-messages { display: grid; gap: 5px; max-height: 190px; overflow: auto; color: var(--smt-muted); font-size: 11px; }
+  .smt-file-ai-message { margin: 0; padding: 7px 8px; border-radius: 7px; background: var(--smt-bg); color: var(--smt-text); line-height: 1.45; white-space: pre-wrap; }
+  .smt-file-ai-message.user { background: #eff6ff; }
+  .smt-file-ai-message small { display: block; margin-top: 4px; color: var(--smt-muted); }
+  .smt-file-ai-chat form { display: flex; gap: 6px; }
+  .smt-file-ai-chat input { flex: 1; min-width: 0; padding: 8px 9px; border: 1px solid var(--smt-border); border-radius: 7px; background: var(--smt-surface); color: var(--smt-text); font: inherit; font-size: 11px; }
+  .smt-file-ai-chat form button { display: grid; place-items: center; width: 34px; border: 0; border-radius: 7px; background: var(--smt-primary); color: white; cursor: pointer; }
+  .smt-file-ai-chat form button:disabled { opacity: .5; cursor: not-allowed; }
+  .smt-file-ai-error { margin: 0; color: #b91c1c; font-size: 11px; }
+  .smt-file-ai-pending { color: var(--smt-muted); font-size: 10px; }
+  html.dark-theme .smt-file-ai-toggle { border-color: #1e3a8a; background: #172554; color: #bfdbfe; }
+  html.dark-theme .smt-file-ai-message.user { background: #172554; }
 
   /* Loading & empty states */
   .smt-loading {

@@ -1,6 +1,6 @@
 const axios = require('axios');
 const { buildStudentContext } = require('../services/studentContext');
-const { askCourseQuestion } = require('../services/courseRagService');
+const { askCourseQuestion, askMaterialQuestion } = require('../services/courseRagService');
 
 const SYSTEM_PROMPT_BASE = `You are Somesha AI, the personal academic assistant for a logged-in student of SomeshaKakuma school.
 
@@ -253,6 +253,30 @@ exports.courseChat = async (req, res) => {
     return res.status(502).json({
       code: 'COURSE_AI_UNAVAILABLE',
       message: 'The course assistant is temporarily unavailable. Please try again later.',
+    });
+  }
+};
+
+exports.materialChat = async (req, res) => {
+  try {
+    const result = await askMaterialQuestion(
+      req.user,
+      req.params.materialId,
+      req.body?.message,
+      req.body?.history
+    );
+    return res.status(200).json(result);
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        code: error.code || 'MATERIAL_AI_ERROR',
+        message: error.message,
+      });
+    }
+    console.error('[MATERIAL AI ERROR]', { code: error.code, status: error.status, message: error.message });
+    return res.status(502).json({
+      code: 'MATERIAL_AI_UNAVAILABLE',
+      message: 'The file assistant is temporarily unavailable. Please try again later.',
     });
   }
 };
