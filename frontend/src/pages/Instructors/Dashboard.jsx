@@ -7,6 +7,8 @@ import {
   Upload, CheckSquare, UserCheck, AlertCircle, MessageCircle
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 import MaterialsTab from './MaterialsTab';                          // NEW (was: FileUploader import)
 import NotificationBell from '../../components/NotificationBell';    // NEW
 import InstructorAssignmentsTab from './InstructorAssignmentsTab';  // NEW
@@ -139,7 +141,7 @@ const fetchAssessmentRoster = async (classSubjectId, examId) => {
 export default function InstructorDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, toggleTheme] = useDashboardTheme();
 
   // NEW: Shared search text for student names and admission/student IDs.
   const [studentSearch, setStudentSearch] = useState('');
@@ -244,12 +246,6 @@ export default function InstructorDashboard() {
     return counts;
   }, {});
   const unmarkedCount = markStudents.filter((student) => !markRecords[student._id]).length;
-
-  // Dark mode
-  useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  }, [isDark]);
 
   // =========================================================
   // HANDLERS
@@ -497,11 +493,7 @@ export default function InstructorDashboard() {
       {/* SIDEBAR */}
       <aside className={`ins-sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="ins-brand">
-          <div className="ins-logo">S</div>
-          <div>
-            <h1>SomeshaKakuma</h1>
-            <p>Instructor Portal</p>
-          </div>
+          <BrandLogo label="Instructor Portal" />
           <button className="ins-close-btn" onClick={() => setIsSidebarOpen(false)}><X size={20} /></button>
         </div>
 
@@ -553,7 +545,7 @@ export default function InstructorDashboard() {
             )}
           </div>
           <div className="ins-topbar-right">
-            <button onClick={() => setIsDark(!isDark)} className="ins-icon-btn">
+            <button onClick={toggleTheme} className="ins-icon-btn">
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             <NotificationBell onNavigate={(link) => { setActiveTab(link); setSelectedExam(null); }} />

@@ -23,10 +23,11 @@ const respondError = (res, error, fallback, tag) => {
    Runs once per minute; safe for multi-instance deploys.
    ========================================================= */
 let schedulerStarted = false;
+let schedulerTimer;
 function startScheduler() {
   if (schedulerStarted) return;
   schedulerStarted = true;
-  setInterval(async () => {
+  schedulerTimer = setInterval(async () => {
     try {
       const now = new Date();
       await Announcement.updateMany(
@@ -41,8 +42,10 @@ function startScheduler() {
       console.error('[ANNOUNCEMENT SCHEDULER]', e.message);
     }
   }, 60 * 1000);
+  schedulerTimer.unref();
 }
-startScheduler();
+
+exports.startScheduler = startScheduler;
 
 /* =========================================================
    GET org-wide announcements (unchanged)

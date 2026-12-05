@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { secureFetch } from '../auth/authApi';
 import VerifiedDocumentCopy from '../components/VerifiedDocumentCopy';
+import BrandLogo from '../components/BrandLogo';
 
 const fetchDocumentVerification = async (code) => {
   const response = await secureFetch(`/api/document-verification/public/${encodeURIComponent(String(code || '').trim().toUpperCase())}`);
@@ -126,13 +127,7 @@ export default function LandingPage() {
       <header className="site-nav">
         <div className="nav-inner">
           <a href="#home" className="brand" aria-label="SomeshaKakuma home">
-            <span className="brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M3 9.2 12 4l9 5.2-9 5.2L3 9.2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-                <path d="M6.5 11.4v4.2c3.5 2.7 7.5 2.7 11 0v-4.2M21 9.4v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-              </svg>
-            </span>
-            <span className="brand-name">Somesha<span>Kakuma</span></span>
+            <BrandLogo />
           </a>
 
           <nav className="desktop-nav" aria-label="Primary navigation">
@@ -456,7 +451,7 @@ export default function LandingPage() {
         <div className="container">
           <div className="footer-grid">
             <div className="footer-brand-block">
-              <a href="#home" className="brand brand-footer"><span className="brand-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M3 9.2 12 4l9 5.2-9 5.2L3 9.2Z" stroke="currentColor" strokeWidth="1.8" /><path d="M6.5 11.4v4.2c3.5 2.7 7.5 2.7 11 0v-4.2M21 9.4v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></span><span className="brand-name">Somesha<span>Kakuma</span></span></a>
+              <a href="#home" className="brand brand-footer" aria-label="SomeshaKakuma home"><BrandLogo /></a>
               <p>Connecting learning, strengthening school management and helping education partners make informed decisions.</p>
             </div>
             <div className="footer-column"><h4>Explore</h4><a href="#about">Our inspiration</a><a href="#platform">The platform</a><a href="#pricing">Premium plans</a><a href="#donate">Donate</a></div>

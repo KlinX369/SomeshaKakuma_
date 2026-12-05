@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { secureFetch, BACKEND_URL } from './authApi';
+import BrandLogo from '../components/BrandLogo';
 
 /* =========================================================
    ICONS
@@ -39,24 +40,6 @@ const EyeIcon = ({ hidden }) =>
 /* =========================================================
    SOMESHAKAKUMA LOGO
    ========================================================= */
-const SomeshaLogo = () => (
-  <div className="auth-logo">
-    <svg
-      width="22"
-      height="22"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 9.2 12 4l9 5.2-9 5.2L3 9.2Z" />
-      <path d="M6.5 11.4v4.2c3.5 2.7 7.5 2.7 11 0v-4.2M21 9.4v6" />
-    </svg>
-  </div>
-);
-
 /* =========================================================
    GOOGLE ICON
    ========================================================= */
@@ -208,11 +191,7 @@ export default function Login() {
 
         <section className="auth-card">
           <div className="auth-content">
-            <SomeshaLogo />
-
-            <div className="brand-name">
-              Somesha<span>Kakuma</span>
-            </div>
+            <BrandLogo className="auth-brand" />
 
             <h1>Welcome back</h1>
 

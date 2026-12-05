@@ -22,6 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 
 // Roles that the System Admin is allowed to assign
 const MANAGEABLE_ROLES = [
@@ -80,7 +82,6 @@ async function json(r) {
 export default function SystemAdminDashboard() {
   const [user, setUser] = useState(null);
   const [users, setUsers] = useState([]);
-  const [stats, setStats] = useState(null);
   const [logs, setLogs] = useState([]);
 
   const [tab, setTab] = useState('overview');
@@ -95,7 +96,7 @@ export default function SystemAdminDashboard() {
 
   // Sidebar & Theme (built-in to replace external hooks for simplicity)
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [theme, setTheme] = useState('light');
+  const [isDark, toggleTheme] = useDashboardTheme();
 
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwords, setPasswords] = useState({
@@ -110,6 +111,7 @@ export default function SystemAdminDashboard() {
   const [schools, setSchools] = useState([]);
   const [networkStats, setNetworkStats] = useState(null);
   const [networkLoading, setNetworkLoading] = useState(false);
+  const [networkError, setNetworkError] = useState('');
   const [networkSearch, setNetworkSearch] = useState('');
   const [expandedOrgs, setExpandedOrgs] = useState({});
   const [createModal, setCreateModal] = useState(null);
@@ -117,37 +119,27 @@ export default function SystemAdminDashboard() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
-  const toggleTheme = () => {
-    const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
-    document.documentElement.classList.toggle('dark-theme', next === 'dark');
-  };
-
   const load = async (manual = false) => {
     if (manual) setRefreshing(true);
     setError('');
     try {
-      const [meRes, usersRes, statsRes, logsRes] = await Promise.all([
+      const [meRes, usersRes] = await Promise.all([
         secureFetch('/api/auth/me'),
         secureFetch('/api/auth/admin/users'),
-        secureFetch('/api/auth/admin/stats'),
-        secureFetch('/api/auth/admin/audit-logs?limit=100'),
       ]);
       
-      const [me, usersData, statsData, logsData] = await Promise.all([
+      const [me, usersData] = await Promise.all([
         json(meRes),
         json(usersRes),
-        json(statsRes),
-        json(logsRes),
       ]);
       
+      if (!meRes.ok) throw new Error(me.message || 'Unable to load your administrator account.');
       if (!usersRes.ok) throw new Error(usersData.message || 'Unable to load users.');
-      if (!statsRes.ok) throw new Error(statsData.message || 'Unable to load statistics.');
+      if (!Array.isArray(usersData.users)) throw new Error('The user service returned an invalid response.');
       
       setUser(me.user || null);
-      setUsers(Array.isArray(usersData.users) ? usersData.users : []);
-      setStats(statsData || null);
-      setLogs(Array.isArray(logsData.logs) ? logsData.logs : []);
+      setUsers(usersData.users);
+      setLogs([]);
     } catch (err) {
       setError(err.message || 'Unable to load administration data.');
     } finally {
@@ -159,6 +151,7 @@ export default function SystemAdminDashboard() {
   // ── NEW: dedicated networks loader (does not touch main load) ──
   const loadNetwork = async () => {
     setNetworkLoading(true);
+    setNetworkError('');
     try {
       const [oRes, sRes, nRes] = await Promise.all([
         secureFetch('/api/system-admin/organizations'),
@@ -166,12 +159,15 @@ export default function SystemAdminDashboard() {
         secureFetch('/api/system-admin/stats'),
       ]);
       const [o, s, n] = await Promise.all([json(oRes), json(sRes), json(nRes)]);
-      if (oRes.ok) setOrganizations(Array.isArray(o) ? o : []);
-      if (sRes.ok) setSchools(Array.isArray(s) ? s : []);
-      if (nRes.ok) setNetworkStats(n || null);
-    } catch {
-      // Ignore failures for optional data.
-      /* silent — networks tab is independent of main load */
+      if (!oRes.ok) throw new Error(o.message || 'Unable to load organizations.');
+      if (!sRes.ok) throw new Error(s.message || 'Unable to load institutions.');
+      if (!nRes.ok) throw new Error(n.message || 'Unable to load network statistics.');
+      if (!Array.isArray(o) || !Array.isArray(s)) throw new Error('The network service returned an invalid response.');
+      setOrganizations(o);
+      setSchools(s);
+      setNetworkStats(n);
+    } catch (networkLoadError) {
+      setNetworkError(networkLoadError.message || 'Unable to load network data.');
     } finally {
       setNetworkLoading(false);
     }
@@ -228,14 +224,15 @@ export default function SystemAdminDashboard() {
     );
   }, [schools, networkSearch]);
 
-  const adminStats = stats || {
-    total: users.length,
-    active: users.filter((x) => x.isActive).length,
-    verified: users.filter((x) => x.isVerified).length,
-    online: users.filter((x) => isOnline(x, now)).length,
-    totalTimeSeconds: users.reduce((s, x) => s + Number(x.totalTimeSeconds || 0), 0),
-    roles: {},
-  };
+  const adminStats = useMemo(() => users.reduce((summary, item) => {
+    summary.total += 1;
+    if (item.isActive) summary.active += 1;
+    if (item.isVerified) summary.verified += 1;
+    if (isOnline(item, now)) summary.online += 1;
+    summary.totalTimeSeconds += Number(item.totalTimeSeconds || 0);
+    summary.roles[item.role] = (summary.roles[item.role] || 0) + 1;
+    return summary;
+  }, { total: 0, active: 0, verified: 0, online: 0, totalTimeSeconds: 0, roles: {} }), [users, now]);
 
   const action = async (userId, url, options, ok = '') => {
     setBusy(userId);
@@ -363,11 +360,7 @@ export default function SystemAdminDashboard() {
         </button>
         <div>
           <div className="brand">
-            <div className="brand-mark">S</div>
-            <div>
-              <b>SomeshaKakuma</b>
-              <span>System Admin</span>
-            </div>
+            <BrandLogo label="System Admin" />
           </div>
           <nav>
             <button className={tab === 'overview' ? 'nav active' : 'nav'} onClick={() => handleNav('overview')}>
@@ -427,7 +420,7 @@ export default function SystemAdminDashboard() {
               <i /> {adminStats.online || 0} online
             </span>
             <button className="secondary theme-toggle-btn" onClick={toggleTheme} title="Toggle theme">
-              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+              {isDark ? <Sun size={15} /> : <Moon size={15} />}
             </button>
             <button
               className="secondary"
@@ -555,6 +548,7 @@ export default function SystemAdminDashboard() {
               </div>
 
               {networkLoading && <div className="empty">Loading networks…</div>}
+              {networkError && <div className="alert" role="alert">{networkError}</div>}
 
               {!networkLoading && networkTab === 'organizations' && (
                 <div className="org-list">

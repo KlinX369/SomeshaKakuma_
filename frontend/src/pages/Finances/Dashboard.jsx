@@ -8,6 +8,8 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell 
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 import FinanceWorkflows from './FinanceWorkflows';
 
 const DEFAULT_FINANCE_SETTINGS = {
@@ -96,7 +98,7 @@ const ReceiptModal = ({ tx, onClose }) => {
 export default function FinanceDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, toggleTheme] = useDashboardTheme();
   
   const [stats, setStats] = useState({ totalCollected: 0, totalExpenses: 0, netIncome: 0, outstanding: 0 });
   const [transactions, setTransactions] = useState([]);
@@ -115,11 +117,6 @@ export default function FinanceDashboard() {
   const user = (() => {
     try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch { return {}; }
   })();
-
-  useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  }, [isDark]);
 
   useEffect(() => {
     let active = true;
@@ -237,11 +234,7 @@ export default function FinanceDashboard() {
       {/* Sidebar */}
       <aside className={`fn-sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="fn-brand">
-          <div className="fn-logo">S</div>
-          <div>
-            <h1>SomeshaKakuma</h1>
-            <p>Finance Portal</p>
-          </div>
+          <BrandLogo label="Finance Portal" />
           <button className="fn-close-btn" onClick={() => setIsSidebarOpen(false)}><X size={20} /></button>
         </div>
 
@@ -281,7 +274,7 @@ export default function FinanceDashboard() {
             <h2 className="fn-page-title">{navItems.find(n => n.id === activeTab)?.label}</h2>
           </div>
           <div className="fn-topbar-right">
-            <button className="fn-icon-btn" onClick={() => setIsDark(!isDark)}>
+            <button className="fn-icon-btn" onClick={toggleTheme}>
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             <button className="fn-icon-btn"><Bell size={20} /></button>

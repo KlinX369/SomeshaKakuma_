@@ -11,6 +11,8 @@ import {
   ResponsiveContainer, Legend,
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 
 // =========================================================
 // SAFE API FETCHERS
@@ -111,7 +113,7 @@ const SectionHeader = ({ icon: Icon, title, subtitle, action }) => (
 export default function OrgAdminDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, toggleTheme] = useDashboardTheme();
 
   // Core data
   const [stats, setStats] = useState({ totalSchools: 0, totalStudents: 0, totalStaff: 0, revenue: 'KES 0' });
@@ -153,11 +155,6 @@ export default function OrgAdminDashboard() {
   const user = (() => {
     try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch { return {}; }
   })();
-
-  useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  }, [isDark]);
 
   const loadData = async () => {
     const [sData, schData] = await Promise.all([fetchNetworkStats(), fetchSchools()]);
@@ -411,11 +408,7 @@ export default function OrgAdminDashboard() {
       {/* SIDEBAR */}
       <aside className={`oa-sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="oa-brand">
-          <div className="oa-logo">S</div>
-          <div className="oa-brand-text">
-            <h1>SomeshaKakuma</h1>
-            <p>Organization Admin</p>
-          </div>
+          <BrandLogo label="Organization Admin" />
           <button className="oa-close-btn" onClick={() => setIsSidebarOpen(false)}><X size={20} /></button>
         </div>
 
@@ -458,7 +451,7 @@ export default function OrgAdminDashboard() {
             </div>
           </div>
           <div className="oa-topbar-right">
-            <button className="oa-icon-btn" onClick={() => setIsDark(!isDark)} title="Toggle theme">
+            <button className="oa-icon-btn" onClick={toggleTheme} title="Toggle theme">
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             <button className="oa-icon-btn" onClick={() => setPasswordModalOpen(true)} title="Change password">

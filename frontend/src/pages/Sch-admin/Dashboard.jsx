@@ -14,6 +14,8 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend,
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 import StudentCreateModal from './StudentCreateModal';
 import StudentProfile from '../Students/StudentProfile';
 import InstructorProfile from '../Instructors/InstructorProfile';
@@ -300,7 +302,7 @@ const PaperclipIcon = () => (
 export default function SchAdminDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, toggleTheme] = useDashboardTheme();
   const [analyticsClassId, setAnalyticsClassId] = useState('');
   const [analyticsStreamSelection, setAnalyticsStreamSelection] = useState('all');
   const [printSubjectId, setPrintSubjectId] = useState('');
@@ -427,11 +429,6 @@ export default function SchAdminDashboard() {
     const query = reportStudentSearch.trim().toLowerCase();
     return !query || `${student.name} ${student.studentId} ${student.email}`.toLowerCase().includes(query);
   });
-
-  useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  }, [isDark]);
 
   const loadData = async () => {
     const [sData, uData, subData, clsData, strData, clusData, deptData] = await Promise.all([
@@ -1062,8 +1059,7 @@ export default function SchAdminDashboard() {
 
       <aside className={`sa-sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="sa-brand">
-          <div className="sa-logo">S</div>
-          <div><h1>SomeshaKakuma</h1><p>School Admin</p></div>
+          <BrandLogo label="School Admin" />
           <button className="sa-close-btn" onClick={() => setIsSidebarOpen(false)}><X size={20} /></button>
         </div>
 
@@ -1092,7 +1088,7 @@ export default function SchAdminDashboard() {
             <h2 className="sa-page-title">{navItems.find(n => n.id === activeTab)?.label}</h2>
           </div>
           <div className="sa-topbar-right">
-            <button className="sa-icon-btn" onClick={() => setIsDark(!isDark)}>
+            <button className="sa-icon-btn" onClick={toggleTheme}>
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             <NotificationBell onNavigate={handleNotificationNavigate} />

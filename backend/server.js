@@ -19,6 +19,7 @@ const { rateLimit } = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const instructorMaterialsController = require('./controllers/instructorMaterialsController');
+const announcementController = require('./controllers/schAdminAnnouncementsController');
 const { protect } = require('./middleware/authMiddleware');
 
 const authRoutes = require('./routes/authRoutes');
@@ -470,6 +471,7 @@ async function connectDB() {
 
 async function startServer() {
   await connectDB();
+  announcementController.startScheduler();
   logStartupDiagnostics();
   httpServer.listen(PORT, () => {
     console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);

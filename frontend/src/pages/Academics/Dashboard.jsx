@@ -9,6 +9,8 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell 
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 
 // =========================================================
 // SAFE API FETCHERS
@@ -48,7 +50,7 @@ const fetchGradingScale = async () => {
 export default function AcademicDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, toggleTheme] = useDashboardTheme();
   
   // Data State
   const [stats, setStats] = useState({ totalExams: 0, totalStudents: 0, averageScore: 0, grades: [] });
@@ -70,11 +72,6 @@ export default function AcademicDashboard() {
   const user = (() => {
     try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch { return {}; }
   })();
-
-  useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  }, [isDark]);
 
   const loadData = async () => {
     const [sData, eData, cData, scData] = await Promise.all([
@@ -203,11 +200,7 @@ export default function AcademicDashboard() {
       {/* Sidebar */}
       <aside className={`ac-sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="ac-brand">
-          <div className="ac-logo">S</div>
-          <div>
-            <h1>SomeshaKakuma</h1>
-            <p>Academic Portal</p>
-          </div>
+          <BrandLogo label="Academic Portal" />
           <button className="ac-close-btn" onClick={() => setIsSidebarOpen(false)}><X size={20} /></button>
         </div>
 
@@ -247,7 +240,7 @@ export default function AcademicDashboard() {
             <h2 className="ac-page-title">{navItems.find(n => n.id === activeTab)?.label}</h2>
           </div>
           <div className="ac-topbar-right">
-            <button className="ac-icon-btn" onClick={() => setIsDark(!isDark)}>
+            <button className="ac-icon-btn" onClick={toggleTheme}>
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             <button className="ac-icon-btn"><Bell size={20} /></button>

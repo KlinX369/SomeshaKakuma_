@@ -3,11 +3,12 @@ import {
   Activity, Archive, ArrowDownLeft, ArrowUpRight, Bell, BookOpen,
   BookOpenCheck, CalendarDays, Check, ChevronDown,
   ChevronRight, CircleAlert, Clock3, Filter,
-  Gauge, Library, Mail, Menu, MoreHorizontal, Plus, Search, Settings,
+  Gauge, Mail, Menu, MoreHorizontal, Plus, Search, Settings,
   ShieldCheck, Sparkles, Users, X, Bookmark,
   ChartNoAxesCombined, Headphones, RefreshCw, Clock,
   BookPlus, UserPlus, ClipboardList, RotateCcw, PanelLeftClose
 } from "lucide-react";
+import BrandLogo from "../../components/BrandLogo";
 
 /*
  * SomeshaKakuma — Librarian Dashboard
@@ -358,9 +359,7 @@ export default function Dashboard({
       <style>{styles}</style>
       <aside className={`sk-sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="sk-brand">
-          <div className="sk-brand-mark"><Library size={17} /></div>
-          <span>SomeshaKakuma</span>
-          <ChevronDown size={13} className="sk-brand-chevron" />
+          <BrandLogo compact label="Library" />
           <button className="sk-sidebar-collapse" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
             <PanelLeftClose size={15} />
           </button>
@@ -764,7 +763,7 @@ const styles = `
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
 .sk-dashboard{--bg:#080909;--panel:#0d0f10;--panel2:#111416;--line:#202426;--muted:#777f83;--text:#f0f2f2;--blue:#a8d8ff;min-height:100vh;background:#1b1d20;color:var(--text);font-family:'DM Sans',Inter,system-ui,sans-serif;font-size:12px;display:flex;padding:20px;box-sizing:border-box;gap:0}
 .sk-dashboard *{box-sizing:border-box}.sk-dashboard button,.sk-dashboard input{font:inherit}.sk-dashboard button{color:inherit;cursor:pointer}.sk-sidebar{width:132px;flex:0 0 132px;background:#090b0c;border:1px solid #1d2224;border-radius:13px 0 0 13px;padding:13px 9px 10px;display:flex;flex-direction:column;min-height:calc(100vh - 40px);position:relative;z-index:5}
-.sk-brand{height:27px;display:flex;align-items:center;gap:6px;font-size:9px;font-weight:700;white-space:nowrap;letter-spacing:-.2px}.sk-brand-mark{width:14px;height:14px;border-radius:4px;background:#c3e3ff;color:#111a20;display:grid;place-items:center}.sk-brand-mark svg{width:10px}.sk-brand-chevron{color:#777}.sk-sidebar-collapse{display:none;margin-left:auto;border:0;background:none}
+.sk-brand{height:auto;min-height:47px;display:flex;align-items:flex-start;gap:6px;font-size:9px;font-weight:700;white-space:nowrap;letter-spacing:-.2px}.sk-brand-mark{width:14px;height:14px;border-radius:4px;background:#c3e3ff;color:#111a20;display:grid;place-items:center}.sk-brand-mark svg{width:10px}.sk-brand-chevron{color:#777}.sk-sidebar-collapse{display:none;margin-left:auto;border:0;background:none}
 .sk-sidebar-search{height:23px;border:1px solid #1e2426;border-radius:5px;margin:12px 0 17px;display:flex;align-items:center;padding:0 5px;gap:4px;color:#596166}.sk-sidebar-search input{min-width:0;width:100%;border:0;outline:0;background:transparent;color:#ddd;font-size:8px}.sk-sidebar-search kbd{font-size:7px;color:#666;border:1px solid #303638;border-radius:3px;padding:1px 3px;white-space:nowrap}
 .sk-nav-group{margin-bottom:16px}.sk-nav-label{font-size:7px;color:#555e62;margin:0 0 7px 2px}.sk-nav-item{width:100%;height:23px;display:flex;align-items:center;gap:7px;padding:0 7px;border:0;border-radius:5px;background:transparent;color:#81898d;text-align:left;font-size:8px;margin:2px 0;transition:.18s}.sk-nav-item:hover{background:#151a1c;color:#e7ecee}.sk-nav-item.active{background:#171c1e;color:#f2f5f6;box-shadow:inset 0 0 0 1px #262d30}.sk-nav-item.active svg{color:#d8eaff}.sk-capacity-card{margin-top:auto;background:#101416;border:1px solid #242b2e;border-radius:8px;padding:9px 7px 8px}.sk-capacity-title{font-size:7px;font-weight:700;display:flex;align-items:center;gap:5px}.sk-capacity-title svg{color:#b5e0ff}.sk-capacity-sub{font-size:6px;color:#727b80;margin:4px 0 10px}.sk-capacity-numbers{display:flex;align-items:baseline;gap:3px;white-space:nowrap}.sk-capacity-numbers strong{font-size:9px}.sk-capacity-numbers span{font-size:6px;color:#7e878b}.sk-capacity-numbers b{font-size:7px;margin-left:auto}.sk-progress{height:4px;border-radius:5px;background:#283035;margin:6px 0 9px;overflow:hidden}.sk-progress span{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#a6d9ff,#e3f3ff)}.sk-capacity-card>button{width:100%;height:22px;border:1px solid #687d8d;border-radius:5px;background:linear-gradient(#8199a9,#526a7b);color:white;font-size:7px;font-weight:600}.sk-sidebar-bottom{margin-top:17px}.sk-sidebar-bottom .sk-nav-label{margin-bottom:4px}
 .sk-main{flex:1;min-width:0;background:var(--bg);border:1px solid #1e2325;border-left:0;border-radius:0 13px 13px 0;padding:0 10px 11px;overflow:hidden}.sk-topbar{height:48px;border-bottom:1px solid #1d2224;display:flex;align-items:center;justify-content:space-between;padding:0 2px}.sk-breadcrumb{display:flex;align-items:center;gap:8px;color:#778084;font-size:8px}.sk-breadcrumb-slash{color:#3e4649}.sk-breadcrumb strong{color:#e1e5e6;font-weight:500;display:flex;align-items:center;gap:5px}.sk-breadcrumb strong svg{color:#d7eaff}.sk-top-actions{display:flex;align-items:center;gap:8px}.sk-icon-button{width:23px;height:23px;border-radius:6px;border:1px solid #242a2c;background:#111516;display:grid;place-items:center;color:#b6bec1;position:relative}.sk-icon-button:hover,.sk-more-button:hover{background:#202729;color:#fff}.sk-notification-button i{position:absolute;width:4px;height:4px;border-radius:50%;background:#a8d8ff;right:4px;top:4px}.sk-quick-add{height:23px;padding:0 9px;border:1px solid #343b3e;border-radius:6px;background:#171b1d;display:flex;align-items:center;gap:5px;font-size:8px;font-weight:600}.sk-quick-add:hover{border-color:#91b9d5;background:#1d2529}.sk-welcome-row{display:flex;align-items:center;justify-content:space-between;padding:13px 2px 11px}.sk-welcome-row h1{font-size:13px;letter-spacing:-.35px;margin:0;font-weight:600}.sk-mobile-subtitle{display:none}.sk-welcome-actions{display:flex;gap:7px}.sk-date-button,.sk-view-activity{height:22px;border-radius:5px;border:1px solid #252c2f;background:#121617;padding:0 8px;display:flex;align-items:center;gap:5px;color:#b6bec2;font-size:8px}.sk-view-activity{background:#d4eaff;color:#16212a;border-color:#d4eaff;font-weight:600}.sk-view-activity:hover{background:#fff}

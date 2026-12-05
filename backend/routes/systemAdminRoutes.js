@@ -1,20 +1,14 @@
 const express = require('express');
 const router = express.Router();
-const schAdminController = require('../controllers/schAdminController');
+const systemAdminController = require('../controllers/systemAdminDashboardController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
-// Only School Admins (and System Admins for testing) can access these
-router.use(protect, authorize('sch-admin', 'system-admin'));
+router.use(protect, authorize('system-admin'));
 
-router.get('/stats', schAdminController.getDashboardStats);
-router.get('/users', schAdminController.getSchoolUsers);
-router.post('/users', schAdminController.createUser);
-router.patch('/users/:id/role', schAdminController.updateUserRole);
-router.patch('/users/:id/status', schAdminController.toggleUserStatus);
-router.delete('/users/:id', schAdminController.deleteUser);
-
-// NEW: Student enrollment
-router.post('/students', schAdminController.createStudent);
-router.post('/students/:id/reset-password', schAdminController.resetStudentPassword);
+router.get('/stats', systemAdminController.getDashboardStats);
+router.get('/organizations', systemAdminController.getOrganizations);
+router.post('/organizations', systemAdminController.createOrganization);
+router.get('/schools', systemAdminController.getSchools);
+router.post('/schools', systemAdminController.createSchool);
 
 module.exports = router;

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { 
   BookOpen, Bot, CalendarDays, CheckCircle2, Clock3, CreditCard, 
-  FileText, FlaskConical, KeyRound, LogOut, Menu, Moon, MessageCircle,
+  FileText, FlaskConical, KeyRound, Library, LogOut, Menu, Moon, MessageCircle,
   RefreshCw, ShieldCheck, Sun, UserRound, X,
   AlertCircle, Megaphone
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
+import useDashboardTheme from '../../hooks/useDashboardTheme';
 import FileUploader from '../../components/FileUploader';
 import NotificationBell from '../../components/NotificationBell';
 import StudentProfile from './StudentProfile';
@@ -18,6 +20,7 @@ import FeesTab from '../../payments/FeesTab';
 import Announcement from './Announcement';
 import CommunicationsWorkspace from '../../components/CommunicationsWorkspace';
 import CourseAssistantTab from './CourseAssistantTab';
+import StudentLibraryTab from './StudentLibraryTab';
 
 const dateText = (value) => value ? new Date(value).toLocaleString() : 'Never';
 const durationText = (seconds) => { 
@@ -40,7 +43,7 @@ export default function StudentDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, toggleTheme] = useDashboardTheme();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -78,11 +81,6 @@ export default function StudentDashboard() {
     const timer = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(timer);
   }, []);
-
-  useEffect(() => {
-    if (isDark) document.documentElement.classList.add('dark-theme');
-    else document.documentElement.classList.remove('dark-theme');
-  }, [isDark]);
 
   const loadGrades = async () => {
     try {
@@ -264,12 +262,12 @@ export default function StudentDashboard() {
         </button>
         <div>
           <div className="dash-brand">
-            <div className="dash-mark">S</div>
-            <div><b>SomeshaKakuma</b><span>Student Portal</span></div>
+            <BrandLogo label="Student Portal" />
           </div>
           <nav>
             <Nav active={tab === 'overview'} onClick={() => handleNav('overview')} icon={<CheckCircle2 size={17}/>} text="Overview"/>
             <Nav active={tab === 'learning'} onClick={() => handleNav('learning')} icon={<BookOpen size={17}/>} text="My Learning"/>
+            <Nav active={tab === 'library'} onClick={() => handleNav('library')} icon={<Library size={17}/>} text="Library"/>
             <Nav active={tab === 'announcements'} onClick={() => handleNav('announcements')} icon={<Megaphone size={17}/>} text="Announcements"/>
             <Nav active={tab === 'communications'} onClick={() => handleNav('communications')} icon={<MessageCircle size={17}/>} text="Discussions & Messages"/>
             <Nav active={tab === 'grades'} onClick={() => handleNav('grades')} icon={<FileText size={17}/>} text="Grades"/>
@@ -304,6 +302,7 @@ export default function StudentDashboard() {
               <h1>
                 {tab === 'overview' ? `Good to see you, ${first}`
                  : tab === 'learning' ? 'My Learning'
+                 : tab === 'library' ? 'Library'
                  : tab === 'announcements' ? 'Announcements'
                  : tab === 'communications' ? 'Discussions & Messages'
                  : tab === 'grades' ? 'Grades & Results'
@@ -323,7 +322,7 @@ export default function StudentDashboard() {
           <div className="dash-actions">
             <span className="secure-badge">● Secure session</span>
             <NotificationBell onNavigate={(link) => handleNav(link)} />
-            <button className="secondary theme-toggle-btn" onClick={() => setIsDark(!isDark)} title="Toggle theme">
+            <button className="secondary theme-toggle-btn" onClick={toggleTheme} title="Toggle theme">
               {!isDark ? <Moon size={15} /> : <Sun size={15} />}
             </button>
             <button className="secondary" onClick={() => { setRefreshing(true); load(); }} disabled={refreshing}>
@@ -385,6 +384,12 @@ export default function StudentDashboard() {
               onOpenMaterials={() => handleNav('content')}
               onOpenAssignments={() => handleNav('assignments')}
             />
+          </Panel>
+        )}
+
+        {tab === 'library' && (
+          <Panel title="Library" subtitle="Browse books, request a physical copy, and access digital reading.">
+            <StudentLibraryTab />
           </Panel>
         )}
 
