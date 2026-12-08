@@ -13,12 +13,13 @@ const paymentSchema = new mongoose.Schema({
 
   status: {
     type: String,
-    enum: ['pending', 'success', 'failed', 'cancelled'],
+    enum: ['pending', 'success', 'failed', 'cancelled', 'review'],
     default: 'pending',
     index: true,
   },
   resultCode: { type: String, default: '' },
   resultDesc: { type: String, default: '' },
+  callbackTokenHash: { type: String, default: undefined, select: false },
 
   paidAt: { type: Date, default: null },
   rawCallback: { type: mongoose.Schema.Types.Mixed, default: null },

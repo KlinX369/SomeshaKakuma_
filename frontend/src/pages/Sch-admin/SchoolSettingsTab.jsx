@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, CalendarDays, CheckCircle2, LoaderCircle, Save, ShieldCheck } from 'lucide-react';
+import { Building2, CalendarDays, CheckCircle2, LoaderCircle, Save, ShieldCheck, Upload } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
 const EMPTY_SCHOOL = {
@@ -24,6 +24,7 @@ export default function SchoolSettingsTab() {
   const [school, setSchool] = useState(EMPTY_SCHOOL);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -50,6 +51,31 @@ export default function SchoolSettingsTab() {
     ...current,
     settings: { ...current.settings, [field]: value },
   }));
+
+  const uploadLogo = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    setError('');
+    setNotice('');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const response = await secureFetch('/api/sch-admin/settings/logo', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Unable to upload the school logo.');
+      setSchool((current) => ({ ...current, logo: data.logo }));
+      setNotice('School logo uploaded and saved.');
+    } catch (uploadError) {
+      setError(uploadError.message || 'Unable to upload the school logo.');
+    } finally {
+      setUploadingLogo(false);
+      event.target.value = '';
+    }
+  };
 
   const save = async (event) => {
     event.preventDefault();
@@ -107,7 +133,18 @@ export default function SchoolSettingsTab() {
               <label className="ss-wide">Address<textarea value={school.address} onChange={(event) => updateSchool('address', event.target.value)} maxLength={500} rows={2} /></label>
               <label>Contact phone<input value={school.phone} onChange={(event) => updateSchool('phone', event.target.value)} maxLength={40} inputMode="tel" placeholder="+254…" /></label>
               <label>Student email domain<input value={school.emailDomain} onChange={(event) => updateSchool('emailDomain', event.target.value)} maxLength={120} placeholder="school.example" /><small>Used when generating student email addresses.</small></label>
-              <label className="ss-wide">School logo URL<input type="url" value={school.logo} onChange={(event) => updateSchool('logo', event.target.value)} maxLength={2048} placeholder="https://…" /><small>Use a trusted HTTPS image URL.</small></label>
+              <div className="ss-wide ss-logo-field">
+                <label htmlFor="school-logo-url">School logo URL</label>
+                <input id="school-logo-url" type="url" value={school.logo} onChange={(event) => updateSchool('logo', event.target.value)} maxLength={2048} placeholder="https://…" />
+                <small>Use a trusted HTTPS image URL, or upload a PNG, JPEG, or WebP image up to 2 MB.</small>
+                <div className="ss-logo-actions">
+                  {school.logo && <img src={school.logo} alt={`${school.name || 'School'} logo preview`} />}
+                  <label className="ss-upload">
+                    <Upload size={15} />{uploadingLogo ? 'Uploading…' : school.logo ? 'Replace logo' : 'Upload logo'}
+                    <input type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" onChange={uploadLogo} disabled={uploadingLogo} />
+                  </label>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -153,6 +190,11 @@ const styles = `
   .ss-fields textarea { resize: vertical; }
   .ss-fields input:read-only { color: #7b879a; background: #f3f5f8; cursor: not-allowed; }
   .ss-fields small { color: var(--ss-muted); font-size: 10px; font-weight: 450; line-height: 1.4; }
+  .ss-logo-field { display: grid; align-content: start; gap: 6px; color: #4b5a72; font-size: 11px; font-weight: 750; }
+  .ss-logo-actions { display: flex; align-items: center; gap: 12px; }
+  .ss-logo-actions img { width: 58px; height: 58px; object-fit: contain; border: 1px solid var(--ss-line); border-radius: 10px; background: #fff; }
+  .ss-upload { display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px; border: 1px solid #dfe5ee; border-radius: 9px; color: #315dca; cursor: pointer; }
+  .ss-upload input { display: none; }
   .ss-wide { grid-column: 1 / -1; }
   .ss-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .ss-actions > span { color: var(--ss-muted); font-size: 10px; }
@@ -166,6 +208,7 @@ const styles = `
   html.dark-theme .ss-secure { color: #cbd5e1; }
   html.dark-theme .ss-card > header > span { background: #1e3158; color: #bfceff; }
   html.dark-theme .ss-fields label { color: #cbd5e1; }
+  html.dark-theme .ss-logo-field { color: #cbd5e1; }
   html.dark-theme .ss-fields input, html.dark-theme .ss-fields select, html.dark-theme .ss-fields textarea { border-color: #475569; background: #111827; color: #e2e8f0; }
   html.dark-theme .ss-fields input:read-only { background: #1e293b; }
   @media (max-width: 650px) {

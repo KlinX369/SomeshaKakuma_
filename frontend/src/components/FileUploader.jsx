@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Upload, X, Loader2, FileText } from 'lucide-react';
 import { secureFetch } from '../auth/authApi'; // Note: goes up one level to src/auth
 
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+
 export default function FileUploader({ context, onUploadSuccess, label = "Upload File" }) {
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -9,7 +11,14 @@ export default function FileUploader({ context, onUploadSuccess, label = "Upload
 
   const handleFileChange = (e) => {
     if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
+      const selectedFile = e.target.files[0];
+      if (selectedFile.size > MAX_FILE_SIZE_BYTES) {
+        setFile(null);
+        setError('Choose a file that is 5 MB or smaller.');
+        e.target.value = '';
+        return;
+      }
+      setFile(selectedFile);
       setError('');
     }
   };
@@ -20,11 +29,12 @@ export default function FileUploader({ context, onUploadSuccess, label = "Upload
     setError('');
 
     const formData = new FormData();
-    formData.append('file', file);
     formData.append('context', context);
+    formData.append('file', file);
 
     try {
-      const res = await secureFetch('/api/uploads', {
+      const uploadContext = encodeURIComponent(context || '');
+      const res = await secureFetch(`/api/upload?context=${uploadContext}`, {
         method: 'POST',
         body: formData, // secureFetch handles the headers now
       });

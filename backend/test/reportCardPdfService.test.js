@@ -8,7 +8,7 @@ process.env.DOCUMENT_SIGNING_SECRET = 'test-document-signing-secret-for-unit-tes
 const { HASH_PATTERN, generateVerificationCode } = require('../services/documentVerificationService');
 const { createReportCardPdf } = require('../services/reportCardPdfService');
 
-test('verification codes carry a stable school marker and a unique random suffix', () => {
+test('verification codes are unique, URL-safe, and exactly eight characters', () => {
   const first = generateVerificationCode('school-alpha');
   const second = generateVerificationCode('school-alpha');
   const otherSchool = generateVerificationCode('school-beta');
@@ -16,12 +16,14 @@ test('verification codes carry a stable school marker and a unique random suffix
   assert.match(first, HASH_PATTERN);
   assert.match(second, HASH_PATTERN);
   assert.notEqual(first, second);
-  assert.notEqual(first.split('-')[1], otherSchool.split('-')[1]);
-  assert.match('SK-0123456789ABCDEF0123456789ABCDEF', HASH_PATTERN);
+  assert.match(otherSchool, HASH_PATTERN);
+  assert.equal(first.length, 8);
+  assert.equal(second.length, 8);
+  assert.doesNotMatch('SK-0123456789ABCDEF0123456789ABCDEF', HASH_PATTERN);
 });
 
 test('report card output is a readable, multi-page PDF with its verification code', async () => {
-  const verificationCode = 'SK-ABCDEF012345-0123456789ABCDEF0123456789ABCDEF';
+  const verificationCode = 'ABCD2345';
   const report = {
     student: {
       name: 'Jordan Student',

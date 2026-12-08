@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   User, Mail, Phone, Calendar, MapPin, Users,
-  ShieldCheck, AlertCircle, Heart, School as SchoolIcon,
+  ShieldCheck, AlertCircle, Heart, School as SchoolIcon, Clock3,
   IdCard, RefreshCw, GraduationCap, BookOpen, ArrowLeft, X,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
@@ -13,6 +13,13 @@ const formatDate = (v) => {
       year: 'numeric', month: 'long', day: 'numeric',
     });
   } catch { return '—'; }
+};
+
+const formatDuration = (seconds) => {
+  const total = Math.max(0, Math.floor(Number(seconds || 0)));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 };
 
 const initials = (name) =>
@@ -189,6 +196,15 @@ export default function StudentProfile({ studentId, user: fallbackUser, onBack, 
             <SpRow label="Phone" value={profile.guardianPhone || '—'} icon={<Phone size={13} />} />
             <SpRow label="Email" value={profile.guardianEmail || 'Not set'} icon={<Mail size={13} />} muted={!profile.guardianEmail} />
           </SpSection>
+
+          {isAdminView && (
+            <SpSection title="Platform Activity" icon={<Clock3 size={15} />}>
+              <SpRow label="Total time spent" value={formatDuration(profile.totalTimeSeconds)} />
+              <SpRow label="Last visit" value={formatDate(profile.lastVisitAt)} />
+              <SpRow label="Last active" value={formatDate(profile.lastSeenAt)} />
+              <SpRow label="Login count" value={Number(profile.loginCount || 0).toLocaleString()} />
+            </SpSection>
+          )}
 
           {(profile.medicalCondition || profile.medicalRecommendation) && (
             <SpSection title="Medical / Special Needs" icon={<Heart size={15} />} accent="warn">

@@ -1,6 +1,8 @@
+const mongoose = require('mongoose');
 const { Book, Borrowing, Reservation, ReadingClub } = require('../models/Library');
 const Staff = require('../models/Schema');
 const Transaction = require('../models/Transaction');
+const { notify } = require('./notificationController');
 
 const getSchoolId = (req) => req.user.schoolId;
 const FINE_PER_DAY = 10; // KES 10 per day
@@ -412,41 +414,118 @@ exports.listBorrowings = async (req, res) => {
 
 // 16. Fulfil reservation → borrow
 exports.fulfilReservation = async (req, res) => {
+  const durationDays = Number(req.body?.durationDays ?? 14);
+  if (!Number.isSafeInteger(durationDays) || durationDays < 1 || durationDays > 90) {
+    return res.status(400).json({ message: 'Loan duration must be from 1 to 90 days.' });
+  }
+
+  let session;
+  let borrowing;
+  let reservation;
+  try {
+    session = await mongoose.startSession();
+    const schoolId = getSchoolId(req);
+    await session.withTransaction(async () => {
+      reservation = await Reservation.findOne({
+        _id: req.params.id,
+        schoolId,
+        status: 'Pending',
+      }).session(session);
+      if (!reservation) {
+        const error = new Error('Pending reservation not found.');
+        error.statusCode = 404;
+        throw error;
+      }
+
+      const book = await Book.findOneAndUpdate(
+        { _id: reservation.bookId, schoolId, isActive: { $ne: false }, availableCopies: { $gte: 1 } },
+        { $inc: { availableCopies: -1 } },
+        { new: true, session }
+      );
+      if (!book) {
+        const error = new Error('No copies of this book are currently available.');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const dueDate = new Date();
+      dueDate.setDate(dueDate.getDate() + durationDays);
+      [borrowing] = await Borrowing.create([{
+        schoolId,
+        bookId: reservation.bookId,
+        userId: reservation.userId,
+        dueDate,
+        status: 'Borrowed',
+        issuedBy: req.user._id,
+      }], { session });
+
+      reservation.status = 'Fulfilled';
+      reservation.fulfilledAt = new Date();
+      reservation.fulfilledBorrowingId = borrowing._id;
+      reservation.decisionBy = req.user._id;
+      reservation.decidedAt = new Date();
+      reservation.decisionNote = 'Approved. Please collect your book from the library.';
+      await reservation.save({ session });
+    });
+    await notify({
+      schoolId: reservation.schoolId,
+      recipientIds: [reservation.userId],
+      recipientRole: 'student',
+      type: 'library_request_decision',
+      title: 'Book request approved',
+      message: reservation.decisionNote,
+      relatedId: reservation._id,
+      link: '/student/dashboard',
+    });
+    return res.status(200).json({ message: 'Reservation approved and book issued.', borrowing });
+  } catch (error) {
+    if (!error.statusCode) console.error('[LIBRARY RESERVATION APPROVAL ERROR]', error);
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode ? error.message : 'Failed to approve the reservation.',
+    });
+  } finally {
+    if (session) await session.endSession();
+  }
+};
+
+exports.declineReservation = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
-    const { durationDays } = req.body;
-    const reservation = await Reservation.findOne({ _id: req.params.id, schoolId, status: 'Pending' });
-    if (!reservation) return res.status(404).json({ message: 'Reservation not found or already processed.' });
-
-    const book = await Book.findOne({ _id: reservation.bookId, schoolId });
-    if (!book || book.availableCopies < 1) {
-      return res.status(400).json({ message: 'Book is not available right now.' });
+    const suppliedReason = req.body?.reason;
+    if (suppliedReason !== undefined && typeof suppliedReason !== 'string') {
+      return res.status(400).json({ message: 'Decline reason must be text.' });
     }
+    const reason = String(suppliedReason || '').trim().slice(0, 500);
+    const reservation = await Reservation.findOneAndUpdate(
+      { _id: req.params.id, schoolId, status: 'Pending' },
+      {
+        $set: {
+          status: 'Declined',
+          decisionBy: req.user._id,
+          decidedAt: new Date(),
+          decisionNote: reason || 'Your request was declined by the school library.',
+        },
+      },
+      { new: true, runValidators: true }
+    ).populate('bookId', 'title');
+    if (!reservation) return res.status(404).json({ message: 'Pending reservation not found.' });
 
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + (Number(durationDays) || 14));
-
-    const borrowing = new Borrowing({
-      schoolId,
-      bookId: reservation.bookId,
-      userId: reservation.userId,
-      dueDate,
-      status: 'Borrowed',
-      issuedBy: req.user._id,
+    await notify({
+      schoolId: reservation.schoolId,
+      recipientIds: [reservation.userId],
+      recipientRole: 'student',
+      type: 'library_request_decision',
+      title: `Book request declined: ${reservation.bookId?.title || 'library book'}`,
+      message: reservation.decisionNote,
+      relatedId: reservation._id,
+      link: '/student/dashboard',
     });
-    await borrowing.save();
-
-    book.availableCopies -= 1;
-    await book.save();
-
-    reservation.status = 'Fulfilled';
-    reservation.fulfilledAt = new Date();
-    reservation.fulfilledBorrowingId = borrowing._id;
-    await reservation.save();
-
-    res.status(200).json({ message: 'Reservation fulfilled.', borrowing });
+    return res.status(200).json({ message: 'Reservation declined and the student was notified.', reservation });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fulfil reservation.' });
+    if (!error.statusCode) console.error('[LIBRARY RESERVATION DECLINE ERROR]', error);
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode ? error.message : 'Failed to decline the reservation.',
+    });
   }
 };
 
@@ -534,7 +613,7 @@ exports.listReservations = async (req, res) => {
     const schoolId = getSchoolId(req);
     const { status } = req.query;
     const query = { schoolId };
-    if (status && ['Pending', 'Fulfilled', 'Cancelled', 'Expired'].includes(status)) query.status = status;
+    if (status && ['Pending', 'Fulfilled', 'Declined', 'Cancelled', 'Expired'].includes(status)) query.status = status;
     else query.status = 'Pending';
     const rows = await Reservation.find(query)
       .populate('bookId', 'title author')

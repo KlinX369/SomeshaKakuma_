@@ -8,5 +8,6 @@ router.use(protect, authorize('student'));
 router.get('/materials', c.listPublishedContent);
 router.get('/assignments/:id', c.getAssignment);
 router.post('/assignments/:id/submit', c.submitAssignment);
+router.post('/progress', c.updateLearningProgress);
 
 module.exports = router;

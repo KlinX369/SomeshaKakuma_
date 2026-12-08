@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { BACKEND_URL } from "../../auth/authApi";
 import {
   Activity, Archive, ArrowDownLeft, ArrowUpRight, Bell, BookOpen,
   BookOpenCheck, CalendarDays, Check, ChevronDown,
@@ -28,15 +29,12 @@ import BrandLogo from "../../components/BrandLogo";
  * POST /api/librarian/quick-add      { type, ...formValues }
  * PATCH /api/librarian/borrowings/:id { status }
  *
- * You can override the API root with VITE_API_URL or REACT_APP_API_URL.
+ * API requests use the shared backend URL configured by VITE_BACKEND_URL.
  * Optional props:
  *   apiBase, onNavigate(page), onAction(action, payload), userName
  */
 
-const API_BASE =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
-  globalThis.process?.env?.REACT_APP_API_URL ||
-  "";
+const API_BASE = BACKEND_URL;
 
 const RANGE_OPTIONS = [
   { label: "Last 7 Days", value: "7d" },

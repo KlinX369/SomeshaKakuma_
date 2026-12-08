@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   User, Mail, Users as UsersIcon, ShieldCheck, AlertCircle,
-  RefreshCw, ArrowLeft, X, BookOpen, GraduationCap, Building2, CheckCircle2,
+  RefreshCw, ArrowLeft, X, BookOpen, GraduationCap, Building2, CheckCircle2, Clock3,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -12,6 +12,13 @@ const formatDate = (v) => {
       year: 'numeric', month: 'long', day: 'numeric',
     });
   } catch { return '—'; }
+};
+
+const formatDuration = (seconds) => {
+  const total = Math.max(0, Math.floor(Number(seconds || 0)));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 };
 
 const initials = (name) =>
@@ -130,6 +137,13 @@ export default function InstructorProfile({ instructorId, onBack, onClose }) {
               <IpRow label="Role" value={profile.role} />
               <IpRow label="Department" value={profile.department || '—'} />
               <IpRow label="Joined" value={formatDate(profile.createdAt)} />
+            </IpSection>
+
+            <IpSection title="Platform Activity" icon={<Clock3 size={15} />}>
+              <IpRow label="Total time spent" value={formatDuration(profile.totalTimeSeconds)} />
+              <IpRow label="Last visit" value={formatDate(profile.lastVisitAt)} />
+              <IpRow label="Last active" value={formatDate(profile.lastSeenAt)} />
+              <IpRow label="Login count" value={Number(profile.loginCount || 0).toLocaleString()} />
             </IpSection>
 
             <IpSection title="Class Teacher" icon={<UsersIcon size={15} />}>

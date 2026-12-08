@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { secureFetch } from './auth/authApi';
+import SessionTimeoutSettings from './components/SessionTimeoutSettings';
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 60 * 1000;
 const ACTIVITY_STORAGE_KEY = 'someshakakuma_last_activity';
+const ALLOWED_IDLE_TIMEOUTS = [10, 15, 30];
+
+const getIdleTimeoutMs = () => {
+  try {
+    const user = JSON.parse(localStorage.getItem('user_data') || '{}');
+    const minutes = Number(user.sessionIdleTimeoutMinutes);
+    return (ALLOWED_IDLE_TIMEOUTS.includes(minutes) ? minutes : 30) * 60 * 1000;
+  } catch {
+    return 30 * 60 * 1000;
+  }
+};
 
 const IdleSessionGuard = ({ children }) => {
   const lastActivityAt = useRef(0);
@@ -51,6 +62,7 @@ const IdleSessionGuard = ({ children }) => {
       markActivity();
     };
     const handleStorage = (event) => {
+      if (event.key === 'user_data') return;
       if (event.key !== ACTIVITY_STORAGE_KEY || !event.newValue) return;
       const timestamp = Number(event.newValue);
       if (Number.isFinite(timestamp) && timestamp > lastActivityAt.current) {
@@ -65,7 +77,7 @@ const IdleSessionGuard = ({ children }) => {
 
     const timer = window.setInterval(() => {
       const now = Date.now();
-      if (now - lastActivityAt.current >= IDLE_TIMEOUT_MS) {
+      if (now - lastActivityAt.current >= getIdleTimeoutMs()) {
         expireSession();
         return;
       }
@@ -79,13 +91,21 @@ const IdleSessionGuard = ({ children }) => {
     };
   }, []);
 
-  return children;
+  return (
+    <>
+      {children}
+      <SessionTimeoutSettings />
+    </>
+  );
 };
 
 // =========================================================
 // PUBLIC PAGES
 // =========================================================
 import LandingPage from './pages/LandingPage';
+import PurchasePlan from './pages/PurchasePlan';
+import Donate from './pages/Donate';
+import AcceptInvite from './pages/AcceptInvite';
 
 // =========================================================
 // AUTH PAGES
@@ -106,12 +126,15 @@ import AcademicDashboard from './pages/Academics/Dashboard';
 import SchAdminDashboard from './pages/Sch-admin/Dashboard';
 import OrgAdminDashboard from './pages/Org-admin/Dashboard';
 import SystemAdminDashboard from './pages/System-admin/Dashboard';
+import IndividualDashboard from './pages/Individuals/IndividualDashboard';
+import VerifyCertificate from './pages/Individuals/VerifyCertificate';
 
 // =========================================================
 // ROLE → DASHBOARD PATH MAP
 // =========================================================
 const ROLE_DASHBOARD_MAP = {
   'student':      '/student/dashboard',
+  'individual':   '/individual/dashboard',
   'instructor':   '/instructor/dashboard',
   'tutor':        '/instructor/dashboard',      // legacy
   'librarian':    '/library/dashboard',
@@ -165,8 +188,12 @@ export default function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/purchase" element={<PurchasePlan />} />
+        <Route path="/donate" element={<Donate />} />
+        <Route path="/accept-invite" element={<AcceptInvite />} />
         <Route path="/otp-verification" element={<OtpVerification />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/verify/:code" element={<VerifyCertificate />} />
 
         {/* ================= DASHBOARDS ================= */}
 
@@ -176,6 +203,15 @@ export default function App() {
           element={
             <ProtectedRoute allowedRoles={['student']}>
               <StudentDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/individual/dashboard"
+          element={
+            <ProtectedRoute allowedRoles={['individual']}>
+              <IndividualDashboard />
             </ProtectedRoute>
           }
         />

@@ -3,6 +3,7 @@ import {
   Plus, X, FileText, Video, Image as ImageIcon, Link as LinkIcon,
   ChevronDown, ChevronRight, Trash2, Edit3, ArrowUp, ArrowDown,
   Eye, EyeOff, ClipboardList, AlertCircle, Upload as UploadIcon,
+  Sparkles,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 import { SubmissionsModal } from './SubmissionsModal';
@@ -49,13 +50,19 @@ export default function MaterialsTab({ teachings = [] }) {
 
   // Modals
   const [newTopicOpen, setNewTopicOpen] = useState(false);
-  const [newTopicForm, setNewTopicForm] = useState({ title: '', description: '' });
+  const [newTopicForm, setNewTopicForm] = useState({
+    title: '',
+    description: '',
+    kind: 'chapter',
+    parentTopicId: '',
+  });
   const [editTopic, setEditTopic] = useState(null);
   const [addMaterialFor, setAddMaterialFor] = useState(null);
   const [addAssignmentFor, setAddAssignmentFor] = useState(null);
   const [submissionsFor, setSubmissionsFor] = useState(null);
   const [busy, setBusy] = useState(false);
   const [reindexingId, setReindexingId] = useState('');
+  const [autoLessonsOpen, setAutoLessonsOpen] = useState(false);
 
   const activeSubject = selectedSubject || (teachings.length > 0 ? String(teachings[0].classSubjectId) : '');
 
@@ -88,7 +95,7 @@ export default function MaterialsTab({ teachings = [] }) {
       });
       if (!res.ok) throw new Error((await res.json()).message || 'Failed.');
       setNewTopicOpen(false);
-      setNewTopicForm({ title: '', description: '' });
+      setNewTopicForm({ title: '', description: '', kind: 'chapter', parentTopicId: '' });
       await loadTopics();
     } catch (err) { alert(err.message); }
     finally { setBusy(false); }
@@ -241,6 +248,13 @@ export default function MaterialsTab({ teachings = [] }) {
           disabled={!selectedSubject}
         >
           <Plus size={16} /> New Topic
+        </button>
+        <button
+          className="mt-btn ghost"
+          onClick={() => setAutoLessonsOpen(true)}
+          disabled={!activeSubject}
+        >
+          <Sparkles size={16} /> AutoLessons
         </button>
       </div>
 
@@ -396,6 +410,33 @@ export default function MaterialsTab({ teachings = [] }) {
       {newTopicOpen && (
         <Modal onClose={() => setNewTopicOpen(false)} title="New Topic">
           <form onSubmit={handleCreateTopic} className="mt-form">
+            <label>Structure level</label>
+            <select
+              value={newTopicForm.kind}
+              onChange={(event) => setNewTopicForm({
+                ...newTopicForm,
+                kind: event.target.value,
+                parentTopicId: event.target.value === 'chapter' ? '' : newTopicForm.parentTopicId,
+              })}
+            >
+              <option value="chapter">Chapter or unit</option>
+              <option value="subtopic">Subtopic inside a chapter</option>
+            </select>
+            {newTopicForm.kind === 'subtopic' && (
+              <>
+                <label>Parent chapter</label>
+                <select
+                  required
+                  value={newTopicForm.parentTopicId}
+                  onChange={(event) => setNewTopicForm({ ...newTopicForm, parentTopicId: event.target.value })}
+                >
+                  <option value="">Select a chapter</option>
+                  {topics.filter((topic) => topic.kind === 'chapter').map((chapter) => (
+                    <option key={chapter._id} value={chapter._id}>{chapter.title}</option>
+                  ))}
+                </select>
+              </>
+            )}
             <label>Title</label>
             <input required value={newTopicForm.title} onChange={(e) => setNewTopicForm({ ...newTopicForm, title: e.target.value })} placeholder="e.g. Chapter 1: Cell Structure" />
             <label>Description (optional)</label>
@@ -453,7 +494,183 @@ export default function MaterialsTab({ teachings = [] }) {
           onClose={() => setSubmissionsFor(null)}
         />
       )}
+      {autoLessonsOpen && (
+        <AutoLessonsModal
+          classSubjectId={activeSubject}
+          onClose={() => setAutoLessonsOpen(false)}
+          onSaved={async () => {
+            setAutoLessonsOpen(false);
+            await loadTopics();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function AutoLessonsModal({ classSubjectId, onClose, onSaved }) {
+  const [file, setFile] = useState(null);
+  const [outline, setOutline] = useState(null);
+  const [source, setSource] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const generateOutline = async (event) => {
+    event.preventDefault();
+    if (!file) {
+      setError('Select a PDF syllabus to begin.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const uploaded = await uploadFile(file, 'autolessons');
+      const response = await secureFetch('/api/instructor-materials/autolessons/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          classSubjectId,
+          fileUrl: uploaded.url,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Could not generate the lesson outline.');
+      setOutline(result.outline?.chapters || []);
+      setSource(result.outline?.source || null);
+    } catch (generationError) {
+      setError(generationError.message || 'Could not generate the lesson outline.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateChapter = (chapterIndex, patch) => {
+    setOutline((current) => current.map((chapter, index) => (
+      index === chapterIndex ? { ...chapter, ...patch } : chapter
+    )));
+  };
+
+  const updateSubtopic = (chapterIndex, subtopicIndex, patch) => {
+    setOutline((current) => current.map((chapter, index) => {
+      if (index !== chapterIndex) return chapter;
+      return {
+        ...chapter,
+        subtopics: chapter.subtopics.map((subtopic, subIndex) => (
+          subIndex === subtopicIndex ? { ...subtopic, ...patch } : subtopic
+        )),
+      };
+    }));
+  };
+
+  const removeSubtopic = (chapterIndex, subtopicIndex) => {
+    setOutline((current) => current.map((chapter, index) => (
+      index === chapterIndex
+        ? { ...chapter, subtopics: chapter.subtopics.filter((_, subIndex) => subIndex !== subtopicIndex) }
+        : chapter
+    )));
+  };
+
+  const saveOutline = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await secureFetch('/api/instructor-materials/autolessons/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          classSubjectId,
+          chapters: outline,
+          publish: false,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Could not save the lesson outline.');
+      await onSaved();
+    } catch (saveError) {
+      setError(saveError.message || 'Could not save the lesson outline.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="AutoLessons" onClose={onClose}>
+      <form onSubmit={generateOutline} className="mt-form">
+        <label>Syllabus PDF</label>
+        <input
+          type="file"
+          accept=".pdf,application/pdf"
+          onChange={(event) => {
+            setFile(event.target.files?.[0] || null);
+            setOutline(null);
+            setError('');
+          }}
+        />
+        {file && <p className="mt-hint">{file.name} · {formatBytes(file.size)}</p>}
+        {source && (
+          <p className="mt-hint">
+            {source.pageCount} page{source.pageCount === 1 ? '' : 's'} analyzed · {source.extractedCharacters.toLocaleString()} characters extracted
+          </p>
+        )}
+        {!outline && (
+          <button type="submit" className="mt-btn primary" disabled={busy || !file}>
+            <Sparkles size={14} /> {busy ? 'Analyzing syllabus…' : 'Generate chapter outline'}
+          </button>
+        )}
+        {error && <p role="alert" style={{ color: '#b42318', margin: 0 }}>{error}</p>}
+      </form>
+
+      {outline && (
+        <div className="mt-form" style={{ maxHeight: '55vh', overflowY: 'auto', borderTop: '1px solid #e2e8f0', marginTop: 14, paddingTop: 14 }}>
+          <p className="mt-hint">Review and edit the AI draft. Nothing is published or saved until you confirm.</p>
+          {outline.map((chapter, chapterIndex) => (
+            <section key={`chapter-${chapterIndex}`} style={{ display: 'grid', gap: 8, paddingBottom: 14 }}>
+              <label>Chapter {chapterIndex + 1}</label>
+              <input
+                value={chapter.title}
+                onChange={(event) => updateChapter(chapterIndex, { title: event.target.value })}
+              />
+              <textarea
+                rows={2}
+                value={chapter.description || ''}
+                onChange={(event) => updateChapter(chapterIndex, { description: event.target.value })}
+                placeholder="Chapter description"
+              />
+              {(chapter.subtopics || []).map((subtopic, subtopicIndex) => (
+                <div key={`subtopic-${subtopicIndex}`} style={{ display: 'grid', gridTemplateColumns: '1fr 36px', gap: 8, paddingLeft: 14 }}>
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <input
+                      value={subtopic.title}
+                      onChange={(event) => updateSubtopic(chapterIndex, subtopicIndex, { title: event.target.value })}
+                      placeholder={`Subtopic ${subtopicIndex + 1}`}
+                    />
+                    <input
+                      value={subtopic.description || ''}
+                      onChange={(event) => updateSubtopic(chapterIndex, subtopicIndex, { description: event.target.value })}
+                      placeholder="Brief subtopic description"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="mt-icon-btn danger"
+                    onClick={() => removeSubtopic(chapterIndex, subtopicIndex)}
+                    aria-label="Remove subtopic"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </section>
+          ))}
+          <div className="mt-form-actions">
+            <button type="button" className="mt-btn ghost" onClick={onClose}>Cancel</button>
+            <button type="button" className="mt-btn primary" disabled={busy} onClick={saveOutline}>
+              {busy ? 'Saving…' : 'Save as drafts'}
+            </button>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -591,7 +808,9 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
         type,
         text: '',
         points: 1,
-        options: type === 'multiple_choice' ? [{ text: '', isCorrect: false }] : [],
+        options: ['single_choice', 'multiple_choice'].includes(type)
+          ? [{ text: '', isCorrect: false }, { text: '', isCorrect: false }]
+          : [],
         blankAnswers: type === 'fill_in_blank' ? [''] : [],
       },
     ]);
@@ -621,26 +840,38 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
     e.preventDefault();
     setSaving(true);
     try {
+      if (questions.some((question) => !question.text.trim())) {
+        throw new Error('Add question text to every question or remove the empty question.');
+      }
+
       // Build sanitized question payload (server re-sanitizes).
       const payloadQuestions = questions
         .map((q) => {
           const text = q.text.trim();
-          if (!text) return null;
           const points = q.points === '' || q.points === undefined ? 1 : Math.max(0, Number(q.points) || 0);
-          const options = q.type === 'multiple_choice'
+          const options = ['single_choice', 'multiple_choice'].includes(q.type)
             ? q.options
                 .map((o) => ({ text: o.text.trim(), isCorrect: !!o.isCorrect }))
                 .filter((o) => o.text)
             : [];
           const blankAnswers = q.type === 'fill_in_blank'
-            ? q.blankAnswers.map((a) => a.trim()).filter(Boolean)
+            ? q.blankAnswers.map((a) => a.trim())
             : [];
           return { type: q.type, text, points, options, blankAnswers };
         })
-        .filter(Boolean);
 
-      if (questions.length > 0 && payloadQuestions.length === 0) {
-        throw new Error('Add text to your questions or remove them.');
+      for (const [index, question] of payloadQuestions.entries()) {
+        if (['single_choice', 'multiple_choice'].includes(question.type)) {
+          const correctCount = question.options.filter((option) => option.isCorrect).length;
+          if (question.options.length < 2) throw new Error(`Question ${index + 1} needs at least two options.`);
+          if (correctCount === 0) throw new Error(`Mark the correct answer for question ${index + 1}.`);
+          if (question.type === 'single_choice' && correctCount !== 1) {
+            throw new Error(`Single-choice question ${index + 1} must have exactly one correct answer.`);
+          }
+        }
+        if (maxScore !== '' && Number(maxScore) < totalPoints) {
+          throw new Error('Maximum score cannot be lower than the total points assigned to questions.');
+        }
       }
 
       // Body assembled conditionally so an untouched maxScore is treated as "auto" server-side.
@@ -715,8 +946,8 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
           <div className="mt-q-section-head">
             <label style={{ margin: 0 }}>Questions (optional)</label>
             <small className="mt-hint">
-              Add numbered questions, MCQs with choices, or fill-in-the-blank prompts.
-              Students will see these and answer in the text area or by uploading a file.
+              Add single-choice, select-all, written-response, or fill-in-the-blank questions.
+              Choice questions auto-grade; written answers go to the instructor for grading.
             </small>
           </div>
 
@@ -732,12 +963,19 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
                     value={q.type}
                     onChange={(e) => {
                       const nextType = e.target.value;
+                      let options = q.options;
+                      if (['single_choice', 'multiple_choice'].includes(nextType) && options.length === 0) {
+                        options = [{ text: '', isCorrect: false }, { text: '', isCorrect: false }];
+                      } else if (nextType === 'single_choice') {
+                        const firstCorrect = options.findIndex((option) => option.isCorrect);
+                        options = options.map((option, index) => ({
+                          ...option,
+                          isCorrect: firstCorrect === index,
+                        }));
+                      }
                       updateQuestion(q.localId, {
                         type: nextType,
-                        options:
-                          nextType === 'multiple_choice' && q.options.length === 0
-                            ? [{ text: '', isCorrect: false }]
-                            : q.options,
+                        options,
                         blankAnswers:
                           nextType === 'fill_in_blank' && q.blankAnswers.length === 0
                             ? ['']
@@ -747,7 +985,8 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
                   >
                     <option value="short_answer">Short answer</option>
                     <option value="long_answer">Long answer</option>
-                    <option value="multiple_choice">Multiple choice</option>
+                    <option value="single_choice">Single choice</option>
+                    <option value="multiple_choice">Select all that apply</option>
                     <option value="fill_in_blank">Fill in the blank</option>
                   </select>
                   <input
@@ -770,17 +1009,26 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
                   onChange={(e) => updateQuestion(q.localId, { text: e.target.value })}
                 />
 
-                {q.type === 'multiple_choice' && (
+                {['single_choice', 'multiple_choice'].includes(q.type) && (
                   <div className="mt-q-options">
+                    <small className="mt-hint">
+                      {q.type === 'single_choice'
+                        ? 'Mark exactly one correct option.'
+                        : 'Mark every correct option students must select.'}
+                    </small>
                     {q.options.map((opt, oIdx) => (
                       <div key={oIdx} className="mt-q-option">
                         <input
-                          type="checkbox"
+                          type={q.type === 'single_choice' ? 'radio' : 'checkbox'}
+                          name={`correct-${q.localId}`}
                           checked={!!opt.isCorrect}
                           onChange={(e) => {
-                            const next = q.options.map((o, i) =>
-                              i === oIdx ? { ...o, isCorrect: e.target.checked } : o
-                            );
+                            const next = q.options.map((o, i) => ({
+                              ...o,
+                              isCorrect: q.type === 'single_choice'
+                                ? i === oIdx
+                                : i === oIdx ? e.target.checked : o.isCorrect,
+                            }));
                             updateQuestion(q.localId, { options: next });
                           }}
                           title="Mark as correct"
@@ -878,8 +1126,11 @@ function AddAssignmentModal({ topicId, onClose, onSaved }) {
             <button type="button" className="mt-btn ghost small" onClick={() => addQuestion('long_answer')}>
               <Plus size={12} /> Long answer
             </button>
+            <button type="button" className="mt-btn ghost small" onClick={() => addQuestion('single_choice')}>
+              <Plus size={12} /> Single choice
+            </button>
             <button type="button" className="mt-btn ghost small" onClick={() => addQuestion('multiple_choice')}>
-              <Plus size={12} /> Multiple choice
+              <Plus size={12} /> Select all that apply
             </button>
             <button type="button" className="mt-btn ghost small" onClick={() => addQuestion('fill_in_blank')}>
               <Plus size={12} /> Fill in the blank

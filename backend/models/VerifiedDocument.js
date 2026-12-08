@@ -10,6 +10,7 @@ const verifiedDocumentSchema = new mongoose.Schema({
     index: true,
   },
   verificationCodeHash: { type: String, required: true, unique: true, select: false },
+  verificationCodeVersion: { type: Number, default: 1, index: true },
   snapshot: { type: mongoose.Schema.Types.Mixed, required: true },
   signature: { type: String, required: true, select: false },
   status: { type: String, enum: ['active', 'revoked'], default: 'active', index: true },

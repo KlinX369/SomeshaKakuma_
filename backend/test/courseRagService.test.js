@@ -4,6 +4,7 @@ const test = require('node:test');
 const {
   getLocalMaterialPath,
   getProtectedMaterialUrl,
+  parseAutoLessonOutline,
   parseStudyGuide,
 } = require('../services/courseRagService');
 
@@ -68,5 +69,38 @@ test('rejects an incomplete generated study guide rather than saving empty flash
   assert.throws(
     () => parseStudyGuide(JSON.stringify({ summary: 'A summary.', flashcards: [{ question: 'Q', answer: 'A' }] })),
     /incomplete study guide/
+  );
+});
+
+test('parses AutoLessons chapters and subtopics in their generated teaching order', () => {
+  const result = parseAutoLessonOutline(JSON.stringify({
+    chapters: [
+      {
+        title: 'Foundations',
+        description: 'Core concepts',
+        subtopics: [
+          { title: 'Key terms', learningObjective: 'Define core terms' },
+          { title: 'Principles' },
+        ],
+      },
+      { title: 'Applications', subtopics: [{ title: 'Case studies' }] },
+    ],
+  }));
+
+  assert.deepEqual(result.chapters.map(({ title, orderIndex }) => [title, orderIndex]), [
+    ['Foundations', 0],
+    ['Applications', 1],
+  ]);
+  assert.deepEqual(result.chapters[0].subtopics.map(({ title, orderIndex }) => [title, orderIndex]), [
+    ['Key terms', 0],
+    ['Principles', 1],
+  ]);
+  assert.equal(result.chapters[0].subtopics[0].learningObjective, 'Define core terms');
+});
+
+test('rejects AutoLessons responses without usable chapters', () => {
+  assert.throws(
+    () => parseAutoLessonOutline(JSON.stringify({ chapters: [{ title: '  ', subtopics: [] }] })),
+    /did not find any chapters/
   );
 });

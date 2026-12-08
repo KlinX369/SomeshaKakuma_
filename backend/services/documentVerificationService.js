@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const VerifiedDocument = require('../models/VerifiedDocument');
 
-const HASH_PATTERN = /^(?:SK-[A-F0-9]{32}|SK-[A-F0-9]{12}-[A-F0-9]{32})$/;
+const HASH_PATTERN = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+const VERIFICATION_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function stableStringify(value) {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
@@ -57,19 +58,17 @@ function signatureFor(document) {
     documentType: document.documentType,
     issuedAt: new Date(document.issuedAt).toISOString(),
     verificationCodeHash: document.verificationCodeHash,
+    verificationCodeVersion: Number(document.verificationCodeVersion || 1),
     snapshot: document.snapshot,
   };
   return crypto.createHmac('sha256', signingKey()).update(stableStringify(payload)).digest('hex');
 }
 
-function generateVerificationCode(schoolId) {
-  const schoolTag = crypto.createHmac('sha256', signingKey())
-    .update(`school:${String(schoolId)}`)
-    .digest('hex')
-    .slice(0, 12)
-    .toUpperCase();
-  const randomPart = crypto.randomBytes(16).toString('hex').toUpperCase();
-  return `SK-${schoolTag}-${randomPart}`;
+function generateVerificationCode() {
+  signingKey();
+  return Array.from({ length: 8 }, () => (
+    VERIFICATION_ALPHABET[crypto.randomInt(VERIFICATION_ALPHABET.length)]
+  )).join('');
 }
 
 async function issueVerifiedDocument({ schoolId, issuerId, documentType, snapshot }) {
@@ -80,13 +79,14 @@ async function issueVerifiedDocument({ schoolId, issuerId, documentType, snapsho
     error.statusCode = 413;
     throw error;
   }
-  const verificationCode = generateVerificationCode(schoolId);
+  const verificationCode = generateVerificationCode();
   const verificationCodeHash = crypto.createHash('sha256').update(verificationCode).digest('hex');
   const document = new VerifiedDocument({
     schoolId,
     issuerId,
     documentType,
     verificationCodeHash,
+    verificationCodeVersion: 2,
     snapshot: cleanSnapshot,
     issuedAt: new Date(),
   });
@@ -109,6 +109,7 @@ module.exports = {
   HASH_PATTERN,
   generateVerificationCode,
   issueVerifiedDocument,
+  signatureFor,
   verifySignature,
   sanitizeSnapshot,
 };

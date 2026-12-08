@@ -206,7 +206,7 @@ export default function ExamMatrixTab() {
           <option value="">— Select Exam —</option>
           {exams.map(e => (
             <option key={e._id} value={e._id}>
-              {e.title} ({e.term} {e.academicYear}) {e.status === 'Published' ? '✓' : ''}
+              {e.title} ({e.term} {e.academicYear}){e.status === 'Published' ? ' — Published' : ''}
             </option>
           ))}
         </select>

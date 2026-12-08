@@ -7,7 +7,7 @@ const reservationSchema = new mongoose.Schema({
 
   status: {
     type: String,
-    enum: ['Pending', 'Fulfilled', 'Cancelled', 'Expired'],
+    enum: ['Pending', 'Fulfilled', 'Declined', 'Cancelled', 'Expired'],
     default: 'Pending',
     index: true,
   },
@@ -17,6 +17,9 @@ const reservationSchema = new mongoose.Schema({
   fulfilledBorrowingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Borrowing', default: null },
   cancelledAt: { type: Date, default: null },
   cancelReason: { type: String, default: '', maxlength: 500 },
+  decisionBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Staff', default: null },
+  decidedAt: { type: Date, default: null },
+  decisionNote: { type: String, default: '', maxlength: 500 },
 
   notes: { type: String, default: '', maxlength: 500 },
 }, { timestamps: true });

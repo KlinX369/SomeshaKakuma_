@@ -31,6 +31,7 @@ router.post('/borrowings/mark-overdue', librarianController.markOverdue);
 // NEW: reservations
 router.get('/reservations/all', librarianController.listReservations);
 router.post('/reservations/:id/fulfil', librarianController.fulfilReservation);
+router.post('/reservations/:id/decline', librarianController.declineReservation);
 router.post('/reservations/:id/cancel', librarianController.cancelReservation);
 
 // NEW: members with status

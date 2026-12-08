@@ -114,6 +114,7 @@ export default function Login() {
         else if (role === 'org-admin' || role === 'admin') navigate('/admin/dashboard', { replace: true });
         else if (role === 'system-admin') navigate('/system-admin/dashboard', { replace: true });
         else if (role === 'academic') navigate('/academic/dashboard', { replace: true });
+        else if (role === 'individual') navigate('/individual/dashboard', { replace: true });
         else navigate('/student/dashboard', { replace: true });
       }
     }
@@ -167,6 +168,7 @@ export default function Login() {
         else if (role === 'org-admin' || role === 'admin') navigate('/admin/dashboard', { replace: true });
         else if (role === 'academic') navigate('/academic/dashboard', { replace: true });
         else if (role === 'student') navigate('/student/dashboard', { replace: true });
+        else if (role === 'individual') navigate('/individual/dashboard', { replace: true });
         else navigate('/dashboard', { replace: true });
         return;
       }

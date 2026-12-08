@@ -58,6 +58,19 @@ function generateStrongPassword() {
   return parts.join('');
 }
 
+function parseOptionalDate(value, label) {
+  if (value === null || value === '') return null;
+  const date = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T00:00:00.000Z`)
+    : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    const error = new Error(`${label} must be a valid date.`);
+    error.statusCode = 400;
+    throw error;
+  }
+  return date;
+}
+
 // =========================================================
 // Shared helpers for student subject resolution
 // =========================================================
@@ -164,7 +177,7 @@ exports.getSchoolUsers = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
     const users = await Schema.find({ schoolId })
-      .select('name email role isActive isVerified createdAt')
+      .select('name email role isActive isVerified createdAt photoUrl avatar studentId classId streamId department departmentId isClassTeacher lastSeenAt lastVisitAt firstSeenAt totalTimeSeconds loginCount')
       .sort({ createdAt: -1 });
     res.status(200).json(users);
   } catch (error) {
@@ -210,6 +223,65 @@ exports.createUser = async (req, res) => {
     res.status(201).json({ message: 'User created and credentials emailed.', user: newUser });
   } catch (error) {
     respondError(res, error, 'Failed to create user.', '[SCH-ADMIN CREATE USER ERROR]');
+  }
+};
+
+exports.inviteSchoolAdmin = async (req, res) => {
+  let invitedAdmin;
+  try {
+    if (req.user?.role !== 'sch-admin') {
+      return res.status(403).json({ message: 'Only a school administrator can invite another school administrator.' });
+    }
+
+    const schoolId = getSchoolId(req);
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!name || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ message: 'Enter a name and a valid email address.' });
+    }
+    if (await Schema.exists({ email })) {
+      return res.status(409).json({ message: 'An account already exists for this email address.' });
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const invitationTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    invitedAdmin = await Schema.create({
+      name,
+      email,
+      role: 'sch-admin',
+      schoolId,
+      department: 'Administration',
+      isActive: false,
+      isVerified: false,
+      authMethods: [],
+      invitationTokenHash,
+      invitationExpiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+    });
+
+    const frontendUrl = String(process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
+    const invitationUrl = `${frontendUrl}/accept-invite?token=${encodeURIComponent(token)}`;
+    if (process.env.NODE_ENV !== 'test') {
+      await sendSecurityEmail(
+        email,
+        'Set up your school administrator account',
+        `Hello ${name},\n\n${req.user.name || 'A school administrator'} invited you to help manage this school on SomeshaKakuma. Use this one-time link within 48 hours to set your password:\n\n${invitationUrl}\n\nIf you did not expect this invitation, contact your school administrator.`
+      );
+    }
+
+    return res.status(201).json({
+      message: 'School administrator invitation sent.',
+      admin: { id: String(invitedAdmin._id), name: invitedAdmin.name, email: invitedAdmin.email, role: invitedAdmin.role },
+    });
+  } catch (error) {
+    if (invitedAdmin?._id) {
+      try {
+        await Schema.deleteOne({ _id: invitedAdmin._id });
+      } catch (cleanupError) {
+        console.error('[SCHOOL ADMIN INVITATION CLEANUP ERROR]', cleanupError);
+      }
+    }
+    if (error?.code === 11000) return res.status(409).json({ message: 'An account already exists for this email address.' });
+    respondError(res, error, 'Could not send the school administrator invitation.', '[SCHOOL ADMIN INVITATION ERROR]');
   }
 };
 
@@ -505,13 +577,19 @@ exports.updateUser = async (req, res) => {
       name, email, role,
       classId, streamId, admissionNumber,
       guardianName, guardianPhone, guardianEmail, guardianRelationship,
-      dateOfBirth, gender, nationality,
+      dateOfBirth, admissionDate, gender, nationality,
       studentPhone, personalEmail,
       medicalCondition, medicalRecommendation,
       departmentId, isActive,
       isClassTeacher, classTeacherStreamId,
       photoUrl,
     } = req.body || {};
+    const parsedDateOfBirth = dateOfBirth === undefined
+      ? undefined
+      : parseOptionalDate(dateOfBirth, 'Date of birth');
+    const parsedAdmissionDate = admissionDate === undefined
+      ? undefined
+      : parseOptionalDate(admissionDate, 'Admission date');
 
     if (email && email !== user.email) {
       const emailLower = String(email).toLowerCase().trim();
@@ -520,7 +598,31 @@ exports.updateUser = async (req, res) => {
       user.email = emailLower;
     }
     if (name !== undefined) user.name = String(name).trim();
-    if (photoUrl !== undefined) user.photoUrl = String(photoUrl || '').trim();
+    if (photoUrl !== undefined && String(photoUrl || '').trim() !== String(user.photoUrl || '').trim()) {
+      const nextPhotoUrl = String(photoUrl || '').trim();
+      if (nextPhotoUrl) {
+        let parsedPhoto;
+        try {
+          parsedPhoto = new URL(nextPhotoUrl);
+        } catch (_error) {
+          return res.status(400).json({ message: 'Upload a valid profile photo before saving.' });
+        }
+        const backendOrigin = new URL(
+          process.env.BACKEND_URL || `${req.protocol}://${req.get('host')}`
+        ).origin;
+        const requestOrigin = `${req.protocol}://${req.get('host')}`;
+        const expectedPath = `/uploads/profile_pic/${schoolId}/`;
+        if (
+          !['http:', 'https:'].includes(parsedPhoto.protocol)
+          || ![backendOrigin, requestOrigin].includes(parsedPhoto.origin)
+          || !parsedPhoto.pathname.startsWith(expectedPath)
+        ) {
+          return res.status(400).json({ message: 'Profile photos must be uploaded to this school account.' });
+        }
+      }
+      user.photoUrl = nextPhotoUrl;
+      user.avatar = nextPhotoUrl;
+    }
 
     if (role && role !== user.role) {
       const allowedRoles = ['student', 'instructor', 'finance', 'librarian', 'academic'];
@@ -532,8 +634,20 @@ exports.updateUser = async (req, res) => {
     }
 
     if (user.role === 'student') {
-      if (classId !== undefined) user.classId = classId || null;
-      if (streamId !== undefined) user.streamId = streamId || null;
+      const nextClassId = classId !== undefined ? (classId || null) : user.classId;
+      const nextStreamId = streamId !== undefined ? (streamId || null) : user.streamId;
+      if (nextClassId && !(await Class.findOne({ _id: nextClassId, schoolId }).select('_id'))) {
+        return res.status(400).json({ message: 'Class not found in your school.' });
+      }
+      if (nextStreamId && !(await ClassStream.findOne({
+        _id: nextStreamId,
+        classId: nextClassId,
+        schoolId,
+      }).select('_id'))) {
+        return res.status(400).json({ message: 'Stream not found in the selected class.' });
+      }
+      if (classId !== undefined) user.classId = nextClassId;
+      if (streamId !== undefined) user.streamId = nextStreamId;
       if (admissionNumber !== undefined) {
         const dupAdm = await Schema.findOne({
           schoolId, role: 'student', studentId: String(admissionNumber).trim(),
@@ -546,7 +660,8 @@ exports.updateUser = async (req, res) => {
       if (guardianPhone !== undefined) user.guardianPhone = guardianPhone;
       if (guardianEmail !== undefined) user.guardianEmail = String(guardianEmail || '').toLowerCase().trim();
       if (guardianRelationship !== undefined) user.guardianRelationship = guardianRelationship;
-      if (dateOfBirth !== undefined) user.dateOfBirth = dateOfBirth ? new Date(dateOfBirth) : null;
+      if (dateOfBirth !== undefined) user.dateOfBirth = parsedDateOfBirth;
+      if (admissionDate !== undefined) user.admissionDate = parsedAdmissionDate;
       if (gender !== undefined) user.gender = gender || null;
       if (nationality !== undefined) user.nationality = nationality;
       if (studentPhone !== undefined) user.studentPhone = studentPhone;
@@ -619,6 +734,11 @@ exports.getUserProfile = async (req, res) => {
       avatar: user.avatar, photoUrl: user.photoUrl,
       isActive: user.isActive, isVerified: user.isVerified, createdAt: user.createdAt,
       isClassTeacher: Boolean(user.isClassTeacher),
+      firstSeenAt: user.firstSeenAt || null,
+      lastVisitAt: user.lastVisitAt || null,
+      lastSeenAt: user.lastSeenAt || null,
+      totalTimeSeconds: Number(user.totalTimeSeconds || 0),
+      loginCount: Number(user.loginCount || 0),
       classTeacher: user.classTeacherStreamId && user.classTeacherClassId ? {
         classId: user.classTeacherClassId._id,
         className: user.classTeacherClassId.name,
@@ -676,6 +796,11 @@ exports.getStudentProfile = async (req, res) => {
       isActive: Boolean(student.isActive),
       isVerified: Boolean(student.isVerified),
       createdAt: student.createdAt,
+      firstSeenAt: student.firstSeenAt || null,
+      lastVisitAt: student.lastVisitAt || null,
+      lastSeenAt: student.lastSeenAt || null,
+      totalTimeSeconds: Number(student.totalTimeSeconds || 0),
+      loginCount: Number(student.loginCount || 0),
       subjects,
       availableSubjects,
     };
@@ -731,6 +856,11 @@ exports.getInstructorProfile = async (req, res) => {
       isVerified: Boolean(instructor.isVerified),
       createdAt: instructor.createdAt,
       isClassTeacher: Boolean(instructor.isClassTeacher),
+      firstSeenAt: instructor.firstSeenAt || null,
+      lastVisitAt: instructor.lastVisitAt || null,
+      lastSeenAt: instructor.lastSeenAt || null,
+      totalTimeSeconds: Number(instructor.totalTimeSeconds || 0),
+      loginCount: Number(instructor.loginCount || 0),
       classTeacher: instructor.classTeacherStreamId && instructor.classTeacherClassId ? {
         classId: instructor.classTeacherClassId._id,
         className: instructor.classTeacherClassId.name,

@@ -22,6 +22,7 @@ export function SubmissionsModal({ assignment, onClose }) {
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
   const [gradeError, setGradeError] = useState('');
+  const [fileError, setFileError] = useState('');
   const submissionsQuery = useQuery({
     queryKey: ['instructorAssignmentSubmissions', assignment._id],
     queryFn: () => fetchSubmissions(assignment._id),
@@ -29,6 +30,31 @@ export function SubmissionsModal({ assignment, onClose }) {
   const data = submissionsQuery.data;
   const error = gradeError || submissionsQuery.error?.message;
   const loading = submissionsQuery.isLoading;
+  const parsedGradeScore = Number(editing?.score);
+  const canSaveGrade = editing
+    && editing.score !== ''
+    && editing.score !== null
+    && Number.isFinite(parsedGradeScore)
+    && parsedGradeScore >= 0
+    && parsedGradeScore <= assignment.maxScore;
+
+  const downloadSubmissionFile = async (file) => {
+    setFileError('');
+    try {
+      const response = await secureFetch(file.fileUrl);
+      if (!response.ok) throw new Error('You are not authorized to access this submission file.');
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = String(file.fileName || 'assignment-submission').replace(/[\\/:*?"<>|]/g, '_');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    } catch (downloadError) {
+      setFileError(downloadError.message || 'Unable to download the submission file.');
+    }
+  };
 
   const saveGrade = async (submissionId, score, feedback) => {
     setSaving(true);
@@ -118,10 +144,45 @@ export function SubmissionsModal({ assignment, onClose }) {
               <div className="mt-answer">
                 <div className="mt-row-sub">Attached files</div>
                 {editing.files.map((f, i) => (
-                  <a key={i} href={f.fileUrl} target="_blank" rel="noopener noreferrer" className="mt-file-link">
+                  <button key={i} type="button" onClick={() => downloadSubmissionFile(f)} className="mt-file-link">
                     <FileText size={14} /> {f.fileName} ({formatBytes(f.fileSize)})
-                  </a>
+                  </button>
                 ))}
+                {fileError && <p className="mt-error">{fileError}</p>}
+              </div>
+            )}
+            {editing.answers?.length > 0 && (
+              <div className="mt-question-answers">
+                <div className="mt-row-sub">Question answers</div>
+                {(assignment.questions || []).map((question, index) => {
+                  const answer = editing.answers.find(
+                    (item) => String(item.questionId) === String(question._id)
+                  );
+                  if (!answer) return null;
+                  const isChoice = ['single_choice', 'multiple_choice'].includes(question.type);
+                  const selectedOptions = (answer.selectedOptionIndexes || [])
+                    .map((optionIndex) => question.options?.[optionIndex]?.text)
+                    .filter(Boolean);
+                  const correctOptions = (question.options || [])
+                    .filter((option) => option.isCorrect)
+                    .map((option) => option.text);
+                  return (
+                    <article className="mt-question-answer" key={question._id || index}>
+                      <b>Q{index + 1}. {question.text}</b>
+                      <span>
+                        {isChoice
+                          ? `Student selected: ${selectedOptions.join(', ') || 'No option selected'}`
+                          : question.type === 'fill_in_blank'
+                          ? `Student answers: ${(answer.textAnswers || []).join(' · ') || 'No answer'}`
+                          : `Student answer: ${answer.textAnswer || 'No answer'}`}
+                      </span>
+                      {isChoice && <small>Correct answer: {correctOptions.join(', ') || 'Not configured'}</small>}
+                      {question.type === 'fill_in_blank' && (
+                        <small>Expected: {(question.blankAnswers || []).join(' · ') || 'Manual grading required'}</small>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
             <label>Score (0–{assignment.maxScore})</label>
@@ -138,7 +199,7 @@ export function SubmissionsModal({ assignment, onClose }) {
               <button className="mt-btn ghost" onClick={() => setEditing(null)}>Cancel</button>
               <button
                 className="mt-btn primary"
-                disabled={saving}
+                disabled={saving || !canSaveGrade}
                 onClick={() => saveGrade(editing._id, Number(editing.score), editing.feedback)}
               >
                 {saving ? 'Saving…' : 'Save Grade'}
@@ -188,7 +249,8 @@ const submissionsModalCSS = `
   .mt-grade-panel label { font-size: 12px; font-weight: 700; color: var(--ins-muted, #64748b); }
   .mt-grade-panel input, .mt-grade-panel textarea { width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--ins-border, #e2e8f0); background: var(--ins-surface, #fff); color: var(--ins-text, #0f172a); font-family: inherit; font-size: 13px; outline: none; }
   .mt-answer pre { white-space: pre-wrap; font-size: 12px; background: var(--ins-surface, #fff); padding: 10px; border-radius: 8px; border: 1px solid var(--ins-border, #e2e8f0); max-height: 200px; overflow-y: auto; }
-  .mt-file-link { display: inline-flex; align-items: center; gap: 6px; color: var(--ins-primary, #10b981); font-size: 12px; text-decoration: none; margin-top: 6px; }
+  .mt-question-answers{display:grid;gap:8px}.mt-question-answer{display:grid;gap:5px;padding:10px;border:1px solid var(--ins-border,#e2e8f0);border-radius:9px;background:var(--ins-surface,#fff)}.mt-question-answer>b{font-size:12px;line-height:1.45}.mt-question-answer>span,.mt-question-answer>small{font-size:11px;color:var(--ins-muted,#64748b);line-height:1.45}
+  .mt-file-link { display: inline-flex; align-items: center; gap: 6px; color: var(--ins-primary, #10b981); font-size: 12px; text-decoration: none; margin-top: 6px; border: 0; padding: 0; background: transparent; cursor: pointer; font-family: inherit; }
   .mt-file-link:hover { text-decoration: underline; }
   .mt-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 `;

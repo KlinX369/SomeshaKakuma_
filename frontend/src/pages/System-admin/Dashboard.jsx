@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   Building2,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock3,
+  CreditCard,
+  GraduationCap,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -19,21 +22,19 @@ import {
   School,
   Sun,
   Users,
+  WalletCards,
   X,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
+import PlatformBillingPanel from './PlatformBillingPanel';
+import PlatformCoursesPanel from './PlatformCoursesPanel';
 
 // Roles that the System Admin is allowed to assign
-const MANAGEABLE_ROLES = [
-  'finance',
-  'instructor',
+const TENANT_ADMIN_ROLES = [
   'sch-admin',
-  'librarian',
   'org-admin',
-  'student',
-  'academic',
 ];
 
 const ONLINE_WINDOW = 45_000;
@@ -369,6 +370,18 @@ export default function SystemAdminDashboard() {
             <button className={tab === 'network' ? 'nav active' : 'nav'} onClick={() => handleNav('network')}>
               <Network size={17} /> Networks & Schools
             </button>
+            <button className={tab === 'billing' ? 'nav active' : 'nav'} onClick={() => handleNav('billing')}>
+              <CreditCard size={17} /> Plans & Payments
+            </button>
+            <button className={tab === 'courses' ? 'nav active' : 'nav'} onClick={() => handleNav('courses')}>
+              <GraduationCap size={17} /> Online Courses
+            </button>
+            <button className={tab === 'licenses' ? 'nav active' : 'nav'} onClick={() => handleNav('licenses')}>
+              <ShieldCheck size={17} /> Tenant Licenses
+            </button>
+            <button className={tab === 'finance' ? 'nav active' : 'nav'} onClick={() => handleNav('finance')}>
+              <WalletCards size={17} /> Platform Finance
+            </button>
             <button className={tab === 'users' ? 'nav active' : 'nav'} onClick={() => handleNav('users')}>
               <Users size={17} /> User Management
             </button>
@@ -406,11 +419,25 @@ export default function SystemAdminDashboard() {
                   ? 'Security Audit'
                   : tab === 'network'
                   ? 'Networks & Institutions'
+                  : tab === 'billing'
+                  ? 'Plans & Payments'
+                  : tab === 'courses'
+                  ? 'Online Courses'
+                  : tab === 'licenses'
+                  ? 'Tenant Licenses'
+                  : tab === 'finance'
+                  ? 'Platform Finance'
                   : 'System Overview'}
               </h1>
               <p>
                 {tab === 'network'
                   ? 'Organizations, schools, and independent institutions on the platform.'
+                  : tab === 'billing'
+                  ? 'Configure annual prices, reconcile payments, and approve administrator access.'
+                  : tab === 'courses'
+                  ? 'Publish independent learner courses, set certificate fees, grade assignments, and design certificates.'
+                  : tab === 'finance'
+                  ? 'Review platform revenue, reserves, and recorded payouts.'
                   : 'Monitor identity, access, sessions and platform activity.'}
               </p>
             </div>
@@ -443,18 +470,18 @@ export default function SystemAdminDashboard() {
         {tab === 'overview' && (
           <>
             <section className="stat-grid">
-              <Stat title="Accounts" value={adminStats.total} note="All registered identities" icon={<Users size={18} />} />
-              <Stat title="Online now" value={adminStats.online || 0} note="45-second presence window" icon={<Activity size={18} />} />
-              <Stat title="Active" value={adminStats.active} note="Allowed to sign in" icon={<CheckCircle2 size={18} />} />
-              <Stat title="Verified" value={adminStats.verified} note="Verified identities" icon={<ShieldCheck size={18} />} />
-              <Stat title="Platform time" value={durationText(users.reduce((s, x) => s + liveSeconds(x, now), 0))} note="Live tracked activity" icon={<Clock3 size={18} />} />
+              <Stat title="Tenant admins" value={adminStats.total} note="Institution and organization administrators" icon={<Users size={18} />} />
+              <Stat title="Admins online" value={adminStats.online || 0} note="45-second presence window" icon={<Activity size={18} />} />
+              <Stat title="Active admins" value={adminStats.active} note="Allowed to sign in" icon={<CheckCircle2 size={18} />} />
+              <Stat title="Verified admins" value={adminStats.verified} note="Verified tenant administrators" icon={<ShieldCheck size={18} />} />
+              <Stat title="Admin activity" value={durationText(users.reduce((s, x) => s + liveSeconds(x, now), 0))} note="Tracked tenant admin time" icon={<Clock3 size={18} />} />
             </section>
 
             <div className="two-col">
               <section className="panel">
-                <PanelHead title="Role distribution" subtitle="Authoritative roles stored in MongoDB." />
+                <PanelHead title="Tenant admin distribution" subtitle="School and organization administrators." />
                 <div className="roles">
-                  {MANAGEABLE_ROLES.map((role) => {
+                  {TENANT_ADMIN_ROLES.map((role) => {
                     const count = adminStats.roles?.[role] || 0;
                     const total = Math.max(adminStats.total || 1, 1);
                     return (
@@ -491,7 +518,7 @@ export default function SystemAdminDashboard() {
             </div>
 
             <section className="panel">
-              <PanelHead title="Live user presence" subtitle="Heartbeat-backed online status and time spent." />
+              <PanelHead title="Tenant admin presence" subtitle="Heartbeat-backed online status and time spent." />
               <div className="presence">
                 {users.slice(0, 12).map((x) => (
                   <div className="presence-row" key={x.id}>
@@ -661,21 +688,25 @@ export default function SystemAdminDashboard() {
           </>
         )}
 
+        {tab === 'billing' && <PlatformBillingPanel view="sales" />}
+        {tab === 'courses' && <PlatformCoursesPanel />}
+        {tab === 'licenses' && <PlatformBillingPanel view="licenses" />}
+        {tab === 'finance' && <PlatformBillingPanel view="finance" />}
+
         {tab === 'users' && (
           <section className="panel">
-            <PanelHead title="All User Accounts" subtitle="Assign roles, change status and revoke active sessions." />
+            <PanelHead title="Tenant administrator accounts" subtitle="Manage institution and organization admins only. Student and staff accounts are not shown here." />
             <div className="filters">
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, email, department or provider…"
+                placeholder="Search administrator, email, institution, or organization…"
               />
               <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-                <option value="all">All roles</option>
-                {MANAGEABLE_ROLES.map(r => (
+                <option value="all">All tenant admins</option>
+                {TENANT_ADMIN_ROLES.map(r => (
                   <option key={r} value={r}>{roleName(r)}</option>
                 ))}
-                <option value="system-admin">System Admin</option>
               </select>
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="all">All status</option>
@@ -690,7 +721,8 @@ export default function SystemAdminDashboard() {
                 <thead>
                   <tr>
                     <th>User</th>
-                    <th>Role</th>
+                    <th>Tenant</th>
+                    <th>Admin role</th>
                     <th>Status</th>
                     <th>Last visit</th>
                     <th>Time spent</th>
@@ -709,28 +741,8 @@ export default function SystemAdminDashboard() {
                           </div>
                         </div>
                       </td>
-                      <td>
-                        {x.role === 'system-admin' ? (
-                          <span className="protected-role">System Admin</span>
-                        ) : (
-                          <select
-                            className="role-select"
-                            value={MANAGEABLE_ROLES.includes(x.role) ? x.role : 'student'}
-                            disabled={busy === x.id}
-                            onChange={(e) =>
-                              action(x.id, `/api/auth/admin/users/${x.id}/role`, {
-                                method: 'PATCH',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ role: e.target.value }),
-                              })
-                            }
-                          >
-                            {MANAGEABLE_ROLES.map(r => (
-                              <option key={r} value={r}>{roleName(r)}</option>
-                            ))}
-                          </select>
-                        )}
-                      </td>
+                      <td><b>{x.tenantName || 'Tenant not linked'}</b><small>{x.tenantCode || (x.role === 'org-admin' ? 'Organization' : 'Institution')}</small></td>
+                      <td><span className="protected-role">{roleName(x.role)}</span></td>
                       <td>
                         <span className={x.isActive ? 'pill good' : 'pill bad'}>
                           {x.isActive ? 'Active' : 'Disabled'}
@@ -789,8 +801,7 @@ export default function SystemAdminDashboard() {
             </div>
             {!filtered.length && <div className="empty">No accounts match your filters.</div>}
             <div className="note">
-              <b>System Administrator Protection:</b> the configured sole system administrator cannot be reassigned or
-              deactivated from this dashboard. Role changes invalidate that account's existing sessions immediately.
+              Tenant administrator roles are assigned during provisioning and cannot be changed here. Deactivation and forced logout revoke access without deleting tenant data.
             </div>
           </section>
         )}
@@ -803,7 +814,7 @@ export default function SystemAdminDashboard() {
                 logs.map((log) => (
                   <div className="audit-row" key={log.id}>
                     <div className={log.success ? 'audit-icon good-bg' : 'audit-icon bad-bg'}>
-                      {log.success ? '✓' : '!'}
+                      {log.success ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
                     </div>
                     <div>
                       <b>{String(log.event || 'EVENT').replaceAll('_', ' ')}</b>

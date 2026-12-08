@@ -9,6 +9,7 @@ import { secureFetch } from './authApi';
 export default function OtpVerification() {
   const [otp, setOtp] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [trustDevice, setTrustDevice] = useState(false);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -42,6 +43,7 @@ export default function OtpVerification() {
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           otp: otp.trim(),
+          ...(isPasswordReset ? {} : { trustDevice }),
         }),
       });
 
@@ -133,6 +135,8 @@ export default function OtpVerification() {
         navigate('/academic/dashboard', { replace: true });
       } else if (userRole === 'student') {
         navigate('/student/dashboard', { replace: true });
+      } else if (userRole === 'individual') {
+        navigate('/individual/dashboard', { replace: true });
       } else {
         navigate('/dashboard', { replace: true });
       }
@@ -262,13 +266,26 @@ export default function OtpVerification() {
             }}
           />
 
+          {!isPasswordReset && (
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', textAlign: 'left', color: '#52635a', fontSize: '13px', lineHeight: 1.5 }}>
+              <input
+                type="checkbox"
+                checked={trustDevice}
+                onChange={(event) => setTrustDevice(event.target.checked)}
+                disabled={isLoading}
+                style={{ marginTop: '3px', accentColor: '#145b43' }}
+              />
+              <span>Trust this device for 30 days. Only select this on a private device.</span>
+            </label>
+          )}
+
           <button
             type="submit"
             disabled={isLoading}
             style={{
               width: '100%',
               height: '48px',
-              backgroundColor: '#2563EB',
+              backgroundColor: '#145b43',
               color: '#FFFFFF',
               fontSize: '16px',
               fontWeight: '600',
@@ -294,7 +311,7 @@ export default function OtpVerification() {
           <Link
             to="/login"
             style={{
-              color: '#2563EB',
+              color: '#145b43',
               fontWeight: '600',
               textDecoration: 'none',
             }}

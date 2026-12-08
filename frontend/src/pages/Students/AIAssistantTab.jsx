@@ -2,7 +2,7 @@ import { Fragment, useState, useRef, useEffect, useMemo, useCallback } from 'rea
 import {
   Plus, MessageSquare, Trash2, User, Bot,
   Paperclip, Send, Copy, ThumbsUp, ThumbsDown, RotateCw,
-  X, Menu, Check, Sparkles, Search, Lock,
+  X, Menu, Check, Sparkles, Search, Lock, AlertCircle,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -295,7 +295,8 @@ export default function AIAssistantTab() {
     } catch (err) {
       const errMsg = {
         role: 'assistant',
-        content: `⚠️ ${err.message || 'Something went wrong. Please try again.'}`,
+        content: err.message || 'Something went wrong. Please try again.',
+        isError: true,
         ts: Date.now(),
       };
       setConversations((prev) =>
@@ -452,7 +453,7 @@ export default function AIAssistantTab() {
           {!activeConv || activeConv.messages.length === 0 ? (
             <div className="ai-welcome">
               <div className="ai-welcome-icon"><Sparkles size={26} /></div>
-              <h3>{greeting} 👋</h3>
+              <h3>{greeting}</h3>
               <p>{subtitle}</p>
               <div className="ai-suggestions">
                 {suggestions.map((s) => (
@@ -573,6 +574,8 @@ function MessageRow({ msg, copied, onCopy }) {
       <div className={`ai-bubble ${isUser ? 'user' : 'assistant'}`}>
         {isUser ? (
           <p>{msg.content}</p>
+        ) : msg.isError ? (
+          <p className="ai-error-message"><AlertCircle size={14} aria-hidden="true" />{msg.content}</p>
         ) : (
           <>
             {parts.map((part, i) => {
@@ -843,6 +846,9 @@ const css = `
 }
 .ai-bubble p { margin: 0 0 6px; }
 .ai-bubble p:last-of-type { margin-bottom: 0; }
+.ai-error-message { display: flex; align-items: flex-start; gap: 7px; color: #a33a32; }
+.ai-error-message svg { flex: 0 0 auto; margin-top: 3px; }
+html.dark-theme .ai-error-message { color: #f0a29b; }
 
 .ai-msg-actions {
   display: flex; gap: 4px; margin-top: 8px;

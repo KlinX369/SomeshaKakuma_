@@ -76,41 +76,78 @@ exports.submitEnrollment = async (req, res) => {
   try {
     const studentId = req.user._id;
     const { choices } = req.body;
+    if (!Array.isArray(choices)) {
+      return res.status(400).json({ message: 'Enrollment choices must be provided as a list.' });
+    }
 
     const student = await Staff.findById(studentId);
-    if (!student.classId || !student.streamId) {
+    if (!student || !student.classId || !student.streamId) {
       return res.status(400).json({ message: 'No class/stream assigned.' });
     }
 
-    const clusters = await Cluster.find({ classId: student.classId });
+    const clusters = await Cluster.find({ schoolId: req.user.schoolId, classId: student.classId }).lean();
+    const clustersById = new Map(clusters.map((cluster) => [String(cluster._id), cluster]));
+    const choicesByCluster = new Map();
     for (const cluster of clusters) {
-      const clusterChoices = choices.filter(c => c.clusterId === cluster._id.toString());
+      choicesByCluster.set(String(cluster._id), []);
+    }
+    for (const choice of choices) {
+      if (
+        !choice
+        || !mongoose.isValidObjectId(choice.clusterId)
+        || !mongoose.isValidObjectId(choice.classSubjectId)
+        || !clustersById.has(String(choice.clusterId))
+      ) {
+        return res.status(400).json({ message: 'One or more enrollment choices are invalid.' });
+      }
+      choicesByCluster.get(String(choice.clusterId)).push(choice);
+    }
+    for (const cluster of clusters) {
+      const clusterChoices = choicesByCluster.get(String(cluster._id));
       if (clusterChoices.length < cluster.minSelections || clusterChoices.length > cluster.maxSelections) {
         return res.status(400).json({ message: `Invalid selection for cluster: ${cluster.name}` });
       }
     }
 
     const mandatory = await ClassSubject.find({
+      schoolId: req.user.schoolId,
       classStreamId: student.streamId,
       isMandatory: true
-    });
-    const enrolledIds = mandatory.map(m => m._id);
-    const enrolledSubjectIdSet = new Set(mandatory.map(m => String(m.subjectId)));
-    const clusterChoicesToSave = [];
-
-    for (const c of choices) {
-      const cs = await ClassSubject.findOne({
-        _id: c.classSubjectId,
-        schoolId: req.user.schoolId,
-        classStreamId: student.streamId
-      });
-      if (!cs) {
-        return res.status(403).json({ message: 'Selected subject is not offered in your stream.' });
-      }
-      enrolledIds.push(cs._id);
-      enrolledSubjectIdSet.add(String(cs.subjectId));
-      clusterChoicesToSave.push({ clusterId: c.clusterId, subjectId: cs.subjectId });
+    }).select('_id subjectId').lean();
+    const classSubjectIds = [...new Set(choices.map((choice) => String(choice.classSubjectId)))];
+    if (classSubjectIds.length !== choices.length) {
+      return res.status(400).json({ message: 'A subject cannot be selected more than once.' });
     }
+    const selectedClassSubjects = classSubjectIds.length
+      ? await ClassSubject.find({
+        _id: { $in: classSubjectIds },
+        schoolId: req.user.schoolId,
+        classStreamId: student.streamId,
+      }).select('_id subjectId').lean()
+      : [];
+    if (selectedClassSubjects.length !== classSubjectIds.length) {
+      return res.status(403).json({ message: 'Selected subject is not offered in your stream.' });
+    }
+    const selectedById = new Map(selectedClassSubjects.map((classSubject) => [
+      String(classSubject._id),
+      classSubject,
+    ]));
+    for (const choice of choices) {
+      const classSubject = selectedById.get(String(choice.classSubjectId));
+      const cluster = clustersById.get(String(choice.clusterId));
+      if (!cluster.subjectIds.some((subjectId) => String(subjectId) === String(classSubject.subjectId))) {
+        return res.status(400).json({ message: 'Selected subject does not belong to its chosen cluster.' });
+      }
+    }
+
+    const enrolledClassSubjectIds = new Set(mandatory.map((classSubject) => String(classSubject._id)));
+    const enrolledSubjectIdSet = new Set(mandatory.map(m => String(m.subjectId)));
+    const clusterChoicesToSave = choices.map((choice) => {
+      const classSubject = selectedById.get(String(choice.classSubjectId));
+      enrolledClassSubjectIds.add(String(classSubject._id));
+      enrolledSubjectIdSet.add(String(classSubject.subjectId));
+      return { clusterId: choice.clusterId, subjectId: classSubject.subjectId };
+    });
 
     // Auto-include all school-wide compulsory subjects
     const compulsory = await Subject.find({
@@ -124,7 +161,7 @@ exports.submitEnrollment = async (req, res) => {
         schoolId: student.schoolId,
         classId: student.classId,
         streamId: student.streamId,
-        enrolledClassSubjectIds: enrolledIds,
+        enrolledClassSubjectIds: Array.from(enrolledClassSubjectIds),
         enrolledSubjectIds: Array.from(enrolledSubjectIdSet).map((id) => new mongoose.Types.ObjectId(id)),
         clusterChoices: clusterChoicesToSave,
         status: 'complete'

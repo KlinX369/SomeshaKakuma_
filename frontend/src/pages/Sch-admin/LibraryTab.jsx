@@ -726,6 +726,24 @@ function Reservations({ onChanged }) {
     finally { setBusy(null); }
   };
 
+  const decline = async (id) => {
+    const reason = window.prompt('Reason for declining this request (optional):', '');
+    if (reason === null) return;
+    setBusy(id);
+    try {
+      const res = await secureFetch(`/api/librarian/reservations/${id}/decline`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Decline failed.');
+      await load();
+      onChanged?.();
+    } catch (e) { alert(e.message); }
+    finally { setBusy(null); }
+  };
+
   return (
     <div className="sa-card">
       <div className="sa-table-header">
@@ -734,6 +752,7 @@ function Reservations({ onChanged }) {
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="Pending">Pending</option>
             <option value="Fulfilled">Fulfilled</option>
+            <option value="Declined">Declined</option>
             <option value="Cancelled">Cancelled</option>
           </select>
           <button className="sa-btn secondary" onClick={load} disabled={loading}>
@@ -761,11 +780,14 @@ function Reservations({ onChanged }) {
                 <td>
                   {r.status === 'Pending' && (
                     <div className="sa-actions">
-                      <button className="sa-icon-btn" title="Fulfil" onClick={() => fulfil(r._id)} disabled={busy === r._id}>
+                      <button className="sa-icon-btn" title="Approve and issue book" onClick={() => fulfil(r._id)} disabled={busy === r._id}>
                         <CheckCircle2 size={14} color="#10b981" />
                       </button>
-                      <button className="sa-icon-btn" title="Cancel" onClick={() => cancel(r._id)} disabled={busy === r._id}>
+                      <button className="sa-icon-btn" title="Decline request" onClick={() => decline(r._id)} disabled={busy === r._id}>
                         <XCircle size={14} color="#ef4444" />
+                      </button>
+                      <button className="sa-icon-btn" title="Cancel reservation" onClick={() => cancel(r._id)} disabled={busy === r._id}>
+                        <X size={14} />
                       </button>
                     </div>
                   )}

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { 
-  Users, GraduationCap, Wallet, Megaphone, LayoutDashboard, 
+  Users, User, GraduationCap, Wallet, Megaphone, LayoutDashboard,
   Search, Menu, X, Moon, Sun, LogOut, CheckCircle2,
   Plus, Settings, BookOpen, ShieldCheck, AlertCircle, 
   UserX, UserCheck, Trash2, Zap, Edit, KeyRound, BookMarked,
@@ -173,9 +173,10 @@ const fetchSchoolAnnouncements = async () => {
 // HELPERS
 // =========================================================
 const USER_CATEGORIES = {
-  admin:      ['sch-admin', 'academic', 'finance', 'librarian', 'admin'],
+  admin:      ['sch-admin'],
   student:    ['student'],
   instructor: ['instructor', 'tutor'],
+  others:     ['academic', 'finance', 'librarian', 'admin'],
 };
 
 const categorizeUser = (u) => {
@@ -187,6 +188,12 @@ const categorizeUser = (u) => {
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleString() : '—');
 const fmtDateTime = (v) => v ? new Date(v).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+const fmtDuration = (seconds) => {
+  const total = Math.max(0, Math.floor(Number(seconds || 0)));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+};
 const fmtBytes = (b) => {
   if (!b) return '0 B';
   if (b < 1024) return `${b} B`;
@@ -329,11 +336,12 @@ export default function SchAdminDashboard() {
   const [annError, setAnnError] = useState('');
   const [annSubmitting, setAnnSubmitting] = useState(false);
   const [uploadingAnnFile, setUploadingAnnFile] = useState(false);
+  const [uploadingUserPhoto, setUploadingUserPhoto] = useState(false);
 
   // UI State
   const [acadSubTab, setAcadSubTab] = useState('subjects');
   const [searchQuery, setSearchQuery] = useState('');
-  const [userCategory, setUserCategory] = useState('admin');
+  const [userCategory, setUserCategory] = useState('student');
   
   // Modal States
   const [modalOpen, setModalOpen] = useState(false);
@@ -358,6 +366,8 @@ export default function SchAdminDashboard() {
     admissionNumber: '', guardianName: '', guardianPhone: '', guardianEmail: '',
     guardianRelationship: 'Guardian', departmentId: '',
     isClassTeacher: false, classTeacherStreamId: '',
+    photoUrl: '', dateOfBirth: '', gender: '', nationality: '', admissionDate: '',
+    studentPhone: '', personalEmail: '', medicalCondition: '', medicalRecommendation: '',
   });
   const [subjectForm, setSubjectForm] = useState({ name: '', code: '' });
   const [classForm, setClassForm] = useState({ name: '' });
@@ -531,6 +541,28 @@ export default function SchAdminDashboard() {
     setAnnForm(f => ({ ...f, attachments: f.attachments.filter((_, i) => i !== idx) }));
   };
 
+  const handleUserPhotoUpload = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadingUserPhoto(true);
+    setFormError('');
+    try {
+      const formData = new FormData();
+      formData.append('context', 'PROFILE_PIC');
+      formData.append('file', file);
+      const response = await secureFetch('/api/upload', { method: 'POST', body: formData });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Profile photo upload failed.');
+      if (!data.url) throw new Error('Upload did not return a profile photo URL.');
+      setUserForm((current) => ({ ...current, photoUrl: data.url }));
+    } catch (uploadError) {
+      setFormError(uploadError.message || 'Profile photo upload failed.');
+    } finally {
+      setUploadingUserPhoto(false);
+      event.target.value = '';
+    }
+  };
+
   const handleSubmitAnnouncement = async (e) => {
     e.preventDefault();
     setAnnError('');
@@ -606,6 +638,8 @@ export default function SchAdminDashboard() {
         admissionNumber: '', guardianName: '', guardianPhone: '', guardianEmail: '',
         guardianRelationship: 'Guardian', departmentId: '',
         isClassTeacher: false, classTeacherStreamId: '',
+        photoUrl: '', dateOfBirth: '', gender: '', nationality: '', admissionDate: '',
+        studentPhone: '', personalEmail: '', medicalCondition: '', medicalRecommendation: '',
       });
     }
     if (type === 'subject') setSubjectForm(data ? { name: data.name, code: data.code } : { name: '', code: '' });
@@ -649,6 +683,15 @@ export default function SchAdminDashboard() {
       departmentId: u.departmentId?._id || u.departmentId || '',
       isClassTeacher: Boolean(u.isClassTeacher),
       classTeacherStreamId: u.classTeacherStreamId?._id || u.classTeacherStreamId || '',
+      photoUrl: u.photoUrl || u.avatar || '',
+      dateOfBirth: u.dateOfBirth ? String(u.dateOfBirth).slice(0, 10) : '',
+      gender: u.gender || '',
+      nationality: u.nationality || '',
+      admissionDate: u.admissionDate ? String(u.admissionDate).slice(0, 10) : '',
+      studentPhone: u.studentPhone || '',
+      personalEmail: u.personalEmail || '',
+      medicalCondition: u.medicalCondition || '',
+      medicalRecommendation: u.medicalRecommendation || '',
     });
     setEditingStudentProfile(null);
     setEditingInstructorProfile(null);
@@ -673,6 +716,15 @@ export default function SchAdminDashboard() {
             guardianRelationship: p.guardianRelationship || prev.guardianRelationship,
             classId: p.classId || prev.classId,
             streamId: p.streamId || prev.streamId,
+            photoUrl: p.photoUrl || prev.photoUrl,
+            dateOfBirth: p.dateOfBirth ? String(p.dateOfBirth).slice(0, 10) : '',
+            gender: p.gender || '',
+            nationality: p.nationality || '',
+            admissionDate: p.admissionDate ? String(p.admissionDate).slice(0, 10) : '',
+            studentPhone: p.studentPhone || '',
+            personalEmail: p.personalEmail || '',
+            medicalCondition: p.medicalCondition || '',
+            medicalRecommendation: p.medicalRecommendation || '',
           }));
         }
       } catch (error) {
@@ -708,7 +760,11 @@ export default function SchAdminDashboard() {
       let payload = {};
 
       if (modalType === 'user') {
-        url = editingId ? `/api/sch-admin/users/${editingId}` : '/api/sch-admin/users';
+        url = editingId
+          ? `/api/sch-admin/users/${editingId}`
+          : userForm.role === 'sch-admin'
+            ? '/api/sch-admin/admins/invitations'
+            : '/api/sch-admin/users';
         if (editingId && editingUser?.role === 'student') {
           payload = {
             name: userForm.name,
@@ -720,6 +776,15 @@ export default function SchAdminDashboard() {
             guardianPhone: userForm.guardianPhone,
             guardianEmail: userForm.guardianEmail,
             guardianRelationship: userForm.guardianRelationship,
+            photoUrl: userForm.photoUrl,
+            dateOfBirth: userForm.dateOfBirth || null,
+            gender: userForm.gender || null,
+            nationality: userForm.nationality,
+            admissionDate: userForm.admissionDate || null,
+            studentPhone: userForm.studentPhone,
+            personalEmail: userForm.personalEmail,
+            medicalCondition: userForm.medicalCondition,
+            medicalRecommendation: userForm.medicalRecommendation,
           };
         } else if (editingId) {
           payload = {
@@ -733,14 +798,16 @@ export default function SchAdminDashboard() {
             payload.classTeacherStreamId = userForm.isClassTeacher ? (userForm.classTeacherStreamId || null) : null;
           }
         } else {
-          payload = {
-            name: userForm.name,
-            email: userForm.email,
-            role: userForm.role,
-            classId: userForm.classId,
-            streamId: userForm.streamId,
-            departmentId: userForm.departmentId || null,
-          };
+          payload = userForm.role === 'sch-admin'
+            ? { name: userForm.name, email: userForm.email }
+            : {
+              name: userForm.name,
+              email: userForm.email,
+              role: userForm.role,
+              classId: userForm.classId,
+              streamId: userForm.streamId,
+              departmentId: userForm.departmentId || null,
+            };
         }
       } else if (modalType === 'subject') {
         url = editingId ? `/api/sch-admin/academics/subjects/${editingId}` : '/api/sch-admin/academics/subjects';
@@ -767,14 +834,14 @@ export default function SchAdminDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Failed to save.');
       setModalOpen(false);
       setEditingUser(null);
       setEditingStudentProfile(null);
       setEditingInstructorProfile(null);
       loadData();
-      alert('Saved successfully!');
+      alert(data.message || 'Saved successfully!');
     } catch (err) {
       setFormError(err.message);
     } finally {
@@ -1035,10 +1102,10 @@ export default function SchAdminDashboard() {
   }, { admin: 0, student: 0, instructor: 0, others: 0 });
 
   const userCategoryTabs = [
-    { id: 'admin',      label: 'Admin',       icon: ShieldCheck,    count: categoryCounts.admin },
     { id: 'student',    label: 'Students',    icon: GraduationCap,  count: categoryCounts.student },
     { id: 'instructor', label: 'Instructors', icon: Users,          count: categoryCounts.instructor },
-    { id: 'others',     label: 'Others',      icon: UserCheck,      count: categoryCounts.others },
+    { id: 'admin',      label: 'School admins', icon: ShieldCheck,  count: categoryCounts.admin },
+    { id: 'others',     label: 'Other staff', icon: UserCheck,      count: categoryCounts.others },
   ];
 
   const modalStreams = streams.filter(s => s.classId?._id === userForm.classId);
@@ -1347,18 +1414,23 @@ export default function SchAdminDashboard() {
               </div>
               <div className="sa-table-wrapper">
                 <table className="sa-table">
-                  <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+                  <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Time spent</th><th>Status</th><th>Actions</th></tr></thead>
                   <tbody>
                     {filteredUsers.map(u => (
                       <tr key={u._id} className="sa-row-clickable" onClick={() => openUserProfile(u)}>
                         <td><div className="user-cell-with-avatar"><RowAvatar user={u} /><b>{u.name}</b></div></td>
                         <td>{u.email}</td>
                         <td onClick={(e) => e.stopPropagation()}>
-                          <select className="sa-role-select" value={u.role} onChange={(e) => handleRoleChange(u._id, e.target.value)} disabled={u.email === user.email}>
-                            <option value="student">Student</option><option value="instructor">Instructor</option>
-                            <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
-                          </select>
+                          {u.role === 'sch-admin' ? (
+                            <span className="sa-badge">School Admin</span>
+                          ) : (
+                            <select className="sa-role-select" value={u.role} onChange={(e) => handleRoleChange(u._id, e.target.value)} disabled={u.email === user.email}>
+                              <option value="student">Student</option><option value="instructor">Instructor</option>
+                              <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
+                            </select>
+                          )}
                         </td>
+                        <td>{fmtDuration(u.totalTimeSeconds)}</td>
                         <td><span className={`sa-badge ${u.isActive ? 'success' : 'danger'}`}>{u.isActive ? 'Active' : 'Disabled'}</span></td>
                         <td onClick={(e) => e.stopPropagation()}>
                           <div className="sa-actions">
@@ -1376,7 +1448,7 @@ export default function SchAdminDashboard() {
                         </td>
                       </tr>
                     ))}
-                    {filteredUsers.length === 0 && <tr><td colSpan="5" className="sa-empty">No {userCategory === 'student' ? 'students' : userCategory === 'instructor' ? 'instructors' : userCategory === 'admin' ? 'admins' : 'users'} found{searchQuery ? ' matching your search' : ''}.</td></tr>}
+                    {filteredUsers.length === 0 && <tr><td colSpan="6" className="sa-empty">No {userCategory === 'student' ? 'students' : userCategory === 'instructor' ? 'instructors' : userCategory === 'admin' ? 'school admins' : 'staff'} found{searchQuery ? ' matching your search' : ''}.</td></tr>}
                   </tbody>
                 </table>
               </div>
@@ -1658,12 +1730,27 @@ export default function SchAdminDashboard() {
               <>
                 <div className="sa-form-group"><label>Full Name</label><input type="text" required value={userForm.name} onChange={e => setUserForm({ ...userForm, name: e.target.value })} /></div>
                 <div className="sa-form-group"><label>Email</label><input type="email" required value={userForm.email} onChange={e => setUserForm({ ...userForm, email: e.target.value })} /></div>
+                {editingId && editingUser?.role === 'student' && (
+                  <div className="sa-form-group">
+                    <label>Profile picture</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div className="row-avatar" style={{ width: 56, height: 56 }}>
+                        {userForm.photoUrl ? <img src={userForm.photoUrl} alt="" /> : <User size={20} />}
+                      </div>
+                      <label className="sa-btn secondary" style={{ cursor: 'pointer' }}>
+                        <Upload size={14} /> {uploadingUserPhoto ? 'Uploading…' : userForm.photoUrl ? 'Change photo' : 'Add photo'}
+                        <input type="file" accept="image/*" hidden onChange={handleUserPhotoUpload} disabled={uploadingUserPhoto} />
+                      </label>
+                    </div>
+                  </div>
+                )}
                 {!editingId && (
                   <div className="sa-form-group">
                     <label>Role</label>
                     <select value={userForm.role} onChange={e => setUserForm({ ...userForm, role: e.target.value, classId: '', streamId: '', departmentId: '' })}>
                       <option value="student">Student</option><option value="instructor">Instructor</option>
                       <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
+                      <option value="sch-admin">School administrator (invite)</option>
                     </select>
                   </div>
                 )}
@@ -1712,6 +1799,25 @@ export default function SchAdminDashboard() {
                           <div className="sa-form-group"><label>Relationship</label><input type="text" value={userForm.guardianRelationship} onChange={e => setUserForm({ ...userForm, guardianRelationship: e.target.value })} /></div>
                         </div>
                         <div className="sa-form-group"><label>Guardian Email</label><input type="email" value={userForm.guardianEmail} onChange={e => setUserForm({ ...userForm, guardianEmail: e.target.value })} /></div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div className="sa-form-group"><label>Date of Birth</label><input type="date" value={userForm.dateOfBirth} onChange={e => setUserForm({ ...userForm, dateOfBirth: e.target.value })} /></div>
+                          <div className="sa-form-group"><label>Admission Date</label><input type="date" value={userForm.admissionDate} onChange={e => setUserForm({ ...userForm, admissionDate: e.target.value })} /></div>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div className="sa-form-group">
+                            <label>Gender</label>
+                            <select value={userForm.gender} onChange={e => setUserForm({ ...userForm, gender: e.target.value })}>
+                              <option value="">Not set</option><option>Male</option><option>Female</option><option>Other</option><option>Prefer not to say</option>
+                            </select>
+                          </div>
+                          <div className="sa-form-group"><label>Nationality</label><input value={userForm.nationality} onChange={e => setUserForm({ ...userForm, nationality: e.target.value })} /></div>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                          <div className="sa-form-group"><label>Student Phone</label><input type="tel" value={userForm.studentPhone} onChange={e => setUserForm({ ...userForm, studentPhone: e.target.value })} /></div>
+                          <div className="sa-form-group"><label>Personal Email</label><input type="email" value={userForm.personalEmail} onChange={e => setUserForm({ ...userForm, personalEmail: e.target.value })} /></div>
+                        </div>
+                        <div className="sa-form-group"><label>Medical Condition / Support Needs</label><textarea rows="2" value={userForm.medicalCondition} onChange={e => setUserForm({ ...userForm, medicalCondition: e.target.value })} /></div>
+                        <div className="sa-form-group"><label>Medical Recommendation</label><textarea rows="2" value={userForm.medicalRecommendation} onChange={e => setUserForm({ ...userForm, medicalRecommendation: e.target.value })} /></div>
                       </>
                     )}
                     {editingId && editingStudentProfile && (() => {
@@ -2178,6 +2284,10 @@ export default function SchAdminDashboard() {
                     {profileData.role !== 'student' && <div className="up-row"><span className="up-row-label">Department</span><span className="up-row-value">{getDepartmentName(profileData)}</span></div>}
                     <div className="up-row"><span className="up-row-label">Status</span><span className="up-row-value">{profileData.isActive ? 'Active' : 'Disabled'}{profileData.isVerified ? ' · Verified' : ' · Unverified'}</span></div>
                     <div className="up-row"><span className="up-row-label">Account Created</span><span className="up-row-value">{fmtDate(profileData.createdAt)}</span></div>
+                    <div className="up-row"><span className="up-row-label">Total time spent</span><span className="up-row-value">{fmtDuration(profileData.totalTimeSeconds)}</span></div>
+                    <div className="up-row"><span className="up-row-label">Last visit</span><span className="up-row-value">{fmtDateTime(profileData.lastVisitAt)}</span></div>
+                    <div className="up-row"><span className="up-row-label">Last active</span><span className="up-row-value">{fmtDateTime(profileData.lastSeenAt)}</span></div>
+                    <div className="up-row"><span className="up-row-label">Login count</span><span className="up-row-value">{Number(profileData.loginCount || 0).toLocaleString()}</span></div>
                   </div>
                 </div>
               </>

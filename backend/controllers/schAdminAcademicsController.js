@@ -586,53 +586,73 @@ exports.getStreamStats = async (req, res) => {
     });
     const rosterStudentIds = new Set(students.map((student) => String(student._id)));
     const studentById = new Map(students.map((student) => [String(student._id), student]));
-
-    const subjectBreakdown = await Promise.all(
-      [...subjectById.values()].map(async (cs) => {
-        const subject = cs.subjectId;
-        const isMandatory = Boolean(cs.isMandatory || subject?.isCompulsory);
-        let subjectStudents;
-
-        if (isMandatory) {
-          subjectStudents = students;
-        } else {
-          const enrollmentConditions = [{ enrolledSubjectIds: subject._id }];
-          if (cs._id) enrollmentConditions.push({ enrolledClassSubjectIds: cs._id });
-          const enrollmentRows = await Enrollment.find({
-            schoolId,
-            streamId: stream._id,
-            $or: enrollmentConditions,
-          }).select('studentId').lean();
-          const subjectStudentIds = new Set(
-            enrollmentRows
-              .map((enrollment) => String(enrollment.studentId))
-              .filter((studentId) => rosterStudentIds.has(studentId))
-          );
-          subjectStudents = [...subjectStudentIds]
-            .map((studentId) => studentById.get(studentId))
-            .filter(Boolean);
-        }
-
-        const count = subjectStudents.length;
-        return {
-          classSubjectId: cs._id || null,
-          subjectId: subject?._id,
-          name: subject?.name || 'Unknown',
-          code: subject?.code || '',
-          isMandatory,
-          enrolledCount: count,
-          percentage: totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0,
-          students: subjectStudents.map((student) => ({
-            _id: student._id,
-            name: student.name,
-            email: student.email || '',
-            studentId: student.studentId || '',
-            gender: student.gender || '',
-            photoUrl: student.photoUrl || student.avatar || '',
-          })),
-        };
-      })
+    const optionalSubjects = [...subjectById.values()].filter((classSubject) => (
+      !classSubject.isMandatory && !classSubject.subjectId?.isCompulsory
+    ));
+    const optionalSubjectIds = new Set(optionalSubjects.map((classSubject) => String(classSubject.subjectId._id)));
+    const optionalClassSubjectIds = new Map(
+      optionalSubjects
+        .filter((classSubject) => classSubject._id)
+        .map((classSubject) => [String(classSubject._id), String(classSubject.subjectId._id)])
     );
+    const enrollmentConditions = [];
+    if (optionalSubjectIds.size) {
+      enrollmentConditions.push({ enrolledSubjectIds: { $in: [...optionalSubjectIds] } });
+    }
+    if (optionalClassSubjectIds.size) {
+      enrollmentConditions.push({ enrolledClassSubjectIds: { $in: [...optionalClassSubjectIds.keys()] } });
+    }
+    const enrollmentRows = enrollmentConditions.length
+      ? await Enrollment.find({
+        schoolId,
+        streamId: stream._id,
+        $or: enrollmentConditions,
+      }).select('studentId enrolledSubjectIds enrolledClassSubjectIds').lean()
+      : [];
+    const enrolledStudentsBySubject = new Map(
+      [...optionalSubjectIds].map((subjectId) => [subjectId, new Set()])
+    );
+    enrollmentRows.forEach((enrollment) => {
+      const studentId = String(enrollment.studentId);
+      if (!rosterStudentIds.has(studentId)) return;
+      (enrollment.enrolledSubjectIds || []).forEach((subjectId) => {
+        const key = String(subjectId);
+        if (enrolledStudentsBySubject.has(key)) enrolledStudentsBySubject.get(key).add(studentId);
+      });
+      (enrollment.enrolledClassSubjectIds || []).forEach((classSubjectId) => {
+        const subjectId = optionalClassSubjectIds.get(String(classSubjectId));
+        if (subjectId) enrolledStudentsBySubject.get(subjectId).add(studentId);
+      });
+    });
+
+    const subjectBreakdown = [...subjectById.values()].map((cs) => {
+      const subject = cs.subjectId;
+      const isMandatory = Boolean(cs.isMandatory || subject?.isCompulsory);
+      const subjectStudents = isMandatory
+        ? students
+        : [...(enrolledStudentsBySubject.get(String(subject._id)) || [])]
+          .map((studentId) => studentById.get(studentId))
+          .filter(Boolean);
+
+      const count = subjectStudents.length;
+      return {
+        classSubjectId: cs._id || null,
+        subjectId: subject?._id,
+        name: subject?.name || 'Unknown',
+        code: subject?.code || '',
+        isMandatory,
+        enrolledCount: count,
+        percentage: totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0,
+        students: subjectStudents.map((student) => ({
+          _id: student._id,
+          name: student.name,
+          email: student.email || '',
+          studentId: student.studentId || '',
+          gender: student.gender || '',
+          photoUrl: student.photoUrl || student.avatar || '',
+        })),
+      };
+    });
     subjectBreakdown.sort((a, b) => {
       if (a.isMandatory !== b.isMandatory) return a.isMandatory ? -1 : 1;
       return b.enrolledCount - a.enrolledCount;

@@ -1,4 +1,6 @@
+const fs = require('fs');
 const School = require('../models/School');
+const { hasValidFileSignature } = require('../middleware/upload');
 
 const TERM_VALUES = new Set(['', 'term1', 'term2', 'term3']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -76,6 +78,42 @@ exports.getSchoolSettings = async (req, res) => {
     if (error.statusCode === 500) console.error('[SCHOOL SETTINGS LOAD ERROR]', error);
     return res.status(error.statusCode || 500).json({
       message: error.statusCode ? error.message : 'Unable to load school settings.',
+    });
+  }
+};
+
+exports.uploadSchoolLogo = async (req, res) => {
+  const removeUploadedFile = async () => {
+    if (!req.file?.path) return;
+    try {
+      await fs.promises.unlink(req.file.path);
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.error('[SCHOOL LOGO CLEANUP ERROR]', error);
+    }
+  };
+
+  try {
+    assertSchoolAdmin(req);
+    if (!req.file) return res.status(400).json({ message: 'Choose a PNG, JPEG, or WebP logo image.' });
+    if (!await hasValidFileSignature(req.file.path, req.file.mimetype)) {
+      await removeUploadedFile();
+      return res.status(400).json({ message: 'The uploaded file content is not a valid PNG, JPEG, or WebP image.' });
+    }
+
+    const school = await findSchool(req);
+    const relativeUrl = `/uploads/school-logos/${req.user.schoolId}/${req.file.filename}`;
+    const configuredBackendUrl = String(process.env.BACKEND_URL || '').trim();
+    const origin = configuredBackendUrl
+      ? new URL(configuredBackendUrl).origin
+      : `${req.protocol}://${req.get('host')}`;
+    school.logo = new URL(relativeUrl, origin).toString();
+    await school.save();
+    return res.status(200).json({ logo: school.logo, school: serializeSchool(school) });
+  } catch (error) {
+    await removeUploadedFile();
+    if (error.statusCode === 500) console.error('[SCHOOL LOGO UPLOAD ERROR]', error);
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode ? error.message : 'Unable to save the school logo.',
     });
   }
 };

@@ -15,7 +15,7 @@ const questionOptionSchema = new mongoose.Schema({
 const questionSchema = new mongoose.Schema({
   type: {
     type: String,
-    enum: ['short_answer', 'long_answer', 'multiple_choice', 'fill_in_blank'],
+    enum: ['short_answer', 'long_answer', 'single_choice', 'multiple_choice', 'fill_in_blank'],
     required: true,
   },
   text:         { type: String, required: true, trim: true, maxlength: 2000 },

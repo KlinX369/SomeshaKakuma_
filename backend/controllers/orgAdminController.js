@@ -13,6 +13,24 @@ const jwt = require('jsonwebtoken');
 
 const generatePassword = () => crypto.randomBytes(5).toString('hex') + '!A';
 
+async function getSchoolAccountCounts(schoolIds) {
+  if (!schoolIds.length) return new Map();
+  const rows = await Schema.aggregate([
+    { $match: { schoolId: { $in: schoolIds } } },
+    {
+      $group: {
+        _id: '$schoolId',
+        students: { $sum: { $cond: [{ $eq: ['$role', 'student'] }, 1, 0] } },
+        staff: { $sum: { $cond: [{ $ne: ['$role', 'student'] }, 1, 0] } },
+      },
+    },
+  ]);
+  return new Map(rows.map((row) => [String(row._id), {
+    students: row.students,
+    staff: row.staff,
+  }]));
+}
+
 /* =========================================================
    Private helper — dispatch notifications to sch-admins
    ========================================================= */
@@ -58,16 +76,17 @@ async function dispatchAnnouncementNotifications({ announcement, orgId }) {
 exports.getNetworkStats = async (req, res) => {
   try {
     const orgId = req.user.orgId || req.user._id;
-    const schools = await School.find({ orgId });
+    const schools = await School.find({ orgId }).select('_id').lean();
     const schoolIds = schools.map((s) => s._id);
-
-    const totalStudents = await Schema.countDocuments({ schoolId: { $in: schoolIds }, role: 'student' });
-    const totalStaff = await Schema.countDocuments({ schoolId: { $in: schoolIds }, role: { $ne: 'student' } });
+    const accountCounts = await getSchoolAccountCounts(schoolIds);
+    const totals = [...accountCounts.values()].reduce((counts, schoolCounts) => ({
+      totalStudents: counts.totalStudents + schoolCounts.students,
+      totalStaff: counts.totalStaff + schoolCounts.staff,
+    }), { totalStudents: 0, totalStaff: 0 });
 
     res.status(200).json({
       totalSchools: schools.length,
-      totalStudents,
-      totalStaff,
+      ...totals,
       revenue: 'KES 0',
     });
   } catch (error) {
@@ -81,20 +100,21 @@ exports.getNetworkStats = async (req, res) => {
 exports.getSchools = async (req, res) => {
   try {
     const orgId = req.user.orgId || req.user._id;
-    const schools = await School.find({ orgId });
-
-    const schoolsWithStats = await Promise.all(schools.map(async (school) => {
-      const students = await Schema.countDocuments({ schoolId: school._id, role: 'student' });
-      const staff = await Schema.countDocuments({ schoolId: school._id, role: { $ne: 'student' } });
+    const schools = await School.find({ orgId })
+      .select('_id name code address')
+      .lean();
+    const accountCounts = await getSchoolAccountCounts(schools.map((school) => school._id));
+    const schoolsWithStats = schools.map((school) => {
+      const counts = accountCounts.get(String(school._id)) || { students: 0, staff: 0 };
       return {
         id: school._id,
         name: school.name,
         code: school.code,
         address: school.address,
-        students,
-        staff,
+        students: counts.students,
+        staff: counts.staff,
       };
-    }));
+    });
 
     res.status(200).json(schoolsWithStats);
   } catch (error) {

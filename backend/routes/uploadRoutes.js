@@ -1,9 +1,15 @@
 
 const express = require('express');
+const fs = require('fs');
 const router = express.Router();
 
 const { protect } = require('../middleware/authMiddleware');
-const { upload, normalizeContext } = require('../middleware/upload');
+const {
+  upload,
+  assignmentUpload,
+  normalizeContext,
+  hasValidFileSignature,
+} = require('../middleware/upload');
 
 // PUBLIC diagnostic endpoint — confirms that the route is mounted
 router.get('/ping', (req, res) => {
@@ -18,23 +24,42 @@ router.get('/ping', (req, res) => {
 router.use(protect);
 
 // Upload a file
-router.post('/', upload.single('file'), (req, res) => {
+router.post('/', (req, res, next) => {
+  const uploader = normalizeContext(req.query?.context) === 'assignment_submit'
+    ? assignmentUpload
+    : upload;
+  uploader.single('file')(req, res, (error) => {
+    if (!error) return next();
+    const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : (error.statusCode || 400);
+    return res.status(status).json({ message: error.message || 'File upload failed.' });
+  });
+}, async (req, res) => {
   if (!req.file) {
     return res.status(400).json({
       message: 'No file uploaded.',
     });
   }
 
+  if (!await hasValidFileSignature(req.file.path, req.file.mimetype)) {
+    try {
+      await fs.promises.unlink(req.file.path);
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.error('[UPLOAD INVALID FILE CLEANUP ERROR]', error);
+    }
+    return res.status(400).json({ message: 'The uploaded file content does not match its declared type.' });
+  }
+
   // Normalize the upload context from the request body or query
   const context = normalizeContext(
-    req.body?.context || req.query?.context
+    req.query?.context || req.body?.context
   );
 
   // Identify the authenticated user's school
   const schoolId = String(req.user.schoolId || 'unknown');
 
   // Construct the relative and absolute file URLs
-  const relativeUrl = `/uploads/${context}/${schoolId}/${req.file.filename}`;
+  const ownerSegment = context === 'assignment_submit' ? `/${req.user._id}` : '';
+  const relativeUrl = `/uploads/${context}/${schoolId}${ownerSegment}/${req.file.filename}`;
   const absoluteUrl = `${req.protocol}://${req.get('host')}${relativeUrl}`;
 
   // Return upload details

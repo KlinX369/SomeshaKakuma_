@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { secureFetch } from '../auth/authApi';
 import VerifiedDocumentCopy from '../components/VerifiedDocumentCopy';
 import BrandLogo from '../components/BrandLogo';
+import { Building2, Check, CheckCircle2, HeartHandshake, Layers3, Network } from 'lucide-react';
 
 const fetchDocumentVerification = async (code) => {
   const response = await secureFetch(`/api/document-verification/public/${encodeURIComponent(String(code || '').trim().toUpperCase())}`);
@@ -21,9 +22,17 @@ export default function LandingPage() {
   const [verifyMessage, setVerifyMessage] = useState('');
   const [verificationResult, setVerificationResult] = useState(null);
   const [isVerifying, setIsVerifying] = useState(() => (
-    /^SK-[A-F0-9]{32}$/i.test(new URLSearchParams(window.location.search).get('verify') || '')
+    /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/i.test(new URLSearchParams(window.location.search).get('verify') || '')
   ));
   const [formData, setFormData] = useState({ name: '', email: '', interest: 'School / institution' });
+  const [platformPricing, setPlatformPricing] = useState(null);
+  const [pricingError, setPricingError] = useState('');
+
+  const formatLicensePrice = (amount) => (
+    Number.isSafeInteger(amount)
+      ? `${platformPricing?.currency || 'KES'} ${amount.toLocaleString('en-KE')}`
+      : 'Price not set'
+  );
 
   const showToast = (message) => {
     setToast({ visible: true, message });
@@ -46,6 +55,22 @@ export default function LandingPage() {
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadPricing = async () => {
+      try {
+        const response = await secureFetch('/api/platform-billing/pricing');
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Platform pricing is temporarily unavailable.');
+        if (active) setPlatformPricing(data);
+      } catch (error) {
+        if (active) setPricingError(error.message || 'Platform pricing is temporarily unavailable.');
+      }
+    };
+    void loadPricing();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -85,7 +110,7 @@ export default function LandingPage() {
   useEffect(() => {
     let active = true;
     const code = new URLSearchParams(window.location.search).get('verify');
-    if (!/^SK-[A-F0-9]{32}$/i.test(code || '')) return () => { active = false; };
+    if (!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/i.test(code || '')) return () => { active = false; };
     fetchDocumentVerification(code)
       .then(({ ok, result }) => {
         if (!active) return;
@@ -190,7 +215,7 @@ export default function LandingPage() {
                 <a className="hero-text-link" href="#platform">Explore the platform <span aria-hidden="true">↓</span></a>
               </div>
               <div className="hero-footnote">
-                <span className="hero-footnote-icon" aria-hidden="true">✓</span>
+                <span className="hero-footnote-icon" aria-hidden="true"><CheckCircle2 size={15} /></span>
                 A shared workspace for schools, learners and education partners
               </div>
             </div>
@@ -225,8 +250,8 @@ export default function LandingPage() {
                   </div>
                 </div>
               </div>
-              <div className="visual-float visual-float-top"><span className="float-check">✓</span><span><strong>Verified</strong><small>Certificates</small></span></div>
-              <div className="visual-float visual-float-bottom"><span className="float-stack">▤</span><span><strong>Connected records</strong><small>One shared workspace</small></span></div>
+              <div className="visual-float visual-float-top"><span className="float-check"><CheckCircle2 size={16} /></span><span><strong>Verified</strong><small>Certificates</small></span></div>
+              <div className="visual-float visual-float-bottom"><span className="float-stack"><Layers3 size={16} /></span><span><strong>Connected records</strong><small>One shared workspace</small></span></div>
             </div>
           </div>
           <div className="hero-bottom-line"><span>EDUCATION DATA, CONNECTED</span><span>01 — A MORE COORDINATED APPROACH</span></div>
@@ -256,9 +281,9 @@ export default function LandingPage() {
                 visibility for the people responsible for supporting education.
               </p>
               <ul className="feature-checks">
-                <li><span>✓</span> Essential school records in one clean workspace.</li>
-                <li><span>✓</span> Real-time progress visibility across supported schools.</li>
-                <li><span>✓</span> Evidence-informed planning from consistent data.</li>
+                <li><span><Check size={14} /></span> Essential school records in one clean workspace.</li>
+                <li><span><Check size={14} /></span> Real-time progress visibility across supported schools.</li>
+                <li><span><Check size={14} /></span> Evidence-informed planning from consistent data.</li>
               </ul>
             </div>
             <div className="insight-panel">
@@ -364,7 +389,7 @@ export default function LandingPage() {
                 <p>Enter the unique reference printed on an issued school document.</p>
                 <label htmlFor="document-code">Document reference / verification code</label>
                 <div className="verify-input-wrap">
-                  <input id="document-code" name="document-code" placeholder="e.g. SK-4D7A… (32 characters)" required autoComplete="off" value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)} />
+                  <input id="document-code" name="document-code" placeholder="8-character verification code" maxLength={8} required autoComplete="off" value={verifyCode} onChange={(e) => setVerifyCode(e.target.value.toUpperCase())} />
                   <button className="button button-green" type="submit" disabled={isVerifying}>{isVerifying ? 'Checking…' : 'Verify'} <span>→</span></button>
                 </div>
                 <span className="verify-help">Enter the code exactly as it appears on the document.</span>
@@ -372,7 +397,7 @@ export default function LandingPage() {
                 <VerifiedDocumentCopy result={verificationResult} />
               </form>
             </div>
-            <p className="disclaimer">Verification codes are unguessable and institution-scoped. Only an issued, active document can be viewed here.</p>
+            <p className="disclaimer">Each eight-character code can be checked against its signed record. Only an issued, active document can be viewed here.</p>
           </div>
         </section>
 
@@ -382,30 +407,31 @@ export default function LandingPage() {
             <div className="section-heading-centered"><span className="section-kicker">06 / PREMIUM ACCESS</span><h2 className="section-title">Choose the workspace<br /><span>that fits your mission.</span></h2><p className="body-copy">Start where you work today. Expand as your institution or network grows.</p></div>
             <div className="pricing-grid">
               <article className="price-card">
-                <div className="price-card-top"><span className="price-icon">▦</span><span className="price-type">INSTITUTION PREMIUM</span></div>
+                <div className="price-card-top"><span className="price-icon"><Building2 size={20} /></span><span className="price-type">INSTITUTION PREMIUM</span></div>
                 <p className="price-description">For a school or learning institution managing its own operations.</p>
-                <div className="price-amount"><strong>KES 2,500</strong><span>/ month</span></div>
-                <p className="price-billing">Billed per institution</p>
+                <div className="price-amount"><strong>{formatLicensePrice(platformPricing?.institutionMonthlyPrice)}</strong><span>/ month</span></div>
+                <p className="price-billing">Yearly {formatLicensePrice(platformPricing?.institutionYearlyPrice)} · Lifetime {formatLicensePrice(platformPricing?.institutionLifetimePrice)}</p>
                 <div className="price-divider" />
                 <ul className="price-features">
                   <li>Institution administration workspace</li><li>Student and staff records</li><li>Classes, attendance and assessments</li><li>Fees and institutional reports</li><li>Standard support and document tools</li>
                 </ul>
-                <button type="button" className="button button-outline button-full" onClick={() => openModal('Enquire about Institution Premium', 'Share your details to register interest in the Institution Premium plan. The displayed price is a proposed starting price, not a live checkout.', 'School / institution')}>Choose Institution <span>↗</span></button>
+                <button type="button" className="button button-outline button-full" onClick={() => navigate('/purchase?type=institution')}>Purchase Institution <span>↗</span></button>
               </article>
               <article className="price-card price-card-featured">
                 <span className="network-badge">FOR SCHOOL NETWORKS</span>
-                <div className="price-card-top"><span className="price-icon">⌘</span><span className="price-type">ORGANIZATION PREMIUM</span></div>
+                <div className="price-card-top"><span className="price-icon"><Network size={20} /></span><span className="price-type">ORGANIZATION PREMIUM</span></div>
                 <p className="price-description">For NGOs, foundations and partners overseeing multiple institutions.</p>
-                <div className="price-amount"><strong>KES 5,000</strong><span>/ month</span></div>
-                <p className="price-billing">Organization base plan</p>
+                <div className="price-amount"><strong>{formatLicensePrice(platformPricing?.organizationMonthlyPrice)}</strong><span>/ month</span></div>
+                <p className="price-billing">Yearly {formatLicensePrice(platformPricing?.organizationYearlyPrice)} · Lifetime {formatLicensePrice(platformPricing?.organizationLifetimePrice)}</p>
                 <div className="price-divider" />
                 <ul className="price-features">
                   <li>Organization portfolio dashboard</li><li>Multi-school and regional oversight</li><li>School comparison and analytics</li><li>Donor, grant and funding oversight</li><li>Programme monitoring and reports</li><li>Scoped organization and regional access</li>
                 </ul>
-                <button type="button" className="button button-green button-full" onClick={() => openModal('Enquire about Organization Premium', 'Share your details to register interest in the Organization Premium plan. The displayed price is a proposed starting price, not a live checkout.', 'Organization / NGO')}>Choose Organization <span>↗</span></button>
+                <button type="button" className="button button-green button-full" onClick={() => navigate('/purchase?type=organization')}>Purchase Organization <span>↗</span></button>
               </article>
             </div>
-            <p className="disclaimer">Proposed reference prices — not confirmed commercial offers. Final pricing, institution limits, storage, support levels, taxes and additional-school charges should be validated before publication.</p>
+            <p className="disclaimer">{pricingError || 'Monthly, yearly, and lifetime prices are managed by the System Admin. Access is provisioned after payment confirmation and approval.'}</p>
+            <button type="button" className="inline-link" onClick={() => openModal('Talk to the SomeshaKakuma team', 'Share your institution or organization details and our team can help you choose the right workspace plan.', 'School / institution')}>Questions about a plan? Contact us</button>
           </div>
         </section>
 
@@ -413,11 +439,11 @@ export default function LandingPage() {
         <section className="section support-section" id="donate">
           <div className="container">
             <div className="support-panel">
-              <div className="support-mark" aria-hidden="true">✳</div>
+              <div className="support-mark" aria-hidden="true"><HeartHandshake size={26} /></div>
               <div className="support-copy"><span className="section-kicker">07 / SUPPORT THE MISSION</span><h2>Help make learning<br /><span>more connected.</span></h2><p>Your support advances digital access, educator capacity, learning resources and the tools that help schools and education partners coordinate their work.</p></div>
-              <button type="button" className="button button-dark-green button-large" onClick={() => openModal('Support the SomeshaKakuma mission', 'Register your interest in supporting education access and the development of this project. This prototype does not collect or process donations.', 'Individual supporter')}>Support SomeshaKakuma <span>↗</span></button>
+              <button type="button" className="button button-dark-green button-large" onClick={() => navigate('/donate')}>Donate with M-Pesa <span>↗</span></button>
             </div>
-            <p className="disclaimer">Donation collection is not enabled on this demonstration page. A verified payment channel, beneficiary details and transparent giving policy should be published before accepting contributions.</p>
+            <p className="disclaimer">Donations are processed through a secure M-Pesa prompt. A confirmed M-Pesa receipt is shown after successful payment.</p>
           </div>
         </section>
 
@@ -430,7 +456,7 @@ export default function LandingPage() {
               <details><summary>Can an organization manage schools it does not own?</summary><p>Yes. The intended model supports different relationships, including ownership, operation, funding, sponsorship and oversight. Access should be limited to the responsibilities and permissions agreed with each institution.</p></details>
               <details><summary>Can several donors support the same programme?</summary><p>The proposed funding model supports multiple funding partners, grants and programme allocations, allowing contributions and reporting obligations to be tracked separately.</p></details>
               <details><summary>Does the document verification form work yet?</summary><p>The form on this concept page demonstrates the intended user experience only. A live document registry, issuer onboarding process and verification service must be integrated before it can confirm document authenticity.</p></details>
-              <details><summary>Are the prices final?</summary><p>No. The displayed KES amounts are proposed starting prices for discussion. Final plans and limits should be set after validating operating costs, service levels and the needs of participating institutions and organizations.</p></details>
+              <details><summary>Are the prices final?</summary><p>Current monthly, yearly, and lifetime prices are set by the SomeshaKakuma System Admin. Workspace access is created only after payment confirmation and account approval.</p></details>
             </div>
           </div>
         </section>
@@ -750,7 +776,8 @@ const css = `
   .price-divider { height: 1px; margin: 22px 0 20px; background: #e9efea; }
   .price-features { display: grid; gap: 12px; flex: 1; padding: 0; margin: 0 0 25px; list-style: none; }
   .price-features li { position: relative; padding-left: 25px; color: #4f6256; font-size: .82rem; line-height: 1.5; }
-  .price-features li::before { content: '✓'; position: absolute; top: 1px; left: 0; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 50%; background: #e8f5e9; color: #19835a; font-size: .62rem; font-weight: 900; }
+  .price-features li::before { content: ''; position: absolute; top: 1px; left: 0; width: 16px; height: 16px; border-radius: 50%; background: #e8f5e9; }
+  .price-features li::after { content: ''; position: absolute; top: 5px; left: 5px; width: 5px; height: 3px; border-left: 1.5px solid #19835a; border-bottom: 1.5px solid #19835a; transform: rotate(-45deg); }
 
   /* Support */
   .support-section { background: #fff; padding-top: 88px; }

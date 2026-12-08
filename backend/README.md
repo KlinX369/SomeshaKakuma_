@@ -16,6 +16,24 @@ AI_TRANSCRIPTION_MODEL=whisper-1
 
 `AI_API_KEY` may instead be supplied as `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. When using OpenRouter, the service selects its OpenAI-compatible base URL unless `AI_BASE_URL` is set. Set `AI_EMBEDDING_DIMENSIONS` to the exact output dimension of the selected embedding model.
 
+### Setup and credential locations
+
+1. Create an API project at [OpenAI Platform](https://platform.openai.com/) or an OpenAI-compatible provider. Create a server-side API key in that provider's API-key settings, enable billing/usage limits, then set it as `AI_API_KEY` in the backend deployment environment. Choose an embedding model and chat model that your key can access; AutoLessons, summaries, flashcards, and image extraction use the chat model. Keep keys out of frontend variables, source files, browser storage, and logs.
+2. In [MongoDB Atlas](https://cloud.mongodb.com/), create a database user under **Security → Database Access** and configure **Network Access** for the backend's egress IPs. Put the resulting connection string in the backend's `MONGO_URI`; do not expose the database password or allow unrestricted public access in production.
+3. Use an Atlas cluster that supports Atlas Vector Search. In **Data Services → Atlas Search**, create a Vector Search index for the database collection `materialchunks`. The index name must match `ATLAS_VECTOR_INDEX_NAME`, and its vector dimensions must exactly match `AI_EMBEDDING_DIMENSIONS`. The example below uses 1536 dimensions; change both settings together if the chosen embedding model returns a different size.
+4. For video transcripts, select a transcription model supported by the configured API provider and set `AI_TRANSCRIPTION_MODEL`. The provider key must have access to that model. Use a multimodal chat model if instructors need image text extraction.
+5. The current mail transport uses Gmail. Set `EMAIL_USER` to the sending mailbox and create an app password in that Google account's **Security → 2-Step Verification → App passwords** settings; use that value as `EMAIL_APP_PASSWORD`. App passwords require 2-Step Verification and may be restricted by Google Workspace policy. Generate a unique `JWT_SECRET` of at least 32 characters for authentication. Keep these values in the backend host's secret manager; never commit real credentials.
+
+Staff and administrator accounts require email OTP verification on an untrusted device. Choosing to trust a device stores only a hash of a random device token in MongoDB; the browser receives it as an HTTP-only cookie. Clearing that cookie or signing in from another browser/device requires OTP again. Student sign-in intentionally skips staff OTP. Sessions have a 12-hour maximum lifetime and an inactivity timeout selectable as 10, 15, or 30 minutes. In production, serve the frontend and backend over HTTPS and configure the backend CORS allowlist (`FRONTEND_URL`/`FRONTEND_URLS`) for the exact frontend origins.
+
+OTP delivery is limited to five messages per account in a rolling hour, with a one-minute resend cooldown; verification is also rate-limited by source IP. For trusted devices, browsers must accept credentialed cookies. Production frontends and APIs should use HTTPS and preferably a same-site domain/reverse proxy; browsers may block third-party cookies when the frontend and API are on unrelated sites, which makes the browser request OTP again even though the device record exists.
+
+School administrators can invite additional school administrators from **User Management → Create User → School administrator**. Invitees receive a one-time password-setup link that expires after 48 hours; only the token hash is stored. The school logo can be uploaded from **School Settings** as PNG, JPEG, or WebP (up to 2 MB), or set to a trusted HTTPS image URL.
+
+Physical library requests are visible to school administrators and librarians under **Library → Reservations**. Approving a request atomically issues an available copy and creates a loan; declining records a reason and notifies the student. The student can also see the decision and feedback under **My requests**.
+
+For local development, the backend allows both `http://localhost:5173` and `http://127.0.0.1:5173`. If using a LAN hostname/IP, add that exact frontend origin to `FRONTEND_URLS` and restart the backend. The browser's page origin must be allowed even when the API URL points to `localhost` or a LAN IP.
+
 Create an Atlas Vector Search index on the `materialchunks` collection. Use the configured dimensions and include the three filter paths:
 
 ```json
@@ -32,6 +50,59 @@ Create an Atlas Vector Search index on the `materialchunks` collection. Use the 
 If the vector index has a different name or dimension, update the matching environment values. Course files are indexed when an instructor saves them as material. Students can retrieve context only from published materials belonging to subjects they are enrolled in.
 
 Course file study tools also support PNG, JPEG, and WebP image text extraction, plus MP4/WebM audio transcription. Image extraction requires a multimodal chat model; video transcription uses `AI_TRANSCRIPTION_MODEL` (default `whisper-1`). The AI indexing pipeline currently accepts files up to 30 MB, with images limited to 10 MB. On successful indexing it stores a short summary and flashcards on the material. The per-file student assistant retrieves excerpts only from the selected published material; student access is checked against enrolled subjects.
+
+AutoLessons accepts a readable PDF syllabus, extracts its text, and asks the configured chat model to propose an ordered chapter/subtopic outline. Instructors review and can edit the outline before saving or publishing it; scanned PDFs without extractable text need OCR before upload. The app does not automatically publish generated content unless the instructor chooses to do so.
+
+## Platform subscriptions and finance
+
+The System Admin dashboard includes **Plans & Payments**, **Tenant Licenses**, and **Platform Finance**. Set monthly, yearly, and lifetime KES prices for both institutions and organizations, then enable public checkout. Each purchase stores its price at request time; later price edits do not change existing requests. Legacy tenants without a license record remain active as complimentary lifetime tenants, and direct System Admin provisioning remains a complimentary override.
+
+Purchase approval creates the tenant administrator invitation and a license. Monthly and yearly terms use calendar-month and calendar-year expiry dates; lifetime licenses do not expire. Renewals require an exact match to the currently configured price, a unique payment reference, and explicit confirmation that the provider statement was checked. Renewing a frozen or expired tenant reactivates access with a new term starting at payment verification; renewing an active tenant extends its unexpired term.
+
+The reminder scheduler checks every five minutes and emails active System Admins once per Nairobi calendar day during the seven days before expiry and again on the expiry date. The System Admin must manually freeze overdue access from **Tenant Licenses**; expiry alone does not freeze a tenant. Freezing blocks authenticated API and Socket.IO access but leaves tenant records and uploaded files intact. After payment is verified, selecting the paid plan and recording its receipt or bank reference renews and unfreezes the tenant.
+
+Daraja STK checkout is limited to 150,000 KES per request. For more expensive plans, record the external payment and verify it against the bank/provider statement before approval or renewal. The public pricing page displays configured prices; users choose the billing period during checkout.
+
+Subscription checkout uses the existing Daraja app configuration, stored only in the backend environment:
+
+```env
+MPESA_ENV=sandbox
+MPESA_CONSUMER_KEY=<Daraja app consumer key>
+MPESA_CONSUMER_SECRET=<Daraja app consumer secret>
+MPESA_SHORTCODE=<Safaricom-issued shortcode>
+MPESA_PASSKEY=<Safaricom-issued STK passkey>
+MPESA_CALLBACK_URL=https://api.example.org/api/mpesa/callback
+```
+
+Create a Daraja app in the Safaricom Daraja developer portal to obtain consumer credentials, then obtain the shortcode and STK passkey from the relevant Safaricom business/paybill setup. Register a publicly reachable HTTPS callback URL; for production, set `MPESA_ENV=production`. Never place these credentials in frontend variables, commit them, or paste them into support requests.
+
+Public software-license checkout sends an STK prompt to the supplied Kenyan phone. The callback URL must be a publicly reachable HTTPS URL ending in `/api/mpesa/callback`; each checkout receives a one-time callback token that is stored hashed and appended automatically. A callback is accepted for automatic confirmation only when its token, amount, payer phone, and unique M-Pesa receipt match the pending request. A confirmed license payment is added to the finance ledger and moved to **Pending approval**, so the System Admin only needs to approve the workspace. A callback with mismatched details or a duplicate receipt is held for manual statement reconciliation instead.
+
+Online M-Pesa checkout is shared by software licenses, donations, school fees, and individual course certificates. Keep all Daraja values in the backend secret manager only. If any consumer key, consumer secret, or passkey has been pasted into a chat, ticket, or source file, revoke it in Daraja and replace it before enabling live checkout. Use a stable, public HTTPS callback domain; temporary tunnel URLs can expire and prevent provider callbacks from reaching the backend. Do not validate live payments with real customers—use the Daraja sandbox and an eligible test phone first.
+
+School-fee checkout uses the same configured Daraja callback and one-time-token validation. It does not report a payment as successful until the callback confirms the expected amount, phone number, and receipt; the student page polls the payment status and refreshes the fee ledger after confirmation. Missing Daraja credentials or an invalid public HTTPS callback return a configuration error instead of a simulated success.
+
+The public **Donate** page uses the same STK flow. A matching successful callback records the M-Pesa receipt, credits the platform donation ledger, and shows the donor a confirmation and receipt. No M-Pesa PIN is collected by the site. Donation checkout is limited to 150,000 KES per request.
+
+Approval creates the institution/organization administrator as inactive and emails a one-time password setup link that expires after 48 hours; passwords are never emailed. The administrator activates the account and then signs in through the existing OTP security flow. For an offline payment or a payment that needs callback reconciliation, a System Admin can still verify the provider statement manually before approving access.
+
+The finance page can also record donations made outside the online Donate page after an administrator reconciles the receipt or cash record; references must be unique to prevent double-crediting. It reserves funds when a withdrawal is requested but does not send money to M-Pesa or a bank. Execute the payout through the provider, then record its external reference as paid; rejecting a request releases the reservation. Subscription payments, online and reconciled donations, and withdrawals are written to the platform ledger. These multi-record financial and provisioning operations require MongoDB transactions, so use a replica-set deployment such as MongoDB Atlas.
+
+Authenticated public uploads are restricted to recognized image, document, text, and video formats; file extensions and MIME types must agree, and binary formats are signature-checked before public storage. HTML, SVG, and script-capable web files are not accepted or served from `/uploads`.
+
+## Independent online courses
+
+Public registration creates an email-verified `individual` learner account without a school assignment. Individuals can enroll in published platform courses for free, then access private PDF/video lesson files, complete lesson progress, submit text assignments, and view their percentage completion. Platform courses and certificate designs are managed from **System Admin → Online Courses**. A course can be published after it has at least one published lesson; each course must have its certificate fee configured in KES.
+
+System Admins can set required/optional assignments, each assignment's maximum score, and the score required to pass. Required assignments count toward certificate eligibility only after they have been graded at or above that course-specific pass mark. Certificate checkout is available only after every published lesson is complete and every required assignment is passed. The M-Pesa callback validates its one-time token, receipt, phone, and amount before the certificate is issued and the platform revenue ledger is credited. Certificate codes are eight characters and their QR links open a public authenticity check. The certificate snapshots the learner, course, fee, template, and issue date; template changes affect certificates issued later, not prior certificates.
+
+Document verification now accepts eight-character codes. Existing issued documents were stored with hashes only, so their old code text cannot be recovered from MongoDB. To rotate all existing school-document codes, first take a database backup, pause document issuance, and run from `backend`:
+
+```powershell
+node scripts/rotateDocumentCodes.js --confirm .\document-code-rotation.csv
+```
+
+This command requires `MONGO_URI` and a stable `DOCUMENT_SIGNING_SECRET` (or `JWT_SECRET` fallback), updates document hashes and signatures in a MongoDB transaction, and writes replacement codes to the new CSV path with owner-only file permissions where supported. The rotation invalidates every old verification link; securely distribute the new codes and regenerate/reissue printed PDFs and QR codes. Do not commit the generated CSV. If a `.pending` output file remains after an interrupted run, inspect it and the database before retrying.
 
 ## Verified documents
 

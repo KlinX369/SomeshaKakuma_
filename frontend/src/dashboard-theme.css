@@ -1,0 +1,359 @@
+html body .ins-wrapper,
+html body .oa-wrapper,
+html body .fn-wrapper,
+html body .ac-wrapper,
+html body .sa-wrapper {
+  --brand-primary: #145b43;
+  --brand-primary-hover: #104a36;
+  --brand-accent: #d7a33b;
+}
+
+html body .ins-wrapper {
+  --ins-bg: #f4f7f5;
+  --ins-surface: #fff;
+  --ins-border: #dfe8e1;
+  --ins-primary: var(--brand-primary);
+  --ins-primary-hover: var(--brand-primary-hover);
+  background: var(--ins-bg);
+}
+
+html body .oa-wrapper {
+  --oa-bg: #f4f7f5;
+  --oa-bg-grad: linear-gradient(135deg, #f4f7f5 0%, #edf4ef 100%);
+  --oa-surface: #fff;
+  --oa-border: #dfe8e1;
+  --oa-primary: var(--brand-primary);
+  background: var(--oa-bg-grad);
+}
+
+html body .fn-wrapper {
+  --fn-bg: #f4f7f5;
+  --fn-surface: #fff;
+  --fn-border: #dfe8e1;
+  --fn-primary: var(--brand-primary);
+  background: var(--fn-bg);
+}
+
+html body .ac-wrapper {
+  --ac-bg: #f4f7f5;
+  --ac-surface: #fff;
+  --ac-border: #dfe8e1;
+  --ac-primary: var(--brand-primary);
+  background: var(--ac-bg);
+}
+
+html body .sa-wrapper {
+  --sa-bg: #f4f7f5;
+  --sa-surface: #fff;
+  --sa-border: #dfe8e1;
+  --sa-primary: var(--brand-primary);
+  background: var(--sa-bg);
+}
+
+html.dark body .ins-wrapper {
+  --ins-bg: #0c1711;
+  --ins-surface: #14231a;
+  --ins-text: #edf5ef;
+  --ins-muted: #a4b4aa;
+  --ins-border: #2b4033;
+  --ins-primary: #368b65;
+  --ins-primary-hover: #2e7958;
+}
+
+html.dark body .oa-wrapper {
+  --oa-bg: #0c1711;
+  --oa-bg-grad: linear-gradient(135deg, #0c1711 0%, #101e16 100%);
+  --oa-surface: #14231a;
+  --oa-text: #edf5ef;
+  --oa-muted: #a4b4aa;
+  --oa-border: #2b4033;
+  --oa-primary: #368b65;
+}
+
+html.dark body .fn-wrapper {
+  --fn-bg: #0c1711;
+  --fn-surface: #14231a;
+  --fn-text: #edf5ef;
+  --fn-muted: #a4b4aa;
+  --fn-border: #2b4033;
+  --fn-primary: #368b65;
+}
+
+html.dark body .ac-wrapper {
+  --ac-bg: #0c1711;
+  --ac-surface: #14231a;
+  --ac-text: #edf5ef;
+  --ac-muted: #a4b4aa;
+  --ac-border: #2b4033;
+  --ac-primary: #368b65;
+}
+
+html.dark body .sa-wrapper {
+  --sa-bg: #0c1711;
+  --sa-surface: #14231a;
+  --sa-text: #edf5ef;
+  --sa-muted: #a4b4aa;
+  --sa-border: #2b4033;
+  --sa-primary: #368b65;
+}
+
+html body .ins-wrapper .ins-sidebar,
+html body .oa-wrapper .oa-sidebar,
+html body .fn-wrapper .fn-sidebar,
+html body .ac-wrapper .ac-sidebar,
+html body .sa-wrapper .sa-sidebar,
+html body .admin-page .admin-sidebar,
+html body .dash-shell .dash-side,
+html body .sk-dashboard .sk-sidebar {
+  background: #103f30;
+  color: #f2f7f3;
+  border-color: #1d5c43;
+}
+
+html body .sk-dashboard .sk-sidebar {
+  width: 248px;
+  flex-basis: 248px;
+}
+
+html body .ins-wrapper .ins-brand h1,
+html body .oa-wrapper .oa-brand-text h1,
+html body .fn-wrapper .fn-brand h1,
+html body .ac-wrapper .ac-brand h1,
+html body .sa-wrapper .sa-brand h1,
+html body .admin-page .brand b,
+html body .dash-shell .dash-brand b {
+  color: #fff;
+}
+
+html body .ins-wrapper .ins-brand p,
+html body .oa-wrapper .oa-brand-text p,
+html body .fn-wrapper .fn-brand p,
+html body .ac-wrapper .ac-brand p,
+html body .sa-wrapper .sa-brand p,
+html body .ins-wrapper .ins-nav-label,
+html body .oa-wrapper .oa-nav-label,
+html body .fn-wrapper .fn-nav-label,
+html body .ac-wrapper .ac-nav-label,
+html body .sa-wrapper .sa-nav-label,
+html body .sk-dashboard .sk-nav-label {
+  color: #b6c8bc;
+}
+
+html body .ins-wrapper .ins-nav-item,
+html body .oa-wrapper .oa-nav-item,
+html body .fn-wrapper .fn-nav-item,
+html body .ac-wrapper .ac-nav-item,
+html body .sa-wrapper .sa-nav-item,
+html body .admin-page .nav,
+html body .dash-shell .nav,
+html body .sk-dashboard .sk-nav-item {
+  color: #d3e0d7;
+}
+
+html body .ins-wrapper .ins-nav-item:hover,
+html body .oa-wrapper .oa-nav-item:hover,
+html body .fn-wrapper .fn-nav-item:hover,
+html body .ac-wrapper .ac-nav-item:hover,
+html body .sa-wrapper .sa-nav-item:hover,
+html body .admin-page .nav:hover,
+html body .dash-shell .nav:hover,
+html body .sk-dashboard .sk-nav-item:hover {
+  background: #145b43;
+  color: #fff;
+}
+
+html body .ins-wrapper .ins-nav-item.active,
+html body .fn-wrapper .fn-nav-item.active,
+html body .ac-wrapper .ac-nav-item.active,
+html body .oa-wrapper .oa-nav-item.active,
+html body .sa-wrapper .sa-nav-item.active {
+  background: #17815b;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(20, 91, 67, 0.18);
+}
+
+html body .ins-wrapper .ins-nav-item.active,
+html body .oa-wrapper .oa-nav-item.active,
+html body .fn-wrapper .fn-nav-item.active,
+html body .ac-wrapper .ac-nav-item.active,
+html body .sa-wrapper .sa-nav-item.active,
+html body .admin-page .nav.active,
+html body .dash-shell .nav.active {
+  border-inline-start: 3px solid #d7a33b;
+}
+
+html body :is(.ins-wrapper, .oa-wrapper, .fn-wrapper, .ac-wrapper, .sa-wrapper, .admin-page, .dash-shell, .sk-dashboard) :focus-visible {
+  outline: 2px solid #d7a33b;
+  outline-offset: 2px;
+}
+
+html body .oa-wrapper .oa-logo {
+  background: linear-gradient(135deg, #145b43, #17815b);
+  box-shadow: 0 4px 12px rgba(20, 91, 67, 0.2);
+}
+
+html body .sa-wrapper .sa-sidebar {
+  background: #103f30;
+  border-color: #1d5c43;
+}
+
+html body .sa-wrapper .sa-logo,
+html body .sa-wrapper .sa-nav-item.active {
+  background: #17815b;
+}
+
+html body .admin-page {
+  background: #f4f7f5;
+  color: #17231e;
+}
+
+html.dark body .admin-page {
+  background: #0c1711;
+  color: #edf5ef;
+}
+
+html body .admin-page .admin-sidebar {
+  background: #103f30;
+}
+
+html body .admin-page .brand-mark {
+  background: linear-gradient(135deg, #145b43, #17815b);
+}
+
+html body .admin-page .nav:hover,
+html body .admin-page .nav.active,
+html body .admin-page .primary {
+  background: #17815b;
+}
+
+html body .admin-page .eyebrow {
+  color: #145b43;
+}
+
+html.dark body .admin-page .eyebrow {
+  color: #80c39d;
+}
+
+html body .dash-shell {
+  background: #f4f7f5;
+  color: #17231e;
+}
+
+html.dark body .dash-shell {
+  background: #0c1711;
+  color: #edf5ef;
+}
+
+html body .dash-shell .dash-side {
+  background: #103f30;
+}
+
+html body .dash-shell .dash-mark {
+  background: linear-gradient(135deg, #145b43, #17815b);
+}
+
+html body .dash-shell .nav:hover,
+html body .dash-shell .nav.active,
+html body .dash-shell .primary {
+  background: #17815b;
+}
+
+html body .dash-shell .eyebrow {
+  color: #145b43;
+}
+
+html.dark body .dash-shell .eyebrow {
+  color: #80c39d;
+}
+
+html body .sk-dashboard {
+  --bg: #f4f7f5;
+  --panel: #fff;
+  --panel2: #fbfdfb;
+  --line: #dfe8e1;
+  --muted: #64736c;
+  --text: #17231e;
+  --blue: #145b43;
+  background: #f4f7f5;
+  color: #17231e;
+}
+
+html body .sk-dashboard .sk-sidebar {
+  width: 248px;
+  flex-basis: 248px;
+}
+
+html body .sk-dashboard .sk-brand {
+  color: #fff;
+}
+
+html body .sk-dashboard .sk-brand-mark {
+  background: #d7a33b;
+  color: #103f30;
+}
+
+html body .sk-dashboard .sk-nav-item.active {
+  background: #17815b;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #d7a33b;
+}
+
+html body .sk-dashboard .sk-nav-item.active svg {
+  color: #ffd988;
+}
+
+html body .sk-dashboard .sk-sidebar-search,
+html body .sk-dashboard .sk-capacity-card {
+  border-color: #35624b;
+  background: #174b37;
+  color: #f2f7f3;
+}
+
+html body .sk-dashboard .sk-sidebar-search input,
+html body .sk-dashboard .sk-capacity-numbers span,
+html body .sk-dashboard .sk-capacity-sub {
+  color: #d3e0d7;
+}
+
+html body .sk-dashboard .sk-capacity-title svg {
+  color: #d7a33b;
+}
+
+html body .sk-dashboard .sk-progress span {
+  background: linear-gradient(90deg, #17815b, #d7a33b);
+}
+
+html body .sk-dashboard .sk-capacity-card > button {
+  border-color: #d7a33b;
+  background: #145b43;
+  color: #fff;
+}
+
+html.dark body .sk-dashboard {
+  --bg: #0c1711;
+  --panel: #14231a;
+  --panel2: #192b20;
+  --line: #2b4033;
+  --muted: #a4b4aa;
+  --text: #edf5ef;
+  --blue: #80c39d;
+  background: #0c1711;
+  color: #edf5ef;
+}
+
+html body .admin-page .stat,
+html body .admin-page .panel,
+html body .dash-shell .stat,
+html body .dash-shell .panel {
+  border-color: #dfe8e1;
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(23, 35, 30, 0.045);
+}
+
+html.dark body .admin-page .stat,
+html.dark body .admin-page .panel,
+html.dark body .dash-shell .stat,
+html.dark body .dash-shell .panel {
+  border-color: #2b4033;
+  background: #14231a;
+}

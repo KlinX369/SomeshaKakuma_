@@ -27,7 +27,7 @@ export default function FeesTab() {
 
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
-  const handleRefresh = () => load(true);
+  const handleRefresh = useCallback(() => load(true), [load]);
 
   if (loading) {
     return (
@@ -103,7 +103,7 @@ export default function FeesTab() {
       <div className="fees-layout">
         <div className="fees-form-col">
           <h3 className="fees-section-title">Make a payment</h3>
-          <PaymentForm />
+          <PaymentForm onPaymentComplete={handleRefresh} />
           <button className="fees-refresh" onClick={handleRefresh} disabled={refreshing}>
             <RefreshCw size={13} className={refreshing ? 'spin' : ''} />
             {refreshing ? 'Refreshing…' : 'Refresh balance'}

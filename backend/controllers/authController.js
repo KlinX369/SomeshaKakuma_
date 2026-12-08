@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Schema = require('../models/Schema');
+const TrustedDevice = require('../models/TrustedDevice');
 const { sendOTPEmail, sendSecurityEmail } = require('../utils/sendEmail');
 
 /* =========================================================
@@ -11,12 +12,17 @@ const { sendOTPEmail, sendSecurityEmail } = require('../utils/sendEmail');
 const OTP_TTL_MS              = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS        = 5;
 const OTP_RESEND_COOLDOWN_MS  = 60 * 1000;
-const OTP_DAILY_LIMIT         = 5;
+const OTP_HOURLY_LIMIT        = 5;
+const OTP_HOURLY_WINDOW_MS    = 60 * 60 * 1000;
 const LOGIN_MAX_FAILURES      = 5;
 const LOGIN_LOCK_MS           = 15 * 60 * 1000;
 const RESET_TTL_MS            = 15 * 60 * 1000;
 const BCRYPT_ROUNDS           = 12;
 const BCRYPT_MAX_INPUT_BYTES  = 72;
+const TRUSTED_DEVICE_COOKIE = 'sk_trusted_device';
+const TRUSTED_DEVICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
+const SESSION_IDLE_TIMEOUT_OPTIONS = [10, 15, 30];
 
 const ALL_ROLES = [
   'finance', 'instructor', 'sch-admin', 'librarian',
@@ -55,9 +61,81 @@ function sanitizeUser(user) {
     hasCompletedEnrollment: Boolean(user.hasCompletedEnrollment),
     classId: user.classId ? String(user.classId) : null,
     streamId: user.streamId ? String(user.streamId) : null,
+    sessionIdleTimeoutMinutes: SESSION_IDLE_TIMEOUT_OPTIONS.includes(Number(user.sessionIdleTimeoutMinutes))
+      ? Number(user.sessionIdleTimeoutMinutes)
+      : 30,
   };
 }
 exports.sanitizeUser = sanitizeUser;
+
+function setTrustedDeviceCookie(res, token) {
+  res.cookie(TRUSTED_DEVICE_COOKIE, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    path: '/',
+    maxAge: TRUSTED_DEVICE_TTL_MS,
+  });
+}
+
+function clearTrustedDeviceCookie(res) {
+  res.clearCookie(TRUSTED_DEVICE_COOKIE, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    path: '/',
+  });
+}
+
+function createAuthToken(user) {
+  return jwt.sign(
+    { id: String(user._id), role: user.role, sv: user.sessionVersion },
+    process.env.JWT_SECRET,
+    { expiresIn: SESSION_MAX_AGE_SECONDS }
+  );
+}
+
+function updateLoginMetadata(user) {
+  const now = new Date();
+  user.lastLoginAt = now;
+  user.lastVisitAt = now;
+  user.lastSeenAt = now;
+  user.loginCount = Number(user.loginCount || 0) + 1;
+  if (!user.firstSeenAt) user.firstSeenAt = now;
+  user.failedLoginAttempts = 0;
+  user.lockUntil = null;
+  user.sessionVersion = Number(user.sessionVersion || 0) + 1;
+}
+
+async function trustCurrentDevice(req, res, user) {
+  const token = generateOpaqueToken();
+  const now = new Date();
+  const activeDevices = await TrustedDevice.find({ userId: user._id, expiresAt: { $gt: now } })
+    .sort({ lastUsedAt: -1 })
+    .select('_id')
+    .lean();
+  const expiredIds = activeDevices.slice(9).map((device) => device._id);
+  if (expiredIds.length) await TrustedDevice.deleteMany({ _id: { $in: expiredIds } });
+
+  await TrustedDevice.create({
+    userId: user._id,
+    tokenHash: hashToken(token),
+    deviceName: getClientUA(req),
+    lastUsedAt: now,
+    expiresAt: new Date(now.getTime() + TRUSTED_DEVICE_TTL_MS),
+  });
+  setTrustedDeviceCookie(res, token);
+}
+
+async function findTrustedDevice(req, user) {
+  const token = req.cookies?.[TRUSTED_DEVICE_COOKIE];
+  if (!token) return null;
+  return TrustedDevice.findOne({
+    userId: user._id,
+    tokenHash: hashToken(token),
+    expiresAt: { $gt: new Date() },
+  });
+}
 
 function isSystemAdminBootstrap(email) {
   const bootstrap = String(process.env.ADMIN_BOOTSTRAP_EMAIL || '').toLowerCase().trim();
@@ -71,43 +149,55 @@ function getClientUA(req) {
   return String(req.get('user-agent') || '').slice(0, 512);
 }
 
-/* =========================================================
-   DAILY OTP RATE LIMIT
-   ========================================================= */
-function utcDayStart(d = new Date()) {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
-
-function checkOtpDailyLimit(user) {
-  const now = new Date();
-  const dayStart = utcDayStart(now);
-
-  let resetAt = user.otpDailyResetAt ? new Date(user.otpDailyResetAt) : null;
-  let count = Number(user.otpDailyCount || 0);
-
-  if (!resetAt || resetAt.getTime() < dayStart.getTime()) {
-    resetAt = now;
-    count = 0;
+async function reserveOtpHourlySlot(userId, now = new Date()) {
+  const cutoff = new Date(now.getTime() - OTP_HOURLY_WINDOW_MS);
+  const resetWindow = await Schema.updateOne(
+    {
+      _id: userId,
+      $or: [
+        { otpHourlyWindowStartedAt: { $exists: false } },
+        { otpHourlyWindowStartedAt: null },
+        { otpHourlyWindowStartedAt: { $lte: cutoff } },
+      ],
+    },
+    { $set: { otpHourlyWindowStartedAt: now, otpHourlyCount: 1 } }
+  );
+  if (resetWindow.matchedCount === 1) {
+    return {
+      allowed: true,
+      remaining: OTP_HOURLY_LIMIT - 1,
+      resetAt: new Date(now.getTime() + OTP_HOURLY_WINDOW_MS),
+    };
   }
 
-  if (count >= OTP_DAILY_LIMIT) {
-    return { allowed: false, remaining: 0, resetAt, count };
+  const incrementWindow = await Schema.updateOne(
+    {
+      _id: userId,
+      otpHourlyWindowStartedAt: { $gt: cutoff },
+      $or: [
+        { otpHourlyCount: { $lt: OTP_HOURLY_LIMIT } },
+        { otpHourlyCount: { $exists: false } },
+      ],
+    },
+    { $inc: { otpHourlyCount: 1 } }
+  );
+  if (incrementWindow.matchedCount === 1) {
+    return { allowed: true, remaining: null, resetAt: null };
   }
-  return { allowed: true, remaining: OTP_DAILY_LIMIT - count - 1, resetAt, count };
-}
 
-function incrementOtpDailyCount(user) {
-  const now = new Date();
-  const dayStart = utcDayStart(now);
-  const resetAt = user.otpDailyResetAt ? new Date(user.otpDailyResetAt) : null;
-
-  if (!resetAt || resetAt.getTime() < dayStart.getTime()) {
-    user.otpDailyCount = 1;
-    user.otpDailyResetAt = now;
-  } else {
-    user.otpDailyCount = Number(user.otpDailyCount || 0) + 1;
-  }
+  const user = await Schema.findById(userId)
+    .select('+otpHourlyCount +otpHourlyWindowStartedAt')
+    .lean();
+  const windowStartedAt = user?.otpHourlyWindowStartedAt
+    ? new Date(user.otpHourlyWindowStartedAt)
+    : now;
+  return {
+    allowed: false,
+    remaining: 0,
+    resetAt: new Date(windowStartedAt.getTime() + OTP_HOURLY_WINDOW_MS),
+  };
 }
+exports.reserveOtpHourlySlot = reserveOtpHourlySlot;
 
 /* =========================================================
    REGISTER
@@ -123,7 +213,7 @@ exports.registerStaff = async (req, res) => {
       return res.status(400).json({ message: 'Unable to register with these credentials.' });
     }
 
-    const role = isSystemAdminBootstrap(email) ? 'system-admin' : 'student';
+    const role = isSystemAdminBootstrap(email) ? 'system-admin' : 'individual';
     const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
     const otp = generateOTP();
 
@@ -141,8 +231,8 @@ exports.registerStaff = async (req, res) => {
       otpPurpose: 'authentication',
       otpAttempts: 0,
       otpLastSentAt: new Date(),
-      otpDailyCount: 1,
-      otpDailyResetAt: new Date(),
+      otpHourlyCount: 1,
+      otpHourlyWindowStartedAt: new Date(),
       firstSeenAt: new Date(),
     });
 
@@ -177,7 +267,7 @@ exports.loginStaff = async (req, res) => {
     const ip = getClientIp(req);
 
     const user = await Schema.findOne({ email }).select(
-      '+password +failedLoginAttempts +lockUntil +isActive +isVerified +sessionVersion +otpLastSentAt +otpDailyCount +otpDailyResetAt'
+      '+password +failedLoginAttempts +lockUntil +isActive +isVerified +sessionVersion +otpLastSentAt'
     );
 
     const dummy = await getDummyHash();
@@ -215,45 +305,47 @@ exports.loginStaff = async (req, res) => {
     // Auto-generated student usernames aren't deliverable email addresses,
     // so OTP-by-email cannot work for them. Skip OTP for the student role.
     if (user.role === 'student') {
-      const now = new Date();
-      user.lastLoginAt = now;
-      user.lastVisitAt = now;
-      user.lastSeenAt = now;
-      user.loginCount = Number(user.loginCount || 0) + 1;
-      if (!user.firstSeenAt) user.firstSeenAt = now;
-      user.failedLoginAttempts = 0;
-      user.lockUntil = null;
-      user.sessionVersion = Number(user.sessionVersion || 0) + 1;
+      updateLoginMetadata(user);
       await user.save();
-
-      const token = jwt.sign(
-        { id: String(user._id), role: user.role, sv: user.sessionVersion },
-        process.env.JWT_SECRET,
-        { expiresIn: '24h' }
-      );
 
       return res.status(200).json({
         message: 'Authentication successful.',
-        token,
+        token: createAuthToken(user),
         user: sanitizeUser(user),
       });
     }
 
-    const limit = checkOtpDailyLimit(user);
+    const trustedDevice = await findTrustedDevice(req, user);
+    if (trustedDevice) {
+      trustedDevice.lastUsedAt = new Date();
+      trustedDevice.expiresAt = new Date(Date.now() + TRUSTED_DEVICE_TTL_MS);
+      trustedDevice.deviceName = getClientUA(req);
+      await trustedDevice.save();
+      updateLoginMetadata(user);
+      await user.save();
+      setTrustedDeviceCookie(res, req.cookies[TRUSTED_DEVICE_COOKIE]);
+      return res.status(200).json({
+        message: 'Authentication successful.',
+        token: createAuthToken(user),
+        user: sanitizeUser(user),
+      });
+    }
+
+    if (user.otpLastSentAt && Date.now() - new Date(user.otpLastSentAt).getTime() < OTP_RESEND_COOLDOWN_MS) {
+      return res.status(429).json({ message: 'Please wait before requesting another code.' });
+    }
+
+    const limit = await reserveOtpHourlySlot(user._id);
     if (!limit.allowed) {
       const resetAtISO = limit.resetAt.toISOString();
       return res.status(429).json({
-        message: `You have reached the daily OTP limit (${OTP_DAILY_LIMIT}). Please try again after ${resetAtISO}.`,
+        message: `You have reached the hourly OTP limit (${OTP_HOURLY_LIMIT}). Please try again after ${resetAtISO}.`,
         resetAt: resetAtISO,
       });
     }
 
     if (isSystemAdminBootstrap(user.email) && user.role !== 'system-admin') {
       user.role = 'system-admin';
-    }
-
-    if (user.otpLastSentAt && Date.now() - new Date(user.otpLastSentAt).getTime() < OTP_RESEND_COOLDOWN_MS) {
-      return res.status(429).json({ message: 'Please wait before requesting another code.' });
     }
 
     const otp = generateOTP();
@@ -265,8 +357,6 @@ exports.loginStaff = async (req, res) => {
     user.failedLoginAttempts = 0;
     user.lockUntil = null;
 
-    incrementOtpDailyCount(user);
-
     await user.save();
 
     if (process.env.NODE_ENV !== 'test') {
@@ -277,7 +367,7 @@ exports.loginStaff = async (req, res) => {
       message: 'Credentials verified. OTP sent to email.',
       requiresOTP: true,
       email: user.email,
-      otpRemainingToday: limit.remaining,
+      otpRemainingThisHour: limit.remaining,
     });
   } catch (err) {
     console.error('[LOGIN_ERROR]', err);
@@ -323,23 +413,16 @@ exports.verifyOTP = async (req, res) => {
 
     user.otpHash = null; user.otpExpiry = null; user.otpPurpose = null; user.otpAttempts = 0;
     user.isVerified = true;
-    user.lastLoginAt = new Date();
-    user.lastVisitAt = new Date();
-    user.lastSeenAt = new Date();
-    user.loginCount = Number(user.loginCount || 0) + 1;
-    if (!user.firstSeenAt) user.firstSeenAt = new Date();
-    user.sessionVersion = Number(user.sessionVersion || 0) + 1;
+    updateLoginMetadata(user);
     await user.save();
 
-    const token = jwt.sign(
-      { id: String(user._id), role: user.role, sv: user.sessionVersion },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h' }
-    );
+    if (req.body.trustDevice === true && user.role !== 'student') {
+      await trustCurrentDevice(req, res, user);
+    }
 
     return res.status(200).json({
       message: 'Authentication successful.',
-      token,
+      token: createAuthToken(user),
       user: sanitizeUser(user),
     });
   } catch (err) {
@@ -357,17 +440,17 @@ exports.resendOTP = async (req, res) => {
     const email = String(req.body.email || '').toLowerCase().trim();
     const purpose = req.body.purpose === 'password-reset' ? 'password-reset' : 'authentication';
 
-    const user = await Schema.findOne({ email }).select('+otpLastSentAt +isActive +otpDailyCount +otpDailyResetAt');
+    const user = await Schema.findOne({ email }).select('+otpLastSentAt +isActive');
     if (!user || !user.isActive) return res.status(200).json(generic);
 
     if (user.otpLastSentAt && Date.now() - new Date(user.otpLastSentAt).getTime() < OTP_RESEND_COOLDOWN_MS) {
       return res.status(429).json({ message: 'Please wait before requesting another code.' });
     }
 
-    const limit = checkOtpDailyLimit(user);
+    const limit = await reserveOtpHourlySlot(user._id);
     if (!limit.allowed) {
       return res.status(429).json({
-        message: `Daily OTP limit reached (${OTP_DAILY_LIMIT}). Try again tomorrow.`,
+        message: `Hourly OTP limit reached (${OTP_HOURLY_LIMIT}). Try again after ${limit.resetAt.toISOString()}.`,
         resetAt: limit.resetAt.toISOString(),
       });
     }
@@ -378,14 +461,13 @@ exports.resendOTP = async (req, res) => {
     user.otpPurpose = purpose;
     user.otpAttempts = 0;
     user.otpLastSentAt = new Date();
-    incrementOtpDailyCount(user);
     await user.save();
 
     if (process.env.NODE_ENV !== 'test') {
       await sendOTPEmail(email, otp, purpose);
     }
 
-    return res.status(200).json({ ...generic, otpRemainingToday: limit.remaining });
+    return res.status(200).json({ ...generic, otpRemainingThisHour: limit.remaining });
   } catch (err) {
     console.error('[RESEND_OTP_ERROR]', err);
     return res.status(200).json(generic);
@@ -399,7 +481,7 @@ exports.forgotPassword = async (req, res) => {
   const generic = { message: 'If that email exists, a reset code has been sent.' };
   try {
     const email = String(req.body.email || '').toLowerCase().trim();
-    const user = await Schema.findOne({ email }).select('+otpLastSentAt +isActive +otpDailyCount +otpDailyResetAt');
+    const user = await Schema.findOne({ email }).select('+otpLastSentAt +isActive');
 
     if (!user || !user.isActive) return res.status(200).json(generic);
 
@@ -407,7 +489,7 @@ exports.forgotPassword = async (req, res) => {
       return res.status(200).json(generic);
     }
 
-    const limit = checkOtpDailyLimit(user);
+    const limit = await reserveOtpHourlySlot(user._id);
     if (!limit.allowed) return res.status(200).json(generic);
 
     const otp = generateOTP();
@@ -416,7 +498,6 @@ exports.forgotPassword = async (req, res) => {
     user.otpPurpose = 'password-reset';
     user.otpAttempts = 0;
     user.otpLastSentAt = new Date();
-    incrementOtpDailyCount(user);
     await user.save();
 
     if (process.env.NODE_ENV !== 'test') {
@@ -615,6 +696,68 @@ exports.resetPassword = async (req, res) => {
   }
 };
 
+exports.acceptInvite = async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  const newPassword = String(req.body?.newPassword || '');
+  if (!/^[a-f0-9]{64}$/i.test(token)) {
+    return res.status(400).json({ message: 'This invitation is invalid or has expired.' });
+  }
+  if (
+    !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,128}$/.test(newPassword)
+    || Buffer.byteLength(newPassword, 'utf8') > BCRYPT_MAX_INPUT_BYTES
+  ) {
+    return res.status(400).json({
+      message: `Password must be 12-128 characters with upper, lower, number and symbol, and no more than ${BCRYPT_MAX_INPUT_BYTES} UTF-8 bytes.`,
+    });
+  }
+
+  try {
+    const tokenHash = hashToken(token);
+    const user = await Schema.findOne({
+      invitationTokenHash: tokenHash,
+      isActive: false,
+      role: { $in: ['org-admin', 'sch-admin'] },
+    }).select('+invitationTokenHash +invitationExpiresAt +sessionVersion');
+    if (
+      !user
+      || !user.invitationExpiresAt
+      || new Date(user.invitationExpiresAt).getTime() <= Date.now()
+    ) {
+      return res.status(400).json({ message: 'This invitation is invalid or has expired.' });
+    }
+
+    const password = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    const result = await Schema.updateOne(
+      {
+        _id: user._id,
+        invitationTokenHash: tokenHash,
+        invitationExpiresAt: { $gt: new Date() },
+        isActive: false,
+      },
+      {
+        $set: {
+          password,
+          isActive: true,
+          isVerified: true,
+          invitationTokenHash: null,
+          invitationExpiresAt: null,
+          passwordChangedAt: new Date(),
+          sessionVersion: Number(user.sessionVersion || 0) + 1,
+        },
+        $addToSet: { authMethods: 'password' },
+      },
+      { runValidators: false }
+    );
+    if (result.modifiedCount !== 1) {
+      return res.status(400).json({ message: 'This invitation is invalid or has expired.' });
+    }
+    return res.status(200).json({ message: 'Password set. You can now sign in to your administrator account.' });
+  } catch (error) {
+    console.error('[ACCEPT_ADMIN_INVITATION_ERROR]', error);
+    return res.status(500).json({ message: 'Unable to activate this account. Please try again.' });
+  }
+};
+
 /* =========================================================
    CHANGE PASSWORD (authenticated)
    ========================================================= */
@@ -670,6 +813,57 @@ exports.getCurrentUser = (req, res) => {
   return res.status(200).json({ authenticated: true, user: sanitizeUser(req.user) });
 };
 
+exports.updateSessionPreferences = async (req, res) => {
+  const minutes = Number(req.body?.sessionIdleTimeoutMinutes);
+  if (!SESSION_IDLE_TIMEOUT_OPTIONS.includes(minutes)) {
+    return res.status(400).json({
+      message: `Choose an inactivity timeout of ${SESSION_IDLE_TIMEOUT_OPTIONS.join(', ')} minutes.`,
+    });
+  }
+  try {
+    const user = await Schema.findById(req.user._id);
+    if (!user || !user.isActive) return res.status(401).json({ message: 'Account not available.' });
+    user.sessionIdleTimeoutMinutes = minutes;
+    await user.save();
+    return res.status(200).json({
+      message: 'Session timeout preference saved.',
+      user: sanitizeUser(user),
+    });
+  } catch (error) {
+    console.error('[SESSION_PREFERENCE_ERROR]', error);
+    return res.status(500).json({ message: 'Could not save your session preference.' });
+  }
+};
+
+exports.listTrustedDevices = async (req, res) => {
+  try {
+    const devices = await TrustedDevice.find({
+      userId: req.user._id,
+      expiresAt: { $gt: new Date() },
+    }).sort({ lastUsedAt: -1 }).select('deviceName createdAt lastUsedAt expiresAt').lean();
+    return res.status(200).json({ devices });
+  } catch (error) {
+    console.error('[TRUSTED_DEVICES_LIST_ERROR]', error);
+    return res.status(500).json({ message: 'Could not load trusted devices.' });
+  }
+};
+
+exports.revokeTrustedDevice = async (req, res) => {
+  try {
+    const device = await TrustedDevice.findOneAndDelete({
+      _id: req.params.id,
+      userId: req.user._id,
+    }).select('+tokenHash');
+    if (!device) return res.status(404).json({ message: 'Trusted device not found.' });
+    const currentToken = req.cookies?.[TRUSTED_DEVICE_COOKIE];
+    if (currentToken && hashToken(currentToken) === device.tokenHash) clearTrustedDeviceCookie(res);
+    return res.status(200).json({ message: 'Trusted device revoked.' });
+  } catch (error) {
+    console.error('[TRUSTED_DEVICE_REVOKE_ERROR]', error);
+    return res.status(500).json({ message: 'Could not revoke trusted device.' });
+  }
+};
+
 /* =========================================================
    ACTIVITY HEARTBEAT
    ========================================================= */
@@ -698,13 +892,33 @@ exports.activityHeartbeat = async (req, res) => {
 /* =========================================================
    SYSTEM-ADMIN: USER MANAGEMENT
    ========================================================= */
+const TENANT_ADMIN_ROLES = ['sch-admin', 'org-admin'];
+
 exports.getAdminUsers = async (_req, res) => {
   try {
-    const users = await Schema.find()
-      .select('-password -otpHash -resetPasswordToken')
+    const users = await Schema.find({ role: { $in: TENANT_ADMIN_ROLES } })
+      .select('name email role department orgName avatar photoUrl isVerified isActive schoolId orgId lastSeenAt lastVisitAt firstSeenAt totalTimeSeconds loginCount createdAt')
+      .populate('schoolId', 'name code')
+      .populate('orgId', 'name orgName')
       .sort({ createdAt: -1 })
       .lean();
-    return res.status(200).json({ users: users.map(sanitizeUser), serverTime: new Date().toISOString() });
+    return res.status(200).json({
+      users: users.map((user) => ({
+        ...sanitizeUser(user),
+        schoolId: user.schoolId?._id ? String(user.schoolId._id) : null,
+        organizationId: user.orgId?._id ? String(user.orgId._id) : null,
+        tenantName: user.role === 'org-admin'
+          ? user.orgName || user.name || ''
+          : user.schoolId?.name || '',
+        tenantCode: user.schoolId?.code || '',
+        lastSeenAt: user.lastSeenAt || null,
+        lastVisitAt: user.lastVisitAt || null,
+        firstSeenAt: user.firstSeenAt || null,
+        totalTimeSeconds: Number(user.totalTimeSeconds || 0),
+        loginCount: Number(user.loginCount || 0),
+      })),
+      serverTime: new Date().toISOString(),
+    });
   } catch (err) {
     console.error('[ADMIN_USERS_ERROR]', err);
     return res.status(500).json({ message: 'Failed to fetch users.' });
@@ -716,27 +930,16 @@ exports.updateUserRole = async (req, res) => {
     const { id } = req.params;
     const requested = String(req.body.role || '').toLowerCase().trim();
 
-    if (!ALL_ROLES.includes(requested)) {
-      return res.status(400).json({ message: 'Invalid role.' });
+    if (!TENANT_ADMIN_ROLES.includes(requested)) {
+      return res.status(400).json({ message: 'Only institution and organization administrator roles are managed here.' });
     }
 
-    const user = await Schema.findById(id).select('+sessionVersion');
+    const user = await Schema.findOne({ _id: id, role: { $in: TENANT_ADMIN_ROLES } }).select('+sessionVersion');
     if (!user) return res.status(404).json({ message: 'User not found.' });
-
-    if (String(user._id) === String(req.user._id) &&
-        user.role === 'system-admin' && requested !== 'system-admin') {
-      return res.status(400).json({ message: 'Cannot demote yourself from system-admin.' });
+    if (requested !== user.role) {
+      return res.status(400).json({ message: 'Tenant administrator roles are assigned during provisioning and cannot be changed here.' });
     }
-
-    const previous = user.role;
-    user.role = requested;
-    user.sessionVersion = Number(user.sessionVersion || 0) + 1;
-    await user.save();
-
-    return res.status(200).json({
-      message: `Role updated from '${previous}' to '${requested}'. User must log in again.`,
-      user: sanitizeUser(user),
-    });
+    return res.status(200).json({ message: 'The tenant administrator role is unchanged.', user: sanitizeUser(user) });
   } catch (err) {
     console.error('[UPDATE_ROLE_ERROR]', err);
     return res.status(500).json({ message: 'Role update failed.' });
@@ -748,11 +951,10 @@ exports.updateUserStatus = async (req, res) => {
     const { id } = req.params;
     const isActive = Boolean(req.body.isActive);
 
-    const user = await Schema.findById(id).select('+sessionVersion');
+    const user = await Schema.findOne({ _id: id, role: { $in: TENANT_ADMIN_ROLES } }).select('+sessionVersion');
     if (!user) return res.status(404).json({ message: 'User not found.' });
-
-    if (user.role === 'system-admin' && !isActive) {
-      return res.status(400).json({ message: 'Cannot deactivate a system-admin.' });
+    if (typeof req.body?.isActive !== 'boolean') {
+      return res.status(400).json({ message: 'isActive must be a boolean.' });
     }
 
     user.isActive = isActive;
@@ -769,7 +971,7 @@ exports.updateUserStatus = async (req, res) => {
 exports.revokeUserSessions = async (req, res) => {
   try {
     const { id } = req.params;
-    const user = await Schema.findById(id).select('+sessionVersion');
+    const user = await Schema.findOne({ _id: id, role: { $in: TENANT_ADMIN_ROLES } }).select('+sessionVersion');
     if (!user) return res.status(404).json({ message: 'User not found.' });
 
     user.sessionVersion = Number(user.sessionVersion || 0) + 1;

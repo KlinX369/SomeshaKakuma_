@@ -11,6 +11,8 @@ router.post('/upload', (req, res, next) => upload.single('file')(req, res, (erro
     message: error.message || 'Invalid course upload.',
   });
 }), c.uploadMaterialFile);
+router.post('/autolessons/preview', c.previewAutoLessons);
+router.post('/autolessons/apply', c.applyAutoLessons);
 
 // Topics
 router.get('/topics', c.listTopics);

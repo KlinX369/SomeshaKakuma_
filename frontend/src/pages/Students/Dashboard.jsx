@@ -29,6 +29,37 @@ const durationText = (seconds) => {
   return h ? `${h}h ${m}m` : m ? `${m}m ${t % 60}s` : `${t}s`; 
 };
 const json = (r) => r.json().catch(() => ({}));
+const assignmentQuestionLabel = (type) => ({
+  short_answer: 'Short answer',
+  long_answer: 'Long answer',
+  single_choice: 'Choose one',
+  multiple_choice: 'Select all that apply',
+  fill_in_blank: 'Fill in the blanks',
+}[type] || 'Question');
+
+const createAnswerDrafts = (questions = []) => Object.fromEntries(
+  questions.map((question) => {
+    const questionId = String(question._id);
+    const blankCount = Math.max(1, Number(question.blankCount || question.blankAnswers?.length) || 0);
+    return [questionId, {
+      questionId,
+      textAnswer: '',
+      textAnswers: question.type === 'fill_in_blank' ? Array.from({ length: blankCount }, () => '') : [],
+      selectedOptionIndexes: [],
+    }];
+  })
+);
+
+const hasCompleteQuestionAnswers = (questions, answerDrafts) => questions.every((question) => {
+  const answer = answerDrafts[String(question._id)];
+  if (!answer) return false;
+  if (question.type === 'single_choice') return answer.selectedOptionIndexes.length === 1;
+  if (question.type === 'multiple_choice') return answer.selectedOptionIndexes.length > 0;
+  if (question.type === 'fill_in_blank') {
+    return answer.textAnswers.length > 0 && answer.textAnswers.every((value) => value.trim());
+  }
+  return Boolean(answer.textAnswer.trim());
+});
 
 const fetchStudentContent = async () => {
   const res = await secureFetch('/api/student-materials/materials');
@@ -57,6 +88,8 @@ export default function StudentDashboard() {
   const [submitFor, setSubmitFor] = useState(null);
   const [submitText, setSubmitText] = useState('');
   const [submitFile, setSubmitFile] = useState(null);
+  const [submitAnswers, setSubmitAnswers] = useState({});
+  const [submitError, setSubmitError] = useState('');
 
   const load = async () => {
     setError('');
@@ -180,6 +213,74 @@ export default function StudentDashboard() {
     if (targetTab === 'content' || targetTab === 'assignments' || targetTab === 'learning') loadContent();
   };
 
+  const openAssignmentSubmission = (assignment) => {
+    setSubmitFor(assignment);
+    setSubmitText('');
+    setSubmitFile(null);
+    setSubmitAnswers(createAnswerDrafts(assignment.questions || []));
+    setSubmitError('');
+  };
+
+  const updateQuestionAnswer = (questionId, update) => {
+    setSubmitAnswers((current) => ({
+      ...current,
+      [questionId]: { ...current[questionId], ...update },
+    }));
+    setSubmitError('');
+  };
+
+  const submitAssignment = async () => {
+    const questions = submitFor.questions || [];
+    if (questions.length && !hasCompleteQuestionAnswers(questions, submitAnswers)) {
+      setSubmitError('Answer each question before submitting.');
+      return;
+    }
+
+    const textAnswer = submitText.trim();
+    const files = submitFile ? [{
+      fileUrl: submitFile.relativeUrl,
+      fileName: submitFile.originalName,
+      fileSize: submitFile.fileSize,
+      mimeType: submitFile.mimeType,
+    }] : [];
+    if (submitFor.submissionType === 'file' && files.length === 0) {
+      setSubmitError('Upload your work before submitting.');
+      return;
+    }
+    if (submitFor.submissionType === 'text' && !questions.length && !textAnswer) {
+      setSubmitError('Enter your answer before submitting.');
+      return;
+    }
+    if (
+      submitFor.submissionType === 'either'
+      && !questions.length
+      && !textAnswer
+      && files.length === 0
+    ) {
+      setSubmitError('Enter an answer or upload your work before submitting.');
+      return;
+    }
+
+    const answers = questions.map((question) => submitAnswers[String(question._id)]);
+    setIsSubmitting(true);
+    setSubmitError('');
+    try {
+      const response = await secureFetch(`/api/student-materials/assignments/${submitFor._id}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ textAnswer, files, answers }),
+      });
+      const data = await json(response);
+      if (!response.ok) throw new Error(data.message || 'Failed to submit.');
+      setSubmitFor(null);
+      await loadContent();
+    } catch (submissionError) {
+      setSubmitError(submissionError.message || 'Failed to submit.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   if (loading) return <div className="dash-loading">Loading student portal…<style>{styles}</style></div>;
 
   if (user?.role === 'student' && user?.hasCompletedEnrollment === false) {
@@ -249,6 +350,15 @@ export default function StudentDashboard() {
 
   const activity = user?.activity || {};
   const first = (user?.name || 'Student').split(' ')[0];
+  const studentAssignments = (contentData?.topics || []).flatMap((topic) => (
+    (topic.assignments || []).map((assignment) => ({ ...assignment, topicTitle: topic.title }))
+  ));
+  const pendingAssignments = studentAssignments
+    .filter((assignment) => !assignment.mySubmission)
+    .sort((left, right) => (
+      (left.dueDate ? new Date(left.dueDate).getTime() : Number.MAX_SAFE_INTEGER)
+      - (right.dueDate ? new Date(right.dueDate).getTime() : Number.MAX_SAFE_INTEGER)
+    ));
 
   return (
     <div className="dash-shell">
@@ -342,7 +452,7 @@ export default function StudentDashboard() {
               <div>
                 <span>LEARNING DASHBOARD</span>
                 <h2>Your academic workspace is ready.</h2>
-                <p>Course, assignment, schedule and academic-record surfaces are prepared for the academic APIs.</p>
+                <p>See your enrolled subjects, assignment deadlines, submissions, and academic activity.</p>
                 <div className="hero-buttons">
                   <button className="primary" onClick={() => setTab('learning')}><BookOpen size={15}/>Open learning</button>
                   <button className="secondary" onClick={() => setTab('profile')}><ShieldCheck size={15}/>Account security</button>
@@ -351,18 +461,47 @@ export default function StudentDashboard() {
               <BookOpen className="hero-icon" size={58}/>
             </section>
             <section className="stat-grid">
-              <Stat title="Courses" value="—" note="Course API not connected" icon={<BookOpen size={18}/>}/>
-              <Stat title="Assignments" value="—" note="Assignment API not connected" icon={<FileText size={18}/>}/>
+              <Stat title="Courses" value={contentData?.classSubjects?.length ?? '—'} note="Enrolled subjects" icon={<BookOpen size={18}/>}/>
+              <Stat title="Assignments" value={studentAssignments.length} note={`${pendingAssignments.length} awaiting submission`} icon={<FileText size={18}/>}/>
               <Stat title="Portal time" value={durationText(activity.totalTimeSeconds)} note="Server-tracked activity" icon={<Clock3 size={18}/>}/>
               <Stat title="Account" value={user?.isVerified ? 'Verified' : 'Pending'} note={user?.role || 'student'} icon={<CheckCircle2 size={18}/>}/>
             </section>
             <div className="grid-2">
-              <Panel title="Upcoming work" subtitle="Ready for academic assignment data.">
-                <div className="empty">
-                  <FileText size={24}/>
-                  <b>No live assignments yet.</b>
-                  <p>Connect the assignment service to show deadlines, priorities and submission status.</p>
-                </div>
+              <Panel title="Upcoming work" subtitle="Published assignments that still need your attention.">
+                {loadingContent || !contentData ? (
+                  <div className="empty">
+                    <RefreshCw className="spin" size={24}/>
+                    <b>Loading assignments</b>
+                  </div>
+                ) : pendingAssignments.length ? (
+                  <div className="assignment-overview-list">
+                    {pendingAssignments.slice(0, 5).map((assignment) => {
+                      const overdue = assignment.dueDate && new Date(assignment.dueDate) < new Date();
+                      return (
+                        <div className="assignment-overview-item" key={assignment._id}>
+                          <div>
+                            <b>{assignment.title}</b>
+                            <span>{assignment.topicTitle} · {assignment.dueDate
+                              ? `${overdue ? 'Overdue · ' : 'Due '}${new Date(assignment.dueDate).toLocaleDateString()}`
+                              : 'No due date'}</span>
+                          </div>
+                          <FileText size={16} />
+                        </div>
+                      );
+                    })}
+                    <button className="secondary assignment-overview-link" onClick={() => handleNav('assignments')}>
+                      Open assignments
+                    </button>
+                  </div>
+                ) : (
+                  <div className="empty">
+                    <CheckCircle2 size={24}/>
+                    <b>{studentAssignments.length ? 'You are all caught up.' : 'No assignments yet.'}</b>
+                    <p>{studentAssignments.length
+                      ? 'You have submitted every published assignment.'
+                      : 'Published assignments from your instructors will appear here.'}</p>
+                  </div>
+                )}
               </Panel>
               <Panel title="Your activity" subtitle="Authentication and platform-use information.">
                 <Rows items={[
@@ -504,7 +643,7 @@ export default function StudentDashboard() {
             <StudentMaterialsTab
               data={contentData}
               loading={loadingContent}
-              onSubmitAssignment={(a) => { setSubmitFor(a); setSubmitText(''); setSubmitFile(null); }}
+              onSubmitAssignment={openAssignmentSubmission}
             />
           </Panel>
         )}
@@ -567,7 +706,7 @@ export default function StudentDashboard() {
                           <button
                             className="primary"
                             style={{ marginTop: '10px' }}
-                            onClick={() => { setSubmitFor(a); setSubmitText(''); setSubmitFile(null); }}
+                            onClick={() => openAssignmentSubmission(a)}
                           >
                             Submit Assignment
                           </button>
@@ -634,89 +773,80 @@ export default function StudentDashboard() {
 
       {submitFor && (
         <div className="modal-back">
-          <div className="modal" style={{ maxWidth: 560 }}>
+          <form
+            className="modal assignment-submit-modal"
+            style={{ maxWidth: 680 }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="assignment-submit-title"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitAssignment();
+            }}
+          >
             <div className="modal-head">
               <div>
                 <div className="eyebrow">SUBMIT ASSIGNMENT</div>
-                <h2>{submitFor.title}</h2>
+                <h2 id="assignment-submit-title">{submitFor.title}</h2>
               </div>
-              <button className="icon" type="button" onClick={() => setSubmitFor(null)}><X size={18}/></button>
+              <button className="icon" type="button" onClick={() => setSubmitFor(null)} disabled={isSubmitting} aria-label="Close assignment">
+                <X size={18}/>
+              </button>
             </div>
             {submitFor.questions?.length > 0 && (
-              <div style={{ maxHeight: 260, overflowY: 'auto', marginBottom: 8 }}>
-                <AssignmentQuestionsView questions={submitFor.questions} />
+              <div className="assignment-submit-scroll">
+                <AssignmentAnswerForm
+                  assignment={submitFor}
+                  answers={submitAnswers}
+                  onAnswerChange={updateQuestionAnswer}
+                />
               </div>
             )}
-            {(submitFor.submissionType === 'text' || submitFor.submissionType === 'either') && (
+            {(!submitFor.questions || submitFor.questions.length === 0)
+              && (submitFor.submissionType === 'text' || submitFor.submissionType === 'either') && (
               <>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Your answer</label>
+                <label className="assignment-free-text-label" htmlFor="assignment-free-answer">Your answer</label>
                 <textarea
+                  id="assignment-free-answer"
                   rows={6}
                   value={submitText}
                   onChange={(e) => setSubmitText(e.target.value)}
-                  placeholder={submitFor.questions?.length > 0 ? 'Type your answers here (e.g. 1: …, 2: (a) …, 3: blank = …)' : 'Type your answer here…'}
-                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontFamily: 'inherit', fontSize: '13px' }}
+                  placeholder="Type your answer here…"
                 />
               </>
             )}
             {(submitFor.submissionType === 'file' || submitFor.submissionType === 'either') && (
               <>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginTop: '10px', display: 'block' }}>
-                  Attach a file {submitFor.submissionType === 'either' ? '(or fill the text above)' : ''}
+                <label className="assignment-file-label">
+                  {submitFor.submissionType === 'either' ? 'Supporting file (optional)' : 'Upload your work'}
                 </label>
                 {submitFile ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', marginTop: '6px' }}>
+                  <div className="assignment-file-selected">
                     <FileText size={14} />
-                    <span style={{ flex: 1, fontSize: '12px', fontWeight: 600, color: '#065f46' }}>{submitFile.originalName}</span>
-                    <button type="button" onClick={() => setSubmitFile(null)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={16}/></button>
+                    <span>{submitFile.originalName}</span>
+                    <button type="button" onClick={() => setSubmitFile(null)} aria-label="Remove attached file">
+                      <X size={16}/>
+                    </button>
                   </div>
                 ) : (
                   <FileUploader
                     context="ASSIGNMENT_SUBMIT"
-                    label="Upload your work (PDF, DOCX, image)"
-                    onUploadSuccess={(data) => setSubmitFile(data)}
+                    label="Choose a file (PDF, DOCX, or image)"
+                    onUploadSuccess={(data) => { setSubmitFile(data); setSubmitError(''); }}
                   />
                 )}
               </>
             )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '18px' }}>
-              <button className="secondary" onClick={() => setSubmitFor(null)} disabled={isSubmitting}>Cancel</button>
-              <button
-                className="primary"
-                disabled={isSubmitting}
-                onClick={async () => {
-                  const textAnswer = submitText.trim();
-                  const files = submitFile ? [{
-                    fileUrl: submitFile.url,
-                    fileName: submitFile.originalName,
-                    fileSize: submitFile.fileSize,
-                    mimeType: submitFile.mimeType,
-                  }] : [];
-                  if (submitFor.submissionType === 'file' && files.length === 0) return alert('Please upload a file.');
-                  if (submitFor.submissionType === 'text' && !textAnswer) return alert('Please enter your answer.');
-                  setIsSubmitting(true);
-                  try {
-                    const res = await secureFetch(`/api/student-materials/assignments/${submitFor._id}/submit`, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ textAnswer, files }),
-                    });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.message || 'Failed to submit.');
-                    alert('Submitted successfully.');
-                    setSubmitFor(null);
-                    await loadContent();
-                  } catch (err) {
-                    alert(err.message);
-                  } finally {
-                    setIsSubmitting(false);
-                  }
-                }}
-              >
+            {submitError && <div className="assignment-submit-error" role="alert">{submitError}</div>}
+            <div className="assignment-submit-actions">
+              <button className="secondary" type="button" onClick={() => setSubmitFor(null)} disabled={isSubmitting}>
+                Cancel
+              </button>
+              <button className="primary" type="submit" disabled={isSubmitting}>
                 {isSubmitting ? 'Submitting…' : 'Submit'}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
@@ -790,6 +920,101 @@ function Rows({items}) {
   )
 }
 
+function AssignmentAnswerForm({ assignment, answers, onAnswerChange }) {
+  const questions = assignment.questions || [];
+  return (
+    <div className="aq-form">
+      <div className="aq-form-heading">
+        <div>
+          <strong>Answer each question</strong>
+          <span>Your responses are saved with this submission.</span>
+        </div>
+        <span>{questions.length} total</span>
+      </div>
+      {questions.map((question, index) => {
+        const questionId = String(question._id);
+        const answer = answers[questionId] || {};
+        const selectedOptionIndexes = answer.selectedOptionIndexes || [];
+        const blankCount = Math.max(1, Number(question.blankCount || question.blankAnswers?.length) || 0);
+        return (
+          <section className="aq-answer-card" key={questionId}>
+            <div className="aq-answer-meta">
+              <span>Question {index + 1}</span>
+              <span>{Number(question.points) || 0} pt{Number(question.points) === 1 ? '' : 's'}</span>
+            </div>
+            <h4>{question.text}</h4>
+            {question.type === 'single_choice' || question.type === 'multiple_choice' ? (
+              <fieldset className="aq-choice-list">
+                <legend>{question.type === 'single_choice' ? 'Choose one answer' : 'Select all that apply'}</legend>
+                {(question.options || []).map((option, optionIndex) => {
+                  const checked = selectedOptionIndexes.includes(optionIndex);
+                  return (
+                    <label className={`aq-choice-option ${checked ? 'selected' : ''}`} key={optionIndex}>
+                      <input
+                        type={question.type === 'single_choice' ? 'radio' : 'checkbox'}
+                        name={`assignment-${assignment._id}-question-${questionId}`}
+                        checked={checked}
+                        onChange={() => {
+                          const next = question.type === 'single_choice'
+                            ? [optionIndex]
+                            : checked
+                              ? selectedOptionIndexes.filter((selected) => selected !== optionIndex)
+                              : [...selectedOptionIndexes, optionIndex].sort((a, b) => a - b);
+                          onAnswerChange(questionId, { selectedOptionIndexes: next });
+                        }}
+                      />
+                      <span className="aq-choice-letter">{String.fromCharCode(65 + optionIndex)}</span>
+                      <span>{option.text}</span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            ) : question.type === 'fill_in_blank' ? (
+              <div className="aq-blank-fields">
+                {Array.from({ length: blankCount }, (_, blankIndex) => (
+                  <label key={blankIndex}>
+                    <span>Blank {blankIndex + 1}</span>
+                    <input
+                      type="text"
+                      maxLength={20000}
+                      value={answer.textAnswers?.[blankIndex] || ''}
+                      onChange={(event) => {
+                        const next = Array.from({ length: blankCount }, (_, index) => (
+                          answer.textAnswers?.[index] || ''
+                        ));
+                        next[blankIndex] = event.target.value;
+                        onAnswerChange(questionId, { textAnswers: next });
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            ) : question.type === 'long_answer' ? (
+              <textarea
+                rows={5}
+                maxLength={20000}
+                aria-label={`Answer for question ${index + 1}`}
+                placeholder="Write your answer…"
+                value={answer.textAnswer || ''}
+                onChange={(event) => onAnswerChange(questionId, { textAnswer: event.target.value })}
+              />
+            ) : (
+              <input
+                type="text"
+                maxLength={20000}
+                aria-label={`Answer for question ${index + 1}`}
+                placeholder="Write your answer…"
+                value={answer.textAnswer || ''}
+                onChange={(event) => onAnswerChange(questionId, { textAnswer: event.target.value })}
+              />
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 function AssignmentQuestionsView({ questions }) {
   if (!Array.isArray(questions) || questions.length === 0) return null;
   const total = questions.reduce((s, q) => s + (Number(q.points) || 0), 0);
@@ -806,10 +1031,10 @@ function AssignmentQuestionsView({ questions }) {
           <div className="aq-item-head">
             <b>Q{idx + 1}.</b>
             <span className="aq-item-points">{Number(q.points) || 0} pt{Number(q.points) === 1 ? '' : 's'}</span>
-            <span className="aq-item-type">{String(q.type || '').replace(/_/g, ' ')}</span>
+            <span className="aq-item-type">{assignmentQuestionLabel(q.type)}</span>
           </div>
           <p className="aq-item-text">{q.text}</p>
-          {q.type === 'multiple_choice' && Array.isArray(q.options) && q.options.length > 0 && (
+          {['single_choice', 'multiple_choice'].includes(q.type) && Array.isArray(q.options) && q.options.length > 0 && (
             <ul className="aq-item-options">
               {q.options.map((opt, oIdx) => (
                 <li key={oIdx}>
@@ -819,10 +1044,7 @@ function AssignmentQuestionsView({ questions }) {
             </ul>
           )}
           {q.type === 'fill_in_blank' && (
-            <p className="aq-item-hint">
-              Fill in the blank
-              {Array.isArray(q.blankAnswers) && q.blankAnswers.length > 1 ? 's' : ''} in your answer below.
-            </p>
+            <p className="aq-item-hint">Fill in {Math.max(1, Number(q.blankCount) || 0)} blank{Number(q.blankCount) === 1 ? '' : 's'} below.</p>
           )}
         </div>
       ))}
@@ -1024,6 +1246,39 @@ html.dark-theme .acad-stat.amber { background: #422006; border-color: #78350f; c
 .aq-item-options li { font-size: 12px; color: #334155; line-height: 1.5; }
 .aq-opt-letter { font-weight: 700; color: #475569; }
 .aq-item-hint { margin: 4px 0 0; font-size: 11px; color: #64748b; font-style: italic; }
+.assignment-overview-list { display: grid; gap: 8px; padding: 0 18px 16px; }
+.assignment-overview-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border: 1px solid #e2e8f0; border-radius: 11px; background: #f8fafc; color: #2563eb; }
+.assignment-overview-item div { min-width: 0; display: grid; gap: 4px; }
+.assignment-overview-item b { overflow: hidden; color: #0f172a; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.assignment-overview-item span { color: #64748b; font-size: 10px; }
+.assignment-overview-link { justify-self: start; margin-top: 4px; }
+.assignment-submit-modal { width: min(100%,680px); max-height: calc(100vh - 36px); overflow-y: auto; }
+.assignment-submit-modal textarea { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; color: #0f172a; font: inherit; font-size: 13px; resize: vertical; }
+.assignment-submit-modal textarea:focus, .assignment-submit-modal input:focus { outline: 2px solid #93c5fd; outline-offset: 1px; border-color: #2563eb; }
+.assignment-submit-scroll { max-height: min(52vh,520px); overflow-y: auto; padding: 2px 4px 4px 0; }
+.aq-form-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 10px; color: #475569; font-size: 11px; }
+.aq-form-heading div { display: grid; gap: 3px; }
+.aq-form-heading strong { color: #0f172a; font-size: 13px; }
+.aq-form-heading span:last-child { white-space: nowrap; }
+.aq-answer-card { display: grid; gap: 10px; margin: 0 0 10px; padding: 13px; border: 1px solid #e2e8f0; border-radius: 11px; background: #fff; }
+.aq-answer-meta { display: flex; align-items: center; justify-content: space-between; color: #2563eb; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.aq-answer-meta span:last-child { padding: 3px 7px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; }
+.aq-answer-card h4 { margin: 0; color: #0f172a; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+.aq-choice-list { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.aq-choice-list legend { margin-bottom: 2px; color: #64748b; font-size: 11px; }
+.aq-choice-option { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 9px; background: #fff; color: #334155; font-size: 12px; line-height: 1.4; cursor: pointer; }
+.aq-choice-option.selected { border-color: #60a5fa; background: #eff6ff; color: #1e3a8a; }
+.aq-choice-option input { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; accent-color: #2563eb; }
+.aq-choice-letter { display: grid; width: 22px; height: 22px; flex: 0 0 22px; place-items: center; border-radius: 7px; background: #f1f5f9; color: #475569; font-size: 10px; font-weight: 800; }
+.aq-blank-fields { display: grid; gap: 8px; }
+.aq-blank-fields label { display: grid; gap: 5px; color: #64748b; font-size: 10px; font-weight: 700; }
+.aq-blank-fields input, .assignment-submit-modal .aq-answer-card input[type="text"] { width: 100%; min-width: 0; height: 40px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #0f172a; font: inherit; font-size: 12px; }
+.assignment-free-text-label, .assignment-file-label { color: #334155; font-size: 12px; font-weight: 750; }
+.assignment-file-selected { display: flex; align-items: center; gap: 9px; padding: 10px; border: 1px solid #a7f3d0; border-radius: 9px; background: #ecfdf5; color: #047857; }
+.assignment-file-selected span { flex: 1; overflow: hidden; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.assignment-file-selected button { display: grid; place-items: center; border: 0; background: transparent; color: #b91c1c; cursor: pointer; }
+.assignment-submit-error { padding: 10px 12px; border: 1px solid #fecaca; border-radius: 9px; background: #fef2f2; color: #991b1b; font-size: 12px; }
+.assignment-submit-actions { display: flex; justify-content: flex-end; gap: 9px; padding-top: 4px; border-top: 1px solid #e2e8f0; }
 html.dark-theme .aq-view { border-color: #334155; background: #0f172a; }
 html.dark-theme .aq-view-head h4 { color: #f8fafc; }
 html.dark-theme .aq-view-total { color: #94a3b8; }
@@ -1032,4 +1287,15 @@ html.dark-theme .aq-item-points { background: #334155; color: #cbd5e1; }
 html.dark-theme .aq-item-text { color: #f8fafc; }
 html.dark-theme .aq-item-options li { color: #cbd5e1; }
 html.dark-theme .aq-item-hint { color: #94a3b8; }
+html.dark-theme .assignment-overview-item { border-color: #334155; background: #0f172a; }
+html.dark-theme .assignment-overview-item b, html.dark-theme .aq-form-heading strong, html.dark-theme .aq-answer-card h4 { color: #f8fafc; }
+html.dark-theme .assignment-overview-item span, html.dark-theme .aq-form-heading, html.dark-theme .aq-choice-list legend { color: #94a3b8; }
+html.dark-theme .aq-answer-card, html.dark-theme .aq-choice-option { border-color: #334155; background: #1e293b; }
+html.dark-theme .aq-choice-option { color: #e2e8f0; }
+html.dark-theme .aq-choice-option.selected { border-color: #3b82f6; background: #172554; color: #dbeafe; }
+html.dark-theme .aq-choice-letter { background: #0f172a; color: #cbd5e1; }
+html.dark-theme .aq-blank-fields label, html.dark-theme .assignment-free-text-label, html.dark-theme .assignment-file-label { color: #cbd5e1; }
+html.dark-theme .aq-blank-fields input, html.dark-theme .assignment-submit-modal textarea, html.dark-theme .assignment-submit-modal .aq-answer-card input[type="text"] { border-color: #475569; background: #0f172a; color: #f8fafc; }
+html.dark-theme .assignment-submit-actions { border-top-color: #334155; }
+html.dark-theme .assignment-submit-error { border-color: #7f1d1d; background: #450a0a; color: #fecaca; }
 `;

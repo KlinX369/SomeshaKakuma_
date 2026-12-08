@@ -13,6 +13,7 @@ const {
   indexMaterial,
   getLocalMaterialPath,
   getProtectedMaterialUrl,
+  generateAutoLessonOutline,
 } = require('../services/courseRagService');
 const { types } = require('../middleware/courseMaterialUpload');
 const { getStudentClassSubjectIds } = require('../services/classSubjectAccess');
@@ -104,16 +105,15 @@ exports.downloadMaterialFile = async (req, res) => {
       material = materials.find((item) => String(item.instructorId) === String(req.user._id)) || null;
     } else if (req.user.role === 'student') {
       const classSubjectIds = await getStudentClassSubjectIds(req.user);
-      for (const candidate of materials) {
-        const topic = await Topic.findOne({
-          _id: candidate.topicId,
+      if (classSubjectIds.length) {
+        const topics = await Topic.find({
+          _id: { $in: materials.map((candidate) => candidate.topicId) },
           schoolId,
           isPublished: true,
-        }).select('classSubjectId').lean();
-        if (topic && classSubjectIds.includes(String(topic.classSubjectId))) {
-          material = candidate;
-          break;
-        }
+          classSubjectId: { $in: classSubjectIds },
+        }).select('_id').lean();
+        const accessibleTopicIds = new Set(topics.map((topic) => String(topic._id)));
+        material = materials.find((candidate) => accessibleTopicIds.has(String(candidate.topicId))) || null;
       }
     } else if (['sch-admin', 'system-admin', 'academic'].includes(req.user.role)) {
       material = materials[0];
@@ -244,17 +244,38 @@ exports.listTopics = async (req, res) => {
 exports.createTopic = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
-    const { classSubjectId, title, description = '' } = req.body || {};
+    const {
+      classSubjectId, title, description = '', kind = 'subtopic',
+      parentTopicId = null, learningObjective = '',
+    } = req.body || {};
     if (!classSubjectId || !title) return res.status(400).json({ message: 'classSubjectId and title required.' });
     await verifyOwnership(req, classSubjectId);
+    if (!['chapter', 'subtopic'].includes(kind)) return res.status(400).json({ message: 'Invalid topic kind.' });
+    if (kind === 'chapter' && parentTopicId) return res.status(400).json({ message: 'A chapter cannot have a parent chapter.' });
+
+    let parentTopic = null;
+    if (parentTopicId) {
+      parentTopic = await Topic.findOne({
+        _id: parentTopicId,
+        schoolId,
+        classSubjectId,
+        instructorId: req.user._id,
+        kind: 'chapter',
+      }).lean();
+      if (!parentTopic) return res.status(400).json({ message: 'The parent chapter was not found.' });
+    }
 
     const last = await Topic.findOne({
       schoolId, classSubjectId, instructorId: req.user._id,
+      ...(parentTopicId ? { parentTopicId } : kind === 'chapter' ? { parentTopicId: null } : {}),
     }).sort({ orderIndex: -1 }).select('orderIndex').lean();
 
     const topic = await Topic.create({
       schoolId, classSubjectId, instructorId: req.user._id,
       title: String(title).trim(), description,
+      kind,
+      parentTopicId: parentTopic?._id || null,
+      learningObjective: String(learningObjective || '').trim(),
       orderIndex: (last?.orderIndex ?? -1) + 1,
       isPublished: false,
     });
@@ -270,15 +291,105 @@ exports.updateTopic = async (req, res) => {
     const topic = await Topic.findOne({ _id: req.params.id, schoolId, instructorId: req.user._id });
     if (!topic) return res.status(404).json({ message: 'Topic not found.' });
 
-    const { title, description, isPublished } = req.body || {};
+    const { title, description, isPublished, learningObjective } = req.body || {};
     if (title !== undefined) topic.title = String(title).trim();
     if (description !== undefined) topic.description = description;
+    if (learningObjective !== undefined) topic.learningObjective = String(learningObjective).trim();
     if (typeof isPublished === 'boolean') topic.isPublished = isPublished;
 
     await topic.save();
     res.status(200).json({ topic });
   } catch (error) {
     respondError(res, error, 'Failed to update topic.', '[UPDATE TOPIC ERROR]');
+  }
+};
+
+exports.previewAutoLessons = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { classSubjectId, fileUrl } = req.body || {};
+    if (!classSubjectId || !fileUrl) {
+      return res.status(400).json({ message: 'classSubjectId and fileUrl are required.' });
+    }
+    await verifyOwnership(req, classSubjectId);
+    const outline = await generateAutoLessonOutline(fileUrl, schoolId, req.user._id);
+    return res.status(200).json({
+      outline,
+      message: 'Review the generated chapters and subtopics before saving.',
+    });
+  } catch (error) {
+    return respondError(res, error, 'Failed to generate the AutoLessons outline.', '[AUTOLESSONS PREVIEW ERROR]');
+  }
+};
+
+exports.applyAutoLessons = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { classSubjectId, chapters = [], publish = false } = req.body || {};
+    if (!classSubjectId) return res.status(400).json({ message: 'classSubjectId is required.' });
+    if (!Array.isArray(chapters) || !chapters.length) {
+      return res.status(400).json({ message: 'At least one reviewed chapter is required.' });
+    }
+    await verifyOwnership(req, classSubjectId);
+
+    const existingCount = await Topic.countDocuments({
+      schoolId,
+      classSubjectId,
+      instructorId: req.user._id,
+    });
+    const created = [];
+    for (let chapterIndex = 0; chapterIndex < chapters.length && chapterIndex < 100; chapterIndex += 1) {
+      const chapterDraft = chapters[chapterIndex] || {};
+      const chapterTitle = String(chapterDraft.title || '').trim().slice(0, 120);
+      if (!chapterTitle) continue;
+      const chapter = await Topic.create({
+        schoolId,
+        classSubjectId,
+        instructorId: req.user._id,
+        title: chapterTitle,
+        description: String(chapterDraft.description || '').trim().slice(0, 1000),
+        kind: 'chapter',
+        parentTopicId: null,
+        orderIndex: existingCount + chapterIndex,
+        isPublished: false,
+      });
+
+      const subtopics = Array.isArray(chapterDraft.subtopics) ? chapterDraft.subtopics.slice(0, 100) : [];
+      const createdSubtopics = [];
+      for (let subtopicIndex = 0; subtopicIndex < subtopics.length; subtopicIndex += 1) {
+        const subtopicDraft = subtopics[subtopicIndex] || {};
+        const subtopicTitle = String(subtopicDraft.title || '').trim().slice(0, 120);
+        if (!subtopicTitle) continue;
+        const subtopic = await Topic.create({
+          schoolId,
+          classSubjectId,
+          instructorId: req.user._id,
+          title: subtopicTitle,
+          description: String(subtopicDraft.description || '').trim().slice(0, 1000),
+          learningObjective: String(subtopicDraft.learningObjective || '').trim().slice(0, 1000),
+          kind: 'subtopic',
+          parentTopicId: chapter._id,
+          orderIndex: subtopicIndex,
+          isPublished: false,
+        });
+        createdSubtopics.push(subtopic);
+      }
+
+      if (publish) {
+        await Topic.updateMany(
+          { _id: { $in: [chapter._id, ...createdSubtopics.map((item) => item._id)] }, schoolId, instructorId: req.user._id },
+          { $set: { isPublished: true } }
+        );
+      }
+      created.push({ chapter, subtopics: createdSubtopics });
+    }
+    if (!created.length) return res.status(400).json({ message: 'No valid chapters were provided.' });
+    return res.status(201).json({
+      message: `${created.length} chapter${created.length === 1 ? '' : 's'} saved with subtopics.`,
+      created,
+    });
+  } catch (error) {
+    return respondError(res, error, 'Failed to save the AutoLessons outline.', '[AUTOLESSONS APPLY ERROR]');
   }
 };
 

@@ -10,12 +10,28 @@ export async function fetchCsrfToken() {
 
   csrfPromise = (async () => {
     try {
-      const response = await fetch(`${BACKEND_URL}/api/auth/csrf`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-      if (!response.ok) throw new Error('Failed to fetch CSRF token');
+      let response;
+      try {
+        response = await fetch(`${BACKEND_URL}/api/auth/csrf`, {
+          method: 'GET',
+          credentials: 'include',
+        });
+      } catch (error) {
+        if (error instanceof TypeError) {
+          throw new Error(
+            `Cannot reach the backend at ${BACKEND_URL}. Check that it is running and allows this frontend origin in FRONTEND_URLS.`,
+            { cause: error }
+          );
+        }
+        throw error;
+      }
+      if (!response.ok) {
+        throw new Error(`CSRF bootstrap failed with HTTP ${response.status}. Check the backend CORS allowlist.`);
+      }
       const data = await response.json();
+      if (typeof data.csrfToken !== 'string' || !data.csrfToken) {
+        throw new Error('The backend did not return a valid CSRF token.');
+      }
       csrfToken = data.csrfToken;
       return csrfToken;
     } finally {
@@ -29,7 +45,9 @@ export async function fetchCsrfToken() {
 const PUBLIC_ENDPOINTS = [
   '/api/auth/csrf', '/api/auth/login', '/api/auth/register',
   '/api/auth/verify-otp', '/api/auth/resend-otp', '/api/auth/forgot-password',
-  '/api/auth/verify-reset-otp', '/api/auth/reset-password',
+  '/api/auth/verify-reset-otp', '/api/auth/reset-password', '/api/auth/accept-invite',
+  '/api/platform-billing/pricing', '/api/platform-billing/purchases', '/api/platform-billing/donations',
+  '/api/individual-learning/certificates/verify/',
 ];
 
 export async function secureFetch(endpoint, options = {}) {

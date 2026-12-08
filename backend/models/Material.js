@@ -18,6 +18,8 @@ const materialSchema = new mongoose.Schema({
   ragError: { type: String, default: '', maxlength: 500 },
   ragIndexedAt: { type: Date, default: null },
   aiSummary: { type: String, default: '', maxlength: 4000 },
+  aiMnemonics: { type: [String], default: [] },
+  transcript: { type: String, default: '', maxlength: 100000 },
   flashcards: {
     type: [{
       question: { type: String, required: true, maxlength: 500 },

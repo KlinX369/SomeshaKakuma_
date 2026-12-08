@@ -5,8 +5,9 @@ const router = express.Router();
 
 const {
   registerStaff, loginStaff, verifyOTP, resendOTP,
-  forgotPassword, verifyResetOTP, resetPassword, changePassword,
+  forgotPassword, verifyResetOTP, resetPassword, acceptInvite, changePassword,
   logout, getCurrentUser, activityHeartbeat,
+  updateSessionPreferences, listTrustedDevices, revokeTrustedDevice,
   getAdminUsers, updateUserRole, updateUserStatus, revokeUserSessions,
 } = require('../controllers/authController');
 
@@ -98,11 +99,20 @@ router.post(
   resetPassword
 );
 
+router.post(
+  '/accept-invite',
+  rateLimiters.resetPasswordLimiter,
+  acceptInvite
+);
+
 /* =========================================================
    AUTHENTICATED
    ========================================================= */
 router.get('/me', protect, getCurrentUser);
 router.post('/logout', protect, logout);
+router.patch('/session-preferences', protect, updateSessionPreferences);
+router.get('/trusted-devices', protect, listTrustedDevices);
+router.delete('/trusted-devices/:id', protect, revokeTrustedDevice);
 
 router.post(
   '/change-password',

@@ -12,6 +12,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const helmet = require('helmet');
+const compression = require('compression');
 const axios = require('axios');
 const fs = require('fs');              
 const path = require('path');          
@@ -20,7 +21,7 @@ const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const instructorMaterialsController = require('./controllers/instructorMaterialsController');
 const announcementController = require('./controllers/schAdminAnnouncementsController');
-const { protect } = require('./middleware/authMiddleware');
+const { protect, hasTenantAccess } = require('./middleware/authMiddleware');
 
 const authRoutes = require('./routes/authRoutes');
 const librarianRoutes = require('./routes/librarianRoutes');
@@ -36,8 +37,10 @@ const instructorRoutes = require('./routes/instructorRoutes');
 const studentRoutes = require('./routes/studentRoutes');
 const uploadRoutes = require('./routes/uploadRoutes'); 
 const systemAdminRoutes = require('./routes/systemAdminRoutes');
+const platformBillingRoutes = require('./routes/platformBillingRoutes');
 const instructorMaterialsRoutes = require('./routes/instructorMaterialsRoutes');
 const studentMaterialsRoutes = require('./routes/studentMaterialsRoutes');
+const studentMaterialsController = require('./controllers/studentMaterialsController');
 const notificationRoutes = require('./routes/notifications');
 const mpesaRoutes = require('./routes/mpesaRoutes');
 const studentFeesRoutes = require('./routes/studentFeesRoutes');
@@ -45,8 +48,10 @@ const Staff = require('./models/Schema');
 const aiRoutes = require('./routes/aiRoutes');   // NEW (AI assistant)
 const communicationsRoutes = require('./routes/communicationsRoutes');
 const documentVerificationRoutes = require('./routes/documentVerificationRoutes');
+const individualLearningRoutes = require('./routes/individualLearningRoutes');
 const ChatConversation = require('./models/ChatConversation');
 const { assertConversationAccess } = require('./services/classSubjectAccess');
+const { startPlatformLicenseReminderScheduler } = require('./services/platformLicenseReminderService');
 
 const app = express();
 
@@ -58,10 +63,14 @@ const IS_PRODUCTION = NODE_ENV === 'production';
 const PORT = Number(process.env.PORT || 5000);
 
 const FRONTEND_URL = String(process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-const FRONTEND_URLS = String(process.env.FRONTEND_URLS || FRONTEND_URL)
+const configuredFrontendUrls = String(process.env.FRONTEND_URLS || FRONTEND_URL)
   .split(',')
   .map((u) => u.trim().replace(/\/$/, ''))
   .filter(Boolean);
+const developmentFrontendUrls = IS_PRODUCTION
+  ? []
+  : ['http://localhost:5173', 'http://127.0.0.1:5173'];
+const FRONTEND_URLS = [...new Set([...configuredFrontendUrls, ...developmentFrontendUrls])];
 
 const BACKEND_URL = String(process.env.BACKEND_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 
@@ -132,7 +141,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Reset-Token', 'X-Request-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Reset-Token', 'X-Purchase-Token', 'X-Donation-Token', 'X-Request-Id'],
   exposedHeaders: ['X-Request-Id'],
   optionsSuccessStatus: 204,
 }));
@@ -143,6 +152,7 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
 }));
 
+app.use(compression());
 app.use(express.json({ limit: '4mb' }));
 app.use(express.urlencoded({ extended: false, limit: '4mb' }));
 app.use(cookieParser());
@@ -168,6 +178,16 @@ const oauthLimiter = rateLimit({
    API ROUTES
    ========================================================= */
 app.use('/uploads/materials', protect, instructorMaterialsController.downloadMaterialFile);
+app.get(
+  '/uploads/assignment_submit/:schoolId/:fileName',
+  protect,
+  studentMaterialsController.downloadAssignmentFile
+);
+app.get(
+  '/uploads/assignment_submit/:schoolId/:studentId/:fileName',
+  protect,
+  studentMaterialsController.downloadAssignmentFile
+);
 app.use('/uploads', (req, res, next) => {
   let decodedPath = req.path;
   try {
@@ -180,11 +200,21 @@ app.use('/uploads', (req, res, next) => {
     return res.status(404).end();
   }
   const normalizedPath = path.posix.normalize(decodedPath.replace(/\\/g, '/')).toLowerCase();
+  if (/\.(?:html?|xhtml|svg|js|mjs|cjs|css|xml|json)$/i.test(normalizedPath)) {
+    return res.status(404).end();
+  }
   if (normalizedPath === '/materials' || normalizedPath.startsWith('/materials/')) {
     return res.status(404).end();
   }
+  if (normalizedPath === '/assignment_submit' || normalizedPath.startsWith('/assignment_submit/')) {
+    return res.status(404).end();
+  }
   return next();
-}, express.static(uploadsDir));
+}, express.static(uploadsDir, {
+  setHeaders(res) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  },
+}));
 app.use('/api/auth', authRoutes);
 app.use('/api/librarian', librarianRoutes);
 app.use('/api/sch-admin', schAdminRoutes);
@@ -199,6 +229,7 @@ app.use('/api/instructor', instructorRoutes);
 app.use('/api/student', studentRoutes);
 app.use('/api/upload', uploadRoutes);                            // FIXED: was '/api/uploads' — matches frontend
 app.use('/api/system-admin', systemAdminRoutes);
+app.use('/api/platform-billing', platformBillingRoutes);
 app.use('/api/instructor-materials', instructorMaterialsRoutes);
 app.use('/api/student-materials', studentMaterialsRoutes);
 app.use('/api/notifications', notificationRoutes);
@@ -207,6 +238,7 @@ app.use('/api/student', studentFeesRoutes);
 app.use('/api/ai', aiRoutes);                    // NEW (AI assistant)
 app.use('/api/communications', communicationsRoutes);
 app.use('/api/document-verification', documentVerificationRoutes);
+app.use('/api/individual-learning', individualLearningRoutes);
 
 /* =========================================================
    GOOGLE OAUTH
@@ -257,7 +289,7 @@ async function handleGoogleCallback(res, profile) {
         email,
         name: profile.name || email.split('@')[0],
         avatar: profile.avatar || '',
-        role: isBootstrap ? 'system-admin' : 'student',
+        role: isBootstrap ? 'system-admin' : 'individual',
         isVerified: true,
         isActive: true,
         authMethods: ['google'],
@@ -283,7 +315,7 @@ async function handleGoogleCallback(res, profile) {
     const token = jwt.sign(
       { id: String(user._id), role: user.role, sv: user.sessionVersion },
       process.env.JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: '12h' }
     );
 
     const params = new URLSearchParams({
@@ -423,6 +455,9 @@ io.use(async (socket, next) => {
     if (user.lastSeenAt && Date.now() - new Date(user.lastSeenAt).getTime() >= 30 * 60 * 1000) {
       return next(new Error('Session expired due to inactivity.'));
     }
+    if (!await hasTenantAccess(user)) {
+      return next(new Error('Institution or organization access is temporarily frozen.'));
+    }
     socket.data.user = user;
     return next();
   } catch (_error) {
@@ -472,6 +507,7 @@ async function connectDB() {
 async function startServer() {
   await connectDB();
   announcementController.startScheduler();
+  startPlatformLicenseReminderScheduler();
   logStartupDiagnostics();
   httpServer.listen(PORT, () => {
     console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);

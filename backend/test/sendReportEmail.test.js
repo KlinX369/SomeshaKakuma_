@@ -30,7 +30,7 @@ test('report email sends the generated PDF as an application/pdf attachment', as
     schoolName: 'Sample School',
     studentName: 'Jordan Student',
     examTitle: 'Term Two Assessment',
-    verificationCode: 'SK-ABCDEF012345-0123456789ABCDEF0123456789ABCDEF',
+    verificationCode: 'ABCD2345',
     pdfBuffer,
     scores: [],
     metrics: {},

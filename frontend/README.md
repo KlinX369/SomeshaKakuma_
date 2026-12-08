@@ -1,5 +1,24 @@
 # React + Vite
 
+## Deploying the frontend to Vercel
+
+Set the Vercel project Root Directory to `frontend`, use the Vite framework
+preset, build with `npm run build`, and set the output directory to `dist`.
+The existing [vercel.json](./vercel.json) rewrites browser routes to
+`index.html` so React Router routes also work on refresh.
+
+Add this environment variable in Vercel for each deployment environment:
+
+```env
+VITE_BACKEND_URL=https://someshakakuma-u04a.onrender.com
+```
+
+Vite embeds this value during the build, so redeploy after changing it. The
+backend URL should be an origin only, without a trailing slash or `/api`.
+Configure the backend's `FRONTEND_URL` and `FRONTEND_URLS` environment values
+on Render to include the deployed Vercel origin(s), otherwise browser requests
+may be rejected by CORS.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

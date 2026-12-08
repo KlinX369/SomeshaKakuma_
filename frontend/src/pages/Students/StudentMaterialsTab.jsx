@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FileText, Video, Image as ImageIcon, Link as LinkIcon,
   ChevronRight, ClipboardList, AlertCircle, Bot, Send, Sparkles, RotateCcw,
+  ChevronDown,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -15,6 +16,39 @@ const formatBytes = (bytes) => {
 
 const formatDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
 const totalPoints = (qs) => (qs || []).reduce((s, q) => s + (Number(q.points) || 0), 0);
+
+const assignmentsForTopics = (topics) => (
+  topics.flatMap((topic) => topic.assignments || [])
+);
+
+const calculateTopicPercent = (topics, assignments = []) => {
+  const progressValues = [];
+  topics.forEach((topic) => {
+    const savedProgress = new Map((topic.progress || []).map((item) => (
+      [`${item.resourceType}:${item.resourceKey}`, Number(item.percent) || 0]
+    )));
+    const addResource = (resourceType, resourceKey) => {
+      const percent = Number(savedProgress.get(`${resourceType}:${resourceKey}`));
+      progressValues.push(Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0);
+    };
+
+    (topic.materials || []).forEach((material) => {
+      if (['document', 'image', 'video', 'link'].includes(material.kind)) {
+        addResource(material.kind, String(material._id));
+      }
+      if (material.aiSummary) addResource('summary', String(material._id));
+      if (material.transcript) addResource('transcript', String(material._id));
+      (material.flashcards || []).forEach((_, index) => {
+        addResource('flashcards', `${material._id}:${index}`);
+      });
+    });
+  });
+  assignments.forEach((assignment) => {
+    progressValues.push(assignment.mySubmission ? 100 : 0);
+  });
+  if (!progressValues.length) return 0;
+  return Math.round(progressValues.reduce((sum, value) => sum + value, 0) / progressValues.length);
+};
 
 export default function StudentMaterialsTab({ data, loading, onSubmitAssignment }) {
   const [selectedCS, setSelectedCS] = useState('');
@@ -83,140 +117,343 @@ export default function StudentMaterialsTab({ data, loading, onSubmitAssignment 
         </div>
       ) : (
         <div className="smt-topic-list">
-          {visibleTopics.map((topic) => {
-            const isOpen = !!expanded[topic._id];
-            const materials = topic.materials || [];
-            const assignments = topic.assignments || [];
-            const docs = materials.filter((m) => m.kind === 'document');
-            const videos = materials.filter((m) => m.kind === 'video');
-            const images = materials.filter((m) => m.kind === 'image');
-            const links = materials.filter((m) => m.kind === 'link');
-            const totalItems = materials.length + assignments.length;
-
-            return (
-              <div key={topic._id} className="smt-topic">
-                <button
-                  className="smt-topic-head"
-                  aria-expanded={isOpen}
-                  onClick={() => toggle(topic._id)}
-                >
-                  <span className={`smt-chevron ${isOpen ? 'open' : ''}`}>
-                    <ChevronRight size={18} />
-                  </span>
-                  <div className="smt-topic-title">
-                    <h3>{topic.title}</h3>
-                    <span className="smt-topic-meta">
-                      {assignments.length} assignment{assignments.length === 1 ? '' : 's'} ·{' '}
-                      {materials.length} material{materials.length === 1 ? '' : 's'}
+          {(() => {
+            const chapters = visibleTopics.filter((topic) => topic.kind === 'chapter');
+            const subtopics = visibleTopics.filter((topic) => topic.kind === 'subtopic');
+            const legacy = visibleTopics.filter((topic) => !topic.kind);
+            if (chapters.length === 0 && subtopics.length === 0) {
+              return legacy.map((topic) => (
+                <LearningTopicCard
+                  key={topic._id}
+                  topic={topic}
+                  expanded={!!expanded[topic._id]}
+                  onToggle={() => toggle(topic._id)}
+                  onSubmitAssignment={onSubmitAssignment}
+                />
+              ));
+            }
+            return chapters.map((chapter) => {
+              const chapterSubtopics = subtopics.filter((topic) => String(topic.parentTopicId) === String(chapter._id));
+              const isOpen = !!expanded[chapter._id];
+              const chapterPercent = calculateTopicPercent(
+                [...chapterSubtopics, chapter],
+                assignmentsForTopics([...chapterSubtopics, chapter])
+              );
+              return (
+                <div key={chapter._id} className="smt-topic smt-chapter">
+                  <button
+                    className="smt-topic-head"
+                    aria-expanded={isOpen}
+                    onClick={() => toggle(chapter._id)}
+                  >
+                    <span className={`smt-chevron ${isOpen ? 'open' : ''}`}>
+                      {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
                     </span>
-                  </div>
-                  <span className="smt-topic-count">{totalItems}</span>
-                </button>
-
-                {isOpen && (
-                  <div className="smt-topic-body">
-                    {topic.description && <p className="smt-topic-desc">{topic.description}</p>}
-
-                    {assignments.length > 0 && (
-                      <Section title="Assignments" Icon={ClipboardList} color="amber" count={assignments.length}>
-                        {assignments.map((a) => {
-                          const submitted = a.mySubmission;
-                          const isGraded = submitted?.status === 'graded';
-                          const pts = totalPoints(a.questions);
-                          return (
-                            <div className="smt-row assignment" key={a._id}>
-                              <div className="smt-row-icon kind-assignment"><ClipboardList size={16} /></div>
-                              <div className="smt-row-main">
-                                <b>{a.title}</b>
-                                <span>
-                                  {a.dueDate ? `Due ${formatDate(a.dueDate)} · ` : ''}
-                                  Max {a.maxScore}
-                                  {a.questions?.length > 0 && ` · ${a.questions.length} question${a.questions.length === 1 ? '' : 's'} · ${pts} pt${pts === 1 ? '' : 's'}`}
-                                </span>
-                              </div>
-                              <div className="smt-row-action">
-                                {submitted ? (
-                                  <span className={`smt-status ${isGraded ? 'graded' : 'submitted'}`}>
-                                    {isGraded ? `Graded ${submitted.score}/${a.maxScore}` : 'Submitted'}
-                                  </span>
-                                ) : (
-                                  <button
-                                    className="smt-btn primary small"
-                                    onClick={() => onSubmitAssignment(a)}
-                                  >
-                                    Submit
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </Section>
-                    )}
-
-                    {docs.length > 0 && (
-                      <Section title="Documents" Icon={FileText} color="green" count={docs.length}>
-                        {docs.map((m) => <MaterialRow key={m._id} material={m} />)}
-                      </Section>
-                    )}
-
-                    {videos.length > 0 && (
-                      <Section title="Videos" Icon={Video} color="red" count={videos.length}>
-                        <div className="smt-video-grid">
-                          {videos.map((m) => (
-                            <div className="smt-video-card" key={m._id}>
-                              <SecureVideo material={m} />
-                              <div className="smt-video-meta">
-                                <b>{m.title}</b>
-                                {m.fileSize ? <span>{formatBytes(m.fileSize)}</span> : null}
-                              </div>
-                              <FileStudyAssistant material={m} />
-                            </div>
-                          ))}
-                        </div>
-                      </Section>
-                    )}
-
-                    {images.length > 0 && (
-                      <Section title="Images" Icon={ImageIcon} color="indigo" count={images.length}>
-                        {images.map((m) => <MaterialRow key={m._id} material={m} />)}
-                      </Section>
-                    )}
-
-                    {links.length > 0 && (
-                      <Section title="Links" Icon={LinkIcon} color="blue" count={links.length}>
-                        {links.map((m) => <MaterialRow key={m._id} material={m} />)}
-                      </Section>
-                    )}
-
-                    {totalItems === 0 && (
-                      <p className="smt-topic-empty">This topic has no content yet.</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                    <div className="smt-topic-title">
+                      <h3>{chapter.title}</h3>
+                      {chapter.description && <span className="smt-topic-meta">{chapter.description}</span>}
+                    </div>
+                    <span className="smt-topic-progress" aria-label={`${chapterPercent}% complete`}>
+                      {chapterPercent}% complete
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="smt-topic-body">
+                      {chapterSubtopics.length === 0 ? (
+                        <p className="smt-topic-empty">No subtopics have been added to this chapter.</p>
+                      ) : chapterSubtopics.map((topic) => (
+                        <LearningTopicCard
+                          key={topic._id}
+                          topic={topic}
+                          expanded={!!expanded[topic._id]}
+                          onToggle={() => toggle(topic._id)}
+                          onSubmitAssignment={onSubmitAssignment}
+                          nested
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            });
+          })()}
         </div>
       )}
     </div>
   );
 }
 
-function Section({ title, Icon, color, count, children }) {
+function Flashcard({ card, onFlipped }) {
+  const [showAnswer, setShowAnswer] = useState(false);
   return (
-    <div className="smt-section">
-      <div className="smt-section-head">
-        <span className={`smt-section-icon ${color}`}><Icon size={14} /></span>
-        <span className="smt-section-title">{title}</span>
-        <span className="smt-section-count">{count}</span>
-      </div>
-      <div className="smt-section-body">{children}</div>
+    <button
+      type="button"
+      className="smt-flashcard"
+      onClick={() => {
+        const nextShowAnswer = !showAnswer;
+        setShowAnswer(nextShowAnswer);
+        if (nextShowAnswer) onFlipped?.();
+      }}
+      aria-label={showAnswer ? 'Show flashcard question' : 'Show flashcard answer'}
+    >
+      <small>{card.materialTitle} · {showAnswer ? 'ANSWER' : 'QUESTION'}</small>
+      <span>{showAnswer ? card.answer : card.question}</span>
+    </button>
+  );
+}
+
+function LearningTopicCard({ topic, expanded, onToggle, onSubmitAssignment, nested = false }) {
+  const [activeTab, setActiveTab] = useState('documents');
+  const materials = topic.materials || [];
+  const assignments = topic.assignments || [];
+  const docs = materials.filter((material) => material.kind === 'document');
+  const images = materials.filter((material) => material.kind === 'image');
+  const videos = materials.filter((material) => material.kind === 'video');
+  const flashcards = materials.flatMap((material) => (
+    (material.flashcards || []).map((card, index) => ({
+      ...card,
+      materialTitle: material.title,
+      materialId: String(material._id),
+      cardIndex: index,
+    }))
+  ));
+  const mnemonics = materials.flatMap((material) => material.aiMnemonics || []);
+  const summaries = materials.filter((material) => material.aiSummary).map((material) => ({
+    title: material.title,
+    summary: material.aiSummary,
+    materialId: String(material._id),
+  }));
+
+  const [progressError, setProgressError] = useState('');
+  const ownPercent = calculateTopicPercent([topic], assignments);
+
+  const saveProgress = async ({
+    resourceType,
+    resourceKey,
+    materialId = null,
+    percent = 100,
+    completed = true,
+  }) => {
+    try {
+      const response = await secureFetch('/api/student-materials/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topicId: topic._id,
+          materialId,
+          resourceType,
+          resourceKey,
+          percent,
+          completed,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'Learning progress could not be saved.');
+      setProgressError('');
+    } catch (error) {
+      setProgressError(error.message || 'Learning progress could not be saved.');
+    }
+  };
+
+  const selectTab = (tab) => {
+    setActiveTab(tab);
+    if (tab === 'study') {
+      summaries.forEach((summary) => {
+        void saveProgress({
+          resourceType: 'summary',
+          resourceKey: summary.materialId,
+          materialId: summary.materialId,
+        });
+      });
+    }
+  };
+
+  return (
+    <div className={`smt-topic ${nested ? 'smt-subtopic' : ''}`}>
+      <button
+        className="smt-topic-head"
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        <span className={`smt-chevron ${expanded ? 'open' : ''}`}>
+          {expanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+        </span>
+        <div className="smt-topic-title">
+          <h3>{topic.title}</h3>
+          {topic.description && <span className="smt-topic-meta">{topic.description}</span>}
+          {topic.learningObjective && <span className="smt-topic-meta">Learning goal: {topic.learningObjective}</span>}
+        </div>
+        <span className="smt-topic-progress" aria-label={`${ownPercent}% complete`}>
+          {ownPercent}% complete
+        </span>
+      </button>
+      {expanded && (
+        <div className="smt-topic-body">
+          <nav className="smt-learning-tabs" aria-label={`Learning tools for ${topic.title}`}>
+            {[
+              ['documents', 'PDFs and text', FileText],
+              ['images', 'Images', ImageIcon],
+              ['videos', 'Videos', Video],
+              ['flashcards', 'Flashcards', Sparkles],
+              ['study', 'Summary and mnemonics', Bot],
+              ['assignments', 'Assignments', ClipboardList],
+            ].map(([tab, label, Icon]) => (
+              <button
+                key={tab}
+                type="button"
+                className={activeTab === tab ? 'active' : ''}
+                aria-selected={activeTab === tab}
+                onClick={() => selectTab(tab)}
+              >
+                <Icon size={14} /> {label}
+              </button>
+            ))}
+          </nav>
+            {progressError && <p className="smt-progress-error" role="status">{progressError}</p>}
+
+          {activeTab === 'documents' && (
+            <div className="smt-section-body">
+              {docs.length ? docs.map((material) => (
+                <MaterialRow
+                  key={material._id}
+                  material={material}
+                  onOpened={() => saveProgress({
+                    resourceType: 'document',
+                    resourceKey: material._id,
+                    materialId: material._id,
+                  })}
+                />
+              )) : <p className="smt-topic-empty">No PDF or typed-word resources are published for this subtopic.</p>}
+            </div>
+          )}
+
+          {activeTab === 'images' && (
+            <div className="smt-section-body">
+              {images.length ? images.map((material) => (
+                <MaterialRow
+                  key={material._id}
+                  material={material}
+                  onOpened={() => saveProgress({
+                    resourceType: 'image',
+                    resourceKey: material._id,
+                    materialId: material._id,
+                  })}
+                />
+              )) : <p className="smt-topic-empty">No images are published for this subtopic.</p>}
+            </div>
+          )}
+
+          {activeTab === 'videos' && (
+            <div className="smt-video-grid">
+              {videos.length ? videos.map((material) => (
+                <div className="smt-video-card" key={material._id}>
+                  <SecureVideo
+                    material={material}
+                    onProgress={(percent, positionSeconds) => saveProgress({
+                      resourceType: 'video',
+                      resourceKey: material._id,
+                      materialId: material._id,
+                      percent,
+                      completed: percent >= 90,
+                      positionSeconds,
+                    })}
+                  />
+                  <div className="smt-video-meta"><b>{material.title}</b></div>
+                  {material.transcript && (
+                    <details
+                      className="smt-transcript"
+                      onToggle={(event) => {
+                        if (event.currentTarget.open) {
+                          void saveProgress({
+                            resourceType: 'transcript',
+                            resourceKey: String(material._id),
+                            materialId: material._id,
+                          });
+                        }
+                      }}
+                    >
+                      <summary>Video transcript</summary>
+                      <p>{material.transcript}</p>
+                    </details>
+                  )}
+                </div>
+              )) : <p className="smt-topic-empty">No videos are published for this subtopic.</p>}
+            </div>
+          )}
+
+          {activeTab === 'flashcards' && (
+            <div className="smt-study-grid">
+              {flashcards.length ? flashcards.map((card, index) => (
+                <Flashcard
+                  key={`${card.materialId}-${index}`}
+                  card={card}
+                  onFlipped={() => saveProgress({
+                    resourceType: 'flashcards',
+                    resourceKey: `${card.materialId}:${card.cardIndex}`,
+                    materialId: card.materialId,
+                  })}
+                />
+              )) : <p className="smt-topic-empty">Prepare AI indexing for a PDF, text, image, or video to generate flashcards.</p>}
+            </div>
+          )}
+
+          {activeTab === 'study' && (
+            <div className="smt-study-grid">
+              {summaries.length ? summaries.map((item) => (
+                <article className="smt-study-card" key={item.title}>
+                  <strong>{item.title}</strong>
+                  <p>{item.summary}</p>
+                </article>
+              )) : <p className="smt-topic-empty">No AI summary is available yet.</p>}
+              {mnemonics.length > 0 && (
+                <article className="smt-study-card">
+                  <strong>Mnemonics</strong>
+                  <ul>{mnemonics.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul>
+                </article>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'assignments' && (
+            <div className="smt-section-body">
+              {assignments.length ? assignments.map((assignment) => {
+                const submitted = assignment.mySubmission;
+                const isGraded = submitted?.status === 'graded';
+                const pts = totalPoints(assignment.questions);
+                return (
+                  <div className="smt-row assignment" key={assignment._id}>
+                    <div className="smt-row-icon kind-assignment"><ClipboardList size={16} /></div>
+                    <div className="smt-row-main">
+                      <b>{assignment.title}</b>
+                      <span>
+                        {assignment.dueDate ? `Due ${formatDate(assignment.dueDate)} · ` : ''}
+                        Max {assignment.maxScore}
+                        {assignment.questions?.length > 0 ? ` · ${assignment.questions.length} question${assignment.questions.length === 1 ? '' : 's'} · ${pts} pt${pts === 1 ? '' : 's'}` : ''}
+                      </span>
+                    </div>
+                    <div className="smt-row-action">
+                      {submitted ? (
+                        <span className={`smt-status ${isGraded ? 'graded' : 'submitted'}`}>
+                          {isGraded ? `Graded ${submitted.score}/${assignment.maxScore}` : 'Submitted'}
+                        </span>
+                      ) : (
+                        <button className="smt-btn primary small" onClick={() => onSubmitAssignment(assignment)}>
+                          Submit
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              }) : <p className="smt-topic-empty">No assignments are published for this subtopic.</p>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-function MaterialRow({ material }) {
+function MaterialRow({ material, onOpened }) {
   const Icon = material.kind === 'image' ? ImageIcon
     : material.kind === 'link' ? LinkIcon
     : material.kind === 'video' ? Video
@@ -232,6 +469,7 @@ function MaterialRow({ material }) {
     try {
       const response = await secureFetch(material.fileUrl);
       if (!response.ok) throw new Error('You are not authorized to access this course file.');
+      if (onOpened) await onOpened();
       const objectUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = objectUrl;
@@ -248,7 +486,13 @@ function MaterialRow({ material }) {
   };
   if (material.kind === 'link') {
     return (
-      <a className="smt-row material" href={material.externalUrl} target="_blank" rel="noopener noreferrer">
+      <a
+        className="smt-row material"
+        href={material.externalUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => onOpened?.()}
+      >
         <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
         <div className="smt-row-main"><b>{material.title}</b><span>link</span></div>
         <span className="smt-row-open">Open →</span>
@@ -399,10 +643,11 @@ function FileStudyAssistant({ material }) {
   );
 }
 
-function SecureVideo({ material }) {
+function SecureVideo({ material, onProgress }) {
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(material.fileAccessError || '');
+  const lastProgress = useRef({ seconds: 0, percent: -1 });
   useEffect(() => {
     return () => {
       if (url) URL.revokeObjectURL(url);
@@ -424,7 +669,31 @@ function SecureVideo({ material }) {
   if (error) return <p role="alert">{error}</p>;
   if (!material.fileUrl) return <p role="status">Course video is unavailable.</p>;
   if (!url) return <button type="button" onClick={loadVideo} disabled={loading}>{loading ? 'Loading protected video…' : 'Load video'}</button>;
-  return <video src={url} controls preload="metadata" playsInline />;
+  const reportVideoProgress = (event) => {
+    const video = event.currentTarget;
+    if (!video.duration || !Number.isFinite(video.duration)) return;
+    const percent = Math.min(100, Math.round((video.currentTime / video.duration) * 100));
+    if (
+      percent < 100
+      && percent < lastProgress.current.percent + 5
+      && video.currentTime - lastProgress.current.seconds < 10
+    ) return;
+    lastProgress.current = { seconds: video.currentTime, percent };
+    onProgress?.(percent, Math.round(video.currentTime));
+  };
+  return (
+    <video
+      src={url}
+      controls
+      preload="metadata"
+      playsInline
+      onTimeUpdate={reportVideoProgress}
+      onEnded={(event) => {
+        const video = event.currentTarget;
+        onProgress?.(100, Math.round(video.duration || video.currentTime));
+      }}
+    />
+  );
 }
 
 const smtCSS = `
@@ -644,6 +913,69 @@ const smtCSS = `
   html.dark-theme .smt-file-ai-toggle { border-color: #1e3a8a; background: #172554; color: #bfdbfe; }
   html.dark-theme .smt-file-ai-message.user { background: #172554; }
 
+  .smt-chapter { border-left: 3px solid #17815b; }
+  .smt-subtopic { margin: 10px 0 0 12px; border-radius: 11px; box-shadow: 0 5px 18px rgba(20,91,67,.05); }
+  .smt-topic-progress {
+    flex-shrink: 0;
+    min-width: 94px;
+    text-align: right;
+    color: #145b43;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .smt-progress-error {
+    margin: 0 0 10px;
+    color: #a33a32;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .smt-learning-tabs {
+    display: flex;
+    gap: 6px;
+    margin: 12px 0;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .smt-learning-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 8px 10px;
+    border: 1px solid var(--smt-border);
+    border-radius: 8px;
+    background: var(--smt-surface);
+    color: var(--smt-muted);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 750;
+    cursor: pointer;
+  }
+  .smt-learning-tabs button.active {
+    border-color: #145b43;
+    background: #edf5f0;
+    color: #145b43;
+  }
+  .smt-study-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .smt-study-card {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--smt-border);
+    border-radius: 10px;
+    background: var(--smt-surface);
+  }
+  .smt-study-card strong { color: var(--smt-text); font-size: 12px; }
+  .smt-study-card p, .smt-study-card li { color: var(--smt-muted); font-size: 12px; line-height: 1.55; }
+  .smt-study-card ul { margin: 8px 0 0; padding-left: 18px; }
+  .smt-transcript {
+    border-top: 1px solid var(--smt-border);
+    padding: 8px 10px;
+  }
+  .smt-transcript summary { color: #145b43; font-size: 11px; font-weight: 800; cursor: pointer; }
+  .smt-transcript p { max-height: 180px; overflow: auto; color: var(--smt-muted); font-size: 11px; line-height: 1.55; white-space: pre-wrap; }
+  html.dark-theme .smt-learning-tabs button.active { background: #153628; color: #bce4d1; }
+
   /* Loading & empty states */
   .smt-loading {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -669,6 +1001,9 @@ const smtCSS = `
   @media (max-width: 640px) {
     .smt-wrap { padding: 12px 14px 14px; }
     .smt-video-grid { grid-template-columns: 1fr; }
+    .smt-study-grid { grid-template-columns: 1fr; }
+    .smt-subtopic { margin-left: 4px; }
+    .smt-topic-progress { min-width: 76px; font-size: 10px; }
     .smt-topic-title h3 { font-size: 14px; }
     .smt-subject-pill { padding: 8px 12px; font-size: 12px; }
     .smt-row-main b { font-size: 12px; }

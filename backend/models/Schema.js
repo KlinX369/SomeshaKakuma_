@@ -126,6 +126,7 @@ const staffSchema = new mongoose.Schema(
         'librarian',
         'org-admin',
         'student',
+        'individual',
         'system-admin',
         'academic',
         // ── legacy ──
@@ -157,12 +158,16 @@ const staffSchema = new mongoose.Schema(
 
     otpDailyCount:   { type: Number, default: 0, min: 0, select: false },
     otpDailyResetAt: { type: Date,   default: null, select: false },
+    otpHourlyCount: { type: Number, default: 0, min: 0, select: false },
+    otpHourlyWindowStartedAt: { type: Date, default: null, select: false },
 
     // =========================================================
     // PASSWORD RESET
     // =========================================================
     resetPasswordToken:  { type: String, default: null, select: false },
     resetPasswordExpire: { type: Date,   default: null, select: false },
+    invitationTokenHash: { type: String, default: null, select: false },
+    invitationExpiresAt: { type: Date,   default: null, select: false },
     passwordChangedAt:   { type: Date,   default: null, select: false },
     lastPasswordResetAt: { type: Date,   default: null, select: false },
 
@@ -173,6 +178,11 @@ const staffSchema = new mongoose.Schema(
     lockUntil:           { type: Date,   default: null, select: false },
     lastLoginAt:         { type: Date,   default: null, select: false },
     sessionVersion:      { type: Number, default: 0, min: 0, select: false },
+    sessionIdleTimeoutMinutes: {
+      type: Number,
+      enum: [10, 15, 30],
+      default: 30,
+    },
 
     // =========================================================
     // ACTIVITY
@@ -188,5 +198,7 @@ const staffSchema = new mongoose.Schema(
     strict: true,
   }
 );
+
+staffSchema.index({ schoolId: 1, role: 1 });
 
 module.exports = mongoose.model('Staff', staffSchema);

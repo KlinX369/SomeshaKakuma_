@@ -1,11 +1,12 @@
 import {
   useState,
   useMemo,
+  useEffect,
 } from 'react';
 
 import {
   secureFetch,
-} from '../Auth/authApi';
+} from '../auth/authApi';
 
 
 /* =========================================================
@@ -164,10 +165,8 @@ const isAmountValid = (value) => {
    COMPONENT
    ========================================================= */
 
-const PaymentForm = () => {
-  const [phone, setPhone] = useState(
-    '254708374149'
-  );
+const PaymentForm = ({ onPaymentComplete }) => {
+  const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('1');
 
   const [purposeSelection, setPurposeSelection] =
@@ -180,6 +179,7 @@ const PaymentForm = () => {
     useState('idle');
   const [isSubmitting, setIsSubmitting] =
     useState(false);
+  const [checkoutRequestId, setCheckoutRequestId] = useState('');
   const [
     showPhoneError,
     setShowPhoneError,
@@ -224,7 +224,58 @@ const PaymentForm = () => {
     phoneValid &&
     amountValid &&
     customPurposeValid &&
-    !isSubmitting;
+    !isSubmitting &&
+    !checkoutRequestId;
+
+  useEffect(() => {
+    if (!checkoutRequestId) return undefined;
+    let active = true;
+    let timer;
+    let attempts = 0;
+
+    const pollStatus = async () => {
+      attempts += 1;
+      try {
+        const response = await secureFetch(`/api/mpesa/status/${encodeURIComponent(checkoutRequestId)}`);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || 'Unable to check payment status.');
+        if (!active) return;
+
+        if (data.status === 'success') {
+          setStatus(`Payment received${data.receipt ? ` · M-Pesa receipt ${data.receipt}` : ''}.`);
+          setStatusKind('success');
+          setCheckoutRequestId('');
+          onPaymentComplete?.();
+          return;
+        }
+        if (data.status === 'failed' || data.status === 'cancelled') {
+          setStatus(data.resultDesc || (data.status === 'cancelled' ? 'Payment was cancelled.' : 'Payment failed.'));
+          setStatusKind('error');
+          setCheckoutRequestId('');
+          return;
+        }
+        if (data.status === 'review') {
+          setStatus('Payment received, but its details need manual verification. Contact your school finance office.');
+          setStatusKind('error');
+          setCheckoutRequestId('');
+          return;
+        }
+      } catch (error) {
+        if (active && attempts === 1) {
+          setStatus(error.message || 'Waiting for payment status from M-Pesa.');
+          setStatusKind('pending');
+        }
+      }
+
+      if (active) timer = window.setTimeout(pollStatus, attempts < 40 ? 3000 : 15000);
+    };
+
+    timer = window.setTimeout(pollStatus, 2500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [checkoutRequestId, onPaymentComplete]);
 
   const previewText = useMemo(
     () => formatPreview(normalizedPhone),
@@ -356,16 +407,13 @@ const PaymentForm = () => {
         );
       }
 
-      setStatus(
-        data.message ||
-          'STK push sent. Check your phone to authorise the payment.'
-      );
-      setStatusKind('success');
-
-      console.log(
-        'CheckoutRequestID:',
-        data?.data?.CheckoutRequestID
-      );
+      const requestId = data?.data?.CheckoutRequestID;
+      if (typeof requestId !== 'string' || !requestId) {
+        throw new Error('M-Pesa did not return a payment request ID.');
+      }
+      setCheckoutRequestId(requestId);
+      setStatus(`${data.message || 'STK push sent.'} Waiting for payment confirmation…`);
+      setStatusKind('pending');
     } catch (error) {
       console.error(error);
 
@@ -400,7 +448,7 @@ const PaymentForm = () => {
             <div className="mpesa-brand-text">
               <strong>M-Pesa Payment</strong>
               <span>
-                Secure STK Push · Sandbox
+                Secure STK Push · awaiting M-Pesa confirmation
               </span>
             </div>
           </div>
@@ -470,8 +518,7 @@ const PaymentForm = () => {
             ) : (
               <span className="mpesa-hint">
                 Accepts 07XX XXX XXX or 254 7XX
-                XXX XXX. Sandbox test number
-                pre-filled.
+                XXX XXX.
               </span>
             )}
           </label>

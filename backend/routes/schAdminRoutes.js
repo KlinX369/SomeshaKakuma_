@@ -3,14 +3,23 @@ const router = express.Router();
 const schAdminController = require('../controllers/schAdminController');
 const schoolSettingsController = require('../controllers/schoolSettingsController');
 const { protect, authorize } = require('../middleware/authMiddleware');
+const { imageUpload } = require('../middleware/upload');
 
 router.use(protect, authorize('sch-admin', 'system-admin'));
 
 router.get('/settings', schoolSettingsController.getSchoolSettings);
 router.patch('/settings', schoolSettingsController.updateSchoolSettings);
+router.post('/settings/logo', (req, res, next) => {
+  imageUpload.single('file')(req, res, (error) => {
+    if (!error) return next();
+    const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : (error.statusCode || 400);
+    return res.status(status).json({ message: error.message || 'School logo upload failed.' });
+  });
+}, schoolSettingsController.uploadSchoolLogo);
 router.get('/stats', schAdminController.getDashboardStats);
 router.get('/users', schAdminController.getSchoolUsers);
 router.post('/users', schAdminController.createUser);
+router.post('/admins/invitations', schAdminController.inviteSchoolAdmin);
 router.patch('/users/:id/role', schAdminController.updateUserRole);
 router.patch('/users/:id/status', schAdminController.toggleUserStatus);
 router.delete('/users/:id', schAdminController.deleteUser);

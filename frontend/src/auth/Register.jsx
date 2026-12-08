@@ -131,6 +131,7 @@ export default function Register() {
         else if (role === 'org-admin' || role === 'admin') navigate('/admin/dashboard', { replace: true });
         else if (role === 'system-admin') navigate('/system-admin/dashboard', { replace: true });
         else if (role === 'academic') navigate('/academic/dashboard', { replace: true });
+        else if (role === 'individual') navigate('/individual/dashboard', { replace: true });
         else navigate('/student/dashboard', { replace: true });
       }
     }
@@ -218,6 +219,10 @@ export default function Register() {
 
             <p className="auth-subtitle">
               Join SomeshaKakuma and start your learning journey.
+            </p>
+
+            <p className="registration-notice" role="note">
+              Create an independent learner account to enroll in online courses, study course materials, submit assignments, and earn verified certificates.
             </p>
 
             <form onSubmit={handleRegister} className="auth-form">
@@ -422,6 +427,18 @@ body {
   margin: 0 0 15px;
   color: #85858c;
   font-size: 8px; line-height: 1.45;
+}
+
+.registration-notice {
+  margin: 0 0 14px;
+  padding: 10px 11px;
+  border: 1px solid #dfe8e1;
+  border-radius: 9px;
+  background: #f4f7f5;
+  color: #52635a;
+  font-size: 11px;
+  line-height: 1.55;
+  text-align: left;
 }
 
 .auth-form { display: flex; flex-direction: column; gap: 10px; text-align: left; }

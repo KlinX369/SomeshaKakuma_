@@ -3,8 +3,12 @@ const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
 const Schema = require('../models/Schema');
+const School = require('../models/School');
+const PlatformLicense = require('../models/PlatformLicense');
 
-const IDLE_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_IDLE_SESSION_TIMEOUT_MINUTES = 30;
+const SESSION_IDLE_TIMEOUT_OPTIONS = [10, 15, 30];
+const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 
 /* =========================================================
    RATE LIMITERS
@@ -29,9 +33,9 @@ exports.rateLimiters = {
     ...limiterOpts,
   }),
   otpLimiter: rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 8,
-    message: { message: 'Too many code attempts. Try again in 15 minutes.' },
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    message: { message: 'Too many OTP requests. Try again in an hour.' },
     ...limiterOpts,
   }),
   forgotPasswordLimiter: rateLimit({
@@ -164,6 +168,9 @@ exports.protect = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     if (!decoded?.id) return res.status(401).json({ message: 'Not authorized.' });
+    if (!decoded.iat || Date.now() - decoded.iat * 1000 >= SESSION_MAX_AGE_SECONDS * 1000) {
+      return res.status(401).json({ message: 'Session reached its maximum lifetime. Please log in again.' });
+    }
 
     const currentUser = await Schema.findById(decoded.id).select(
       '+sessionVersion +isActive +isVerified +passwordChangedAt'
@@ -187,11 +194,28 @@ exports.protect = async (req, res, next) => {
       }
     }
 
+    const timeoutMinutes = SESSION_IDLE_TIMEOUT_OPTIONS.includes(Number(currentUser.sessionIdleTimeoutMinutes))
+      ? Number(currentUser.sessionIdleTimeoutMinutes)
+      : DEFAULT_IDLE_SESSION_TIMEOUT_MINUTES;
     if (currentUser.lastSeenAt &&
-        Date.now() - new Date(currentUser.lastSeenAt).getTime() >= IDLE_SESSION_TIMEOUT_MS) {
+        Date.now() - new Date(currentUser.lastSeenAt).getTime() >= timeoutMinutes * 60 * 1000) {
       currentUser.sessionVersion = Number(currentUser.sessionVersion || 0) + 1;
       await currentUser.save();
       return res.status(401).json({ message: 'Session expired due to inactivity. Please log in again.' });
+    }
+
+    let tenantAccess;
+    try {
+      tenantAccess = await exports.hasTenantAccess(currentUser);
+    } catch (licenseError) {
+      console.error('[TENANT_LICENSE_CHECK]', licenseError);
+      return res.status(503).json({ message: 'Tenant access status is temporarily unavailable.' });
+    }
+    if (!tenantAccess) {
+      return res.status(403).json({
+        code: 'TENANT_ACCESS_FROZEN',
+        message: 'This institution or organization is temporarily frozen. Contact the System Administrator.',
+      });
     }
 
     req.user = currentUser;
@@ -217,6 +241,32 @@ exports.authorize = (...allowedRoles) => {
     }
     next();
   };
+};
+
+exports.hasTenantAccess = async (user) => {
+  if (!user || user.role === 'system-admin') return true;
+
+  let tenantType;
+  let tenantId;
+  if (user.role === 'org-admin') {
+    tenantType = 'organization';
+    tenantId = user._id;
+  } else if (user.schoolId) {
+    const school = await School.findById(user.schoolId).select('orgId').lean();
+    if (!school) return true;
+    tenantType = school.orgId ? 'organization' : 'institution';
+    tenantId = school.orgId || school._id;
+  } else if (user.orgId) {
+    tenantType = 'organization';
+    tenantId = user.orgId;
+  } else {
+    return true;
+  }
+
+  const license = await PlatformLicense.findOne({ tenantType, tenantId })
+    .select('status')
+    .lean();
+  return !license || license.status !== 'frozen';
 };
 
 exports.requireVerified = (req, res, next) => {

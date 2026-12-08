@@ -22,4 +22,7 @@ const enrollmentSchema = new mongoose.Schema({
   status: { type: String, enum: ['pending', 'complete'], default: 'complete' },
 }, { timestamps: true });
 
+enrollmentSchema.index({ schoolId: 1, streamId: 1, enrolledSubjectIds: 1 });
+enrollmentSchema.index({ schoolId: 1, streamId: 1, enrolledClassSubjectIds: 1 });
+
 module.exports = mongoose.model('Enrollment', enrollmentSchema);

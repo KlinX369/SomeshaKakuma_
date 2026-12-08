@@ -254,6 +254,7 @@ export default function StudentLibraryTab() {
               <div><b>{reservation.bookId?.title || 'Book'}</b><span>{reservation.bookId?.author || 'Author not listed'}</span></div>
               <span className={`student-library-status ${reservation.status.toLowerCase()}`}>{reservation.status}</span>
               <span className="student-library-due">Requested {dateText(reservation.reservedAt)}</span>
+              {reservation.decisionNote && <span className="student-library-decision">{reservation.decisionNote}</span>}
               {reservation.status === 'Pending' && (
                 <button
                   type="button"
@@ -307,6 +308,7 @@ const styles = `
 .student-library-row>div span{margin-top:3px;color:#718078;font-size:11px}
 .student-library-status{padding:5px 8px;border-radius:20px;background:#edf3ef;color:#53645a;font-size:10px;font-weight:700}
 .student-library-status.pending{background:#fff5df;color:#8b621c}.student-library-status.fulfilled,.student-library-status.borrowed{background:#e4f5ea;color:#216541}.student-library-status.cancelled,.student-library-status.overdue{background:#fff0ee;color:#a33b32}
+.student-library-status.declined{background:#fff0ee;color:#a33b32}.student-library-decision{grid-column:2 / -1;color:#6b756f;font-size:12px}
 .student-library-due{display:flex!important;align-items:center;gap:5px;color:#66756c;font-size:11px}
 .student-library-cancel{padding:7px 9px;color:#9e3b35}
 .student-library-empty{display:flex;min-height:130px;align-items:center;justify-content:center;gap:9px;color:#708077;font-size:13px}

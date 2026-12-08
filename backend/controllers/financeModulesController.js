@@ -264,7 +264,7 @@ exports.generateInvoices = async (req, res) => {
         role: 'student',
         classId,
         ...(normalizedStreamId ? { streamId: normalizedStreamId } : {}),
-      }).select('_id streamId studentId'),
+      }).select('_id streamId studentId').lean(),
       FeeStructure.find({
         schoolId,
         classId,
@@ -282,6 +282,7 @@ exports.generateInvoices = async (req, res) => {
     let created = 0;
     let existing = 0;
     let withoutFees = 0;
+    const invoiceOperations = [];
 
     for (const student of students) {
       const applicableStructures = feeStructures.filter((structure) => (
@@ -302,35 +303,44 @@ exports.generateInvoices = async (req, res) => {
         continue;
       }
 
-      const invoiceNo = `INV-${crypto.randomBytes(10).toString('hex').toUpperCase()}`;
-      try {
-        const result = await Invoice.updateOne(
-          { schoolId, studentId: student._id, academicYear, term },
-          {
-            $setOnInsert: {
-              schoolId,
-              invoiceNo,
-              studentId: student._id,
-              classId,
-              streamId: student.streamId || null,
-              academicYear,
-              term,
-              lineItems,
-              totalAmount,
-              createdBy: req.user._id,
-            },
+      invoiceOperations.push({
+        filter: { schoolId, studentId: student._id, academicYear, term },
+        update: {
+          $setOnInsert: {
+            schoolId,
+            invoiceNo: `INV-${crypto.randomBytes(10).toString('hex').toUpperCase()}`,
+            studentId: student._id,
+            classId,
+            streamId: student.streamId || null,
+            academicYear,
+            term,
+            lineItems,
+            totalAmount,
+            createdBy: req.user._id,
           },
-          { upsert: true, runValidators: true }
-        );
-        if (result.upsertedCount > 0) created += 1;
-        else existing += 1;
-      } catch (error) {
-        if (error.code === 11000) {
-          existing += 1;
-          continue;
+        },
+      });
+    }
+
+    const writeBatchSize = 25;
+    for (let offset = 0; offset < invoiceOperations.length; offset += writeBatchSize) {
+      const batch = invoiceOperations.slice(offset, offset + writeBatchSize);
+      const outcomes = await Promise.all(batch.map(async ({ filter, update }) => {
+        try {
+          const result = await Invoice.updateOne(
+            filter,
+            update,
+            { upsert: true, runValidators: true }
+          );
+          return result.upsertedCount > 0;
+        } catch (error) {
+          if (error.code === 11000) return false;
+          throw error;
         }
-        throw error;
-      }
+      }));
+      const createdInBatch = outcomes.filter(Boolean).length;
+      created += createdInBatch;
+      existing += outcomes.length - createdInBatch;
     }
 
     return res.status(201).json({

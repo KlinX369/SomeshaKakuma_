@@ -12,6 +12,7 @@ const Topic = require('../models/Topic');
 const Assignment = require('../models/Assignment');
 const AssignmentSubmission = require('../models/AssignmentSubmission');   // FIX: was Submission
 const { notify } = require('./notificationController');   // NEW
+const { questionConfigurationError } = require('../services/assignmentQuestions');
 
 const getSchoolId = (req) => req.user.schoolId;
 
@@ -991,23 +992,21 @@ const reorderOwnedRecords = async (Model, query, itemId, direction) => {
 // ---------------------------------------------------------
 const sanitizeQuestions = (input) => {
   if (!Array.isArray(input)) return [];
-  const VALID_TYPES = ['short_answer', 'long_answer', 'multiple_choice', 'fill_in_blank'];
+  const VALID_TYPES = ['short_answer', 'long_answer', 'single_choice', 'multiple_choice', 'fill_in_blank'];
 
   return input
     .map((q, idx) => {
       if (!q || typeof q !== 'object') return null;
-      const type = VALID_TYPES.includes(q.type) ? q.type : 'short_answer';
+      if (!VALID_TYPES.includes(q.type)) return null;
+      const type = q.type;
       const text = String(q.text || '').trim().slice(0, 2000);
       if (!text) return null;
 
       const rawPoints = q.points;
-      const points = rawPoints === '' || rawPoints === undefined || rawPoints === null
-        ? 1
-        : (Number.isFinite(Number(rawPoints)) && Number(rawPoints) >= 0
-            ? Number(rawPoints)
-            : 1);
+      const points = rawPoints === '' || rawPoints === undefined || rawPoints === null ? 1 : Number(rawPoints);
+      if (!Number.isFinite(points) || points < 0) return null;
 
-      const options = type === 'multiple_choice' && Array.isArray(q.options)
+      const options = ['single_choice', 'multiple_choice'].includes(type) && Array.isArray(q.options)
         ? q.options
             .map((o) => ({
               text: String(o?.text || '').trim().slice(0, 500),
@@ -1020,7 +1019,6 @@ const sanitizeQuestions = (input) => {
       const blankAnswers = type === 'fill_in_blank' && Array.isArray(q.blankAnswers)
         ? q.blankAnswers
             .map((a) => String(a || '').trim().slice(0, 500))
-            .filter(Boolean)
             .slice(0, 10)
         : [];
 
@@ -1775,8 +1773,19 @@ exports.createTopicAssignment = async (req, res) => {
       });
     }
 
+    if (questions !== undefined && !Array.isArray(questions)) {
+      return res.status(400).json({ message: 'Questions must be provided as a list.' });
+    }
+
     // NEW: sanitize questions and use them to compute fallback max score.
     const sanitizedQuestions = sanitizeQuestions(questions);
+    if (Array.isArray(questions) && sanitizedQuestions.length !== questions.length) {
+      return res.status(400).json({
+        message: 'Every question must have valid text, a supported type, and non-negative points.',
+      });
+    }
+    const questionError = questionConfigurationError(sanitizedQuestions);
+    if (questionError) return res.status(400).json({ message: questionError });
     const questionsTotal = sanitizedQuestions.reduce((sum, q) => sum + (q.points || 0), 0);
 
     const maxScoreOmitted = maxScore === undefined || maxScore === null || maxScore === '';
@@ -1787,6 +1796,11 @@ exports.createTopicAssignment = async (req, res) => {
     if (!Number.isFinite(parsedMaxScore) || parsedMaxScore < 0) {
       return res.status(400).json({
         message: 'Maximum score must be a valid number greater than or equal to zero.',
+      });
+    }
+    if (sanitizedQuestions.length && parsedMaxScore < questionsTotal) {
+      return res.status(400).json({
+        message: 'Maximum score cannot be lower than the total points assigned to questions.',
       });
     }
 
