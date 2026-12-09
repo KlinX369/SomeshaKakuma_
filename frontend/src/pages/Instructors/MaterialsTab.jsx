@@ -6,6 +6,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import InlineMaterialPreview from '../../components/InlineMaterialPreview';
 import { SubmissionsModal } from './SubmissionsModal';
 
 const KIND_ICONS = { video: Video, image: ImageIcon, document: FileText, link: LinkIcon };
@@ -63,6 +64,8 @@ export default function MaterialsTab({ teachings = [] }) {
   const [busy, setBusy] = useState(false);
   const [reindexingId, setReindexingId] = useState('');
   const [autoLessonsOpen, setAutoLessonsOpen] = useState(false);
+  const [previewMaterial, setPreviewMaterial] = useState(null);
+  const [aiStatus, setAiStatus] = useState(null);
 
   const activeSubject = selectedSubject || (teachings.length > 0 ? String(teachings[0].classSubjectId) : '');
 
@@ -80,6 +83,20 @@ export default function MaterialsTab({ teachings = [] }) {
   useEffect(() => {
     if (activeSubject) void Promise.resolve().then(loadTopics);
   }, [activeSubject, loadTopics]);
+
+  useEffect(() => {
+    let active = true;
+    secureFetch('/api/ai/status')
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'AI readiness could not be checked.');
+        if (active) setAiStatus(data);
+      })
+      .catch((error) => {
+        if (active) setAiStatus({ error: error.message || 'AI readiness could not be checked.' });
+      });
+    return () => { active = false; };
+  }, []);
 
   const toggle = (id) => setExpanded((e) => ({ ...e, [id]: !e[id] }));
 
@@ -204,25 +221,11 @@ export default function MaterialsTab({ teachings = [] }) {
   };
 
   const openMaterial = (m) => {
-    const url = m.kind === 'link' ? m.externalUrl : m.fileUrl;
-    if (!url) return;
     if (m.kind === 'link') {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(m.externalUrl, '_blank', 'noopener,noreferrer');
       return;
     }
-    secureFetch(url).then(async (response) => {
-      if (!response.ok) throw new Error('You are not authorized to access this course file.');
-      const objectUrl = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = String(m.fileName || 'course-material').replace(/[\\/:*?"<>|]/g, '_');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-    }).catch((error) => {
-      window.alert(error.message || 'Unable to download course file.');
-    });
+    setPreviewMaterial(m);
   };
 
   return (
@@ -256,6 +259,14 @@ export default function MaterialsTab({ teachings = [] }) {
         >
           <Sparkles size={16} /> AutoLessons
         </button>
+        {aiStatus && (
+          <div className={`mt-ai-status ${aiStatus.chat?.configured ? 'ready' : 'needs-setup'}`} role="status">
+            <Sparkles size={14} />
+            {aiStatus.error || (aiStatus.chat?.configured
+              ? aiStatus.studyTools?.configured ? 'AI study tools configured' : 'AI chat configured · add embeddings for study tools'
+              : 'AI setup needed · configure backend key and chat model')}
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -338,7 +349,7 @@ export default function MaterialsTab({ teachings = [] }) {
                         return (
                           <div className="mt-row" key={m._id}>
                             <div className={`mt-row-icon kind-${m.kind}`}><Icon size={18} /></div>
-                            <div className="mt-row-main" onClick={() => openMaterial(m)}>
+                            <button type="button" className="mt-row-main" onClick={() => openMaterial(m)}>
                               <b>{m.title}</b>
                               <span className="mt-row-sub">
                                 {m.kind}
@@ -348,7 +359,7 @@ export default function MaterialsTab({ teachings = [] }) {
                                 {m.kind !== 'link' ? ` · AI study guide: ${m.ragStatus || 'pending'}` : ''}
                                 {m.ragStatus === 'failed' && m.ragError ? ` · ${m.ragError}` : ''}
                               </span>
-                            </div>
+                            </button>
                             <div className="mt-row-actions">
                               {m.kind !== 'link' && m.ragStatus !== 'ready' && (
                                 <button className="mt-btn ghost small" onClick={() => void reindexMaterial(m)} disabled={reindexingId === String(m._id)}>
@@ -503,6 +514,11 @@ export default function MaterialsTab({ teachings = [] }) {
             await loadTopics();
           }}
         />
+      )}
+      {previewMaterial && (
+        <Modal title={previewMaterial.title} onClose={() => setPreviewMaterial(null)}>
+          <InlineMaterialPreview material={previewMaterial} />
+        </Modal>
       )}
     </div>
   );
@@ -692,8 +708,10 @@ function Modal({ title, children, onClose }) {
 // ---------- Add Material ----------
 function AddMaterialModal({ topicId, onClose, onSaved }) {
   const [kind, setKind] = useState('document');
+  const [documentSource, setDocumentSource] = useState('file');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [textContent, setTextContent] = useState('');
   const [externalUrl, setExternalUrl] = useState('');
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -705,6 +723,7 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
     setFile(f);
     if (!title) setTitle(f.name.replace(/\.[^.]+$/, ''));
     setKind(detectKindFromMime(f.type));
+    setDocumentSource('file');
   };
 
   const handleSubmit = async (e) => {
@@ -714,6 +733,8 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
       let payload = { topicId, kind, title, description, discussionEnabled };
       if (kind === 'link') {
         payload.externalUrl = externalUrl;
+      } else if (kind === 'document' && documentSource === 'text') {
+        payload.textContent = textContent;
       } else {
         if (!file) throw new Error('Pick a file.');
         const uploaded = await uploadFile(file, 'materials');
@@ -737,7 +758,7 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
     <Modal title="Add Material" onClose={onClose}>
       <form onSubmit={handleSubmit} className="mt-form">
         <label>Type</label>
-        <select value={kind} onChange={(e) => setKind(e.target.value)}>
+        <select value={kind} onChange={(e) => { setKind(e.target.value); setFile(null); }}>
           <option value="document">Document (PDF, DOC, …)</option>
           <option value="image">Image</option>
           <option value="video">Video</option>
@@ -757,13 +778,32 @@ function AddMaterialModal({ topicId, onClose, onSaved }) {
           </>
         ) : (
           <>
-            <label>File (max 300 MB)</label>
-            <input
-              type="file"
-              accept={kind === 'image' ? 'image/png,image/jpeg,image/webp' : kind === 'video' ? 'video/mp4,video/webm' : '.pdf,.txt,.md'}
-              onChange={onFilePick}
-            />
-            {file && <p className="mt-hint">{file.name} · {formatBytes(file.size)}</p>}
+            {kind === 'document' && (
+              <>
+                <label>Document source</label>
+                <select value={documentSource} onChange={(event) => { setDocumentSource(event.target.value); setFile(null); }}>
+                  <option value="file">Upload a PDF or text file</option>
+                  <option value="text">Type or paste a document online</option>
+                </select>
+              </>
+            )}
+            {kind === 'document' && documentSource === 'text' ? (
+              <>
+                <label>Document content (up to 60,000 characters)</label>
+                <textarea required rows={10} maxLength={60000} value={textContent} onChange={(event) => setTextContent(event.target.value)} placeholder="Type or paste lesson notes here…" />
+                <p className="mt-hint">{textContent.length.toLocaleString()} / 60,000 characters</p>
+              </>
+            ) : (
+              <>
+                <label>File (max 300 MB)</label>
+                <input
+                  type="file"
+                  accept={kind === 'image' ? 'image/png,image/jpeg,image/webp' : kind === 'video' ? 'video/mp4,video/webm' : '.pdf,.txt,.md'}
+                  onChange={onFilePick}
+                />
+                {file && <p className="mt-hint">{file.name} · {formatBytes(file.size)}</p>}
+              </>
+            )}
           </>
         )}
 
@@ -1197,6 +1237,10 @@ const mtCSS = `
   .dark .mt-row-icon.kind-link { background: #1e3a8a; color: #93c5fd; }
   .dark .mt-row-icon.kind-assignment { background: #78350f; color: #fbbf24; }
   .mt-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
+  button.mt-row-main { justify-items: start; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
+  .mt-ai-status { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--ins-border); border-radius: 999px; color: var(--ins-muted); background: var(--ins-surface); font-size: 10px; font-weight: 700; }
+  .mt-ai-status.ready { color: #17653e; border-color: #b7d9c0; }
+  .mt-ai-status.needs-setup { color: #92400e; border-color: #f3d09a; }
   .mt-row-main b { font-size: 13px; color: var(--ins-text); }
   .mt-row-sub { font-size: 11px; color: var(--ins-muted); }
   .mt-row-actions { display: flex; gap: 4px; flex-shrink: 0; }

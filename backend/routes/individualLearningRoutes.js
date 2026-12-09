@@ -45,10 +45,19 @@ const courseAssistantLimiter = rateLimit({
   skip: skipLimitsInTests,
   message: { message: 'Course assistant rate limit reached. Please wait a minute.' },
 });
+const learningAssistantLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skip: skipLimitsInTests,
+  message: { message: 'Learning assistant rate limit reached. Please wait a minute.' },
+});
 
 router.get('/certificates/verify/:code', verificationLimiter, controller.verifyCertificate);
 router.use(protect, authorize('individual'));
 router.get('/courses', controller.listCourses);
+router.post('/assistant', learningAssistantLimiter, controller.askLearningAssistant);
 router.post('/courses/:courseId/enroll', controller.enroll);
 router.post('/courses/:courseId/activity/visit', controller.recordCourseVisit);
 router.get('/courses/:courseId/leaderboard', controller.getCourseLeaderboard);

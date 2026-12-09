@@ -14,10 +14,14 @@ VITE_BACKEND_URL=https://someshakakuma-u04a.onrender.com
 ```
 
 Vite embeds this value during the build, so redeploy after changing it. The
-backend URL should be an origin only, without a trailing slash or `/api`.
-Configure the backend's `FRONTEND_URL` and `FRONTEND_URLS` environment values
-on Render to include the deployed Vercel origin(s), otherwise browser requests
-may be rejected by CORS.
+backend URL should be an origin only, without a trailing slash or `/api`; do
+not use the Vercel frontend URL for `VITE_BACKEND_URL`.
+
+The production frontend origin is
+`https://somesha-kakuma-7bgs.vercel.app`. Configure the backend's `FRONTEND_URL`
+and `FRONTEND_URLS` environment values on Render with that origin, otherwise
+browser requests may be rejected by CORS. Add any additional Vercel preview
+origins to `FRONTEND_URLS` if you need them.
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

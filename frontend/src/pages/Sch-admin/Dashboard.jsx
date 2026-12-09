@@ -362,7 +362,7 @@ export default function SchAdminDashboard() {
   
   // Form States
   const [userForm, setUserForm] = useState({ 
-    name: '', email: '', role: 'student', classId: '', streamId: '',
+    name: '', email: '', role: 'instructor', classId: '', streamId: '',
     admissionNumber: '', guardianName: '', guardianPhone: '', guardianEmail: '',
     guardianRelationship: 'Guardian', departmentId: '',
     isClassTeacher: false, classTeacherStreamId: '',
@@ -634,7 +634,7 @@ export default function SchAdminDashboard() {
       setEditingStudentProfile(null);
       setEditingInstructorProfile(null);
       setUserForm({
-        name: '', email: '', role: 'student', classId: '', streamId: '',
+        name: '', email: '', role: 'instructor', classId: '', streamId: '',
         admissionNumber: '', guardianName: '', guardianPhone: '', guardianEmail: '',
         guardianRelationship: 'Guardian', departmentId: '',
         isClassTeacher: false, classTeacherStreamId: '',
@@ -1425,7 +1425,8 @@ export default function SchAdminDashboard() {
                             <span className="sa-badge">School Admin</span>
                           ) : (
                             <select className="sa-role-select" value={u.role} onChange={(e) => handleRoleChange(u._id, e.target.value)} disabled={u.email === user.email}>
-                              <option value="student">Student</option><option value="instructor">Instructor</option>
+                              <option value="student">Student</option>
+                              <option value="instructor">Instructor</option>
                               <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
                             </select>
                           )}
@@ -1748,7 +1749,7 @@ export default function SchAdminDashboard() {
                   <div className="sa-form-group">
                     <label>Role</label>
                     <select value={userForm.role} onChange={e => setUserForm({ ...userForm, role: e.target.value, classId: '', streamId: '', departmentId: '' })}>
-                      <option value="student">Student</option><option value="instructor">Instructor</option>
+                      <option value="instructor">Instructor</option>
                       <option value="finance">Finance</option><option value="librarian">Librarian</option><option value="academic">Academic</option>
                       <option value="sch-admin">School administrator (invite)</option>
                     </select>

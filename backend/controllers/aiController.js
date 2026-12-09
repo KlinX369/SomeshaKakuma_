@@ -1,4 +1,4 @@
-const axios = require('axios');
+const OpenAI = require('openai');
 const { buildStudentContext } = require('../services/studentContext');
 const { askMaterialQuestion } = require('../services/courseRagService');
 
@@ -32,58 +32,43 @@ function sanitizeReply(text) {
     .trim();
 }
 
-// ---- OpenRouter config ----
-const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-const DEFAULT_MODEL = 'openai/gpt-4o-mini';
-
-/**
- * Read, trim, and validate the OpenRouter API key.
- * Returns { key, diagnostics } where diagnostics is null when key is fine
- * or an object describing what's wrong when it isn't.
- */
-function getOpenRouterKey() {
-  const raw = process.env.OPENROUTER_API_KEY;
-  if (!raw) return { key: null, diagnostics: { reason: 'missing' } };
-
-  // Trim + strip wrapping quotes (env editors sometimes add them)
-  let k = String(raw).trim();
-  if (
-    (k.startsWith('"') && k.endsWith('"')) ||
-    (k.startsWith("'") && k.endsWith("'"))
-  ) {
-    k = k.slice(1, -1).trim();
+function getChatConfig() {
+  const apiKey = [process.env.AI_API_KEY, process.env.OPENAI_API_KEY, process.env.OPENROUTER_API_KEY]
+    .map((value) => String(value || '').trim())
+    .find(Boolean) || '';
+  const model = [process.env.AI_CHAT_MODEL, process.env.AI_MODEL]
+    .map((value) => String(value || '').trim())
+    .find(Boolean) || '';
+  const configuredBaseURL = String(process.env.AI_BASE_URL || '').trim();
+  const baseURL = configuredBaseURL
+    || (process.env.OPENROUTER_API_KEY?.trim() && !process.env.OPENAI_API_KEY?.trim() && !process.env.AI_API_KEY?.trim()
+      ? 'https://openrouter.ai/api/v1'
+      : undefined);
+  if (!apiKey || !model) {
+    const error = new Error('AI chat is not configured. Set an AI API key and AI_CHAT_MODEL (or AI_MODEL) in backend/.env.');
+    error.statusCode = 503;
+    error.code = 'AI_NOT_CONFIGURED';
+    throw error;
   }
-  // Defensive: strip any internal CR/LF that survived (CRLF `.env` on Windows)
-  k = k.replace(/[\r\n]+/g, '').trim();
-
-  if (!k) return { key: null, diagnostics: { reason: 'empty' } };
-
-  const hasPrefix = k.startsWith('sk-or-v1-');
-  const hasWhitespace = /\s/.test(k);
-  const diagnostics = {
-    hasPrefix,
-    length: k.length,
-    hasWhitespace,
-  };
-
-  return { key: k, diagnostics: hasPrefix && !hasWhitespace ? null : diagnostics };
+  return { apiKey: apiKey.trim(), model, baseURL };
 }
 
-// ---- Startup diagnostic (runs once when this module is first required) ----
-(function logKeyStatus() {
-  const { key, diagnostics } = getOpenRouterKey();
-  if (!key) {
-    console.warn('[AI] OPENROUTER_API_KEY is not set — AI will run in MOCK mode.');
-    return;
+function providerFailure(error) {
+  const status = Number(error?.status || error?.response?.status);
+  if (status === 401 || status === 403) {
+    return { status: 502, code: 'AI_AUTH_ERROR', message: 'The AI provider rejected the configured credentials. Check the backend API key and provider URL.' };
   }
-  if (!diagnostics) {
-    console.log('[AI] OPENROUTER_API_KEY is configured with the expected format.');
-  } else {
-    console.warn('[AI] OPENROUTER_API_KEY looks malformed:', diagnostics);
-    console.warn('[AI] Expected prefix "sk-or-v1-" with no whitespace.');
-    console.warn('[AI] If the prefix differs, you may have pasted an OpenAI key by mistake.');
+  if (status === 402) {
+    return { status: 502, code: 'AI_CREDITS_ERROR', message: 'The AI provider account needs billing or available credits.' };
   }
-})();
+  if (status === 404) {
+    return { status: 503, code: 'AI_MODEL_UNAVAILABLE', message: 'The configured AI model or API endpoint was not found. Check AI_BASE_URL and AI_CHAT_MODEL.' };
+  }
+  if (status === 429) {
+    return { status: 429, code: 'AI_RATE_LIMITED', message: 'The AI service is busy. Please try again in a minute.' };
+  }
+  return { status: 502, code: 'AI_PROVIDER_ERROR', message: 'The AI provider could not complete the request. Check provider availability and model configuration, then try again.' };
+}
 
 // GET /api/ai/welcome
 exports.welcome = async (req, res) => {
@@ -139,22 +124,7 @@ exports.chat = async (req, res) => {
     const { contextBlock } = await buildStudentContext(req.user._id, req.user.schoolId);
     const systemPrompt = buildSystemPrompt(contextBlock);
 
-    const { key, diagnostics } = getOpenRouterKey();
-
-    // ---- Mock mode when key missing ----
-    if (!key) {
-      await new Promise((r) => setTimeout(r, 500));
-      const preview = contextBlock.split('\n').slice(0, 18).join('\n');
-      return res.status(200).json({
-        reply: `**Mock mode** — \`OPENROUTER_API_KEY\` isn't set on the server, so I'm returning a preview of your data.\n\nYou asked: *${message}*\n\n\`\`\`\n${preview}\n\`\`\`\n\nOnce the key is added, I'll answer using this data naturally.`,
-        mocked: true,
-      });
-    }
-
-    // ---- Warn loudly if key format looks wrong (still try anyway) ----
-    if (diagnostics) {
-      console.warn('[AI] Sending request with malformed key:', diagnostics);
-    }
+    const { apiKey, model, baseURL } = getChatConfig();
 
     const trimmedHistory = Array.isArray(history) ? history.slice(-12) : [];
     const messages = [
@@ -166,71 +136,16 @@ exports.chat = async (req, res) => {
       { role: 'user', content: String(message).slice(0, 4000) },
     ];
 
-    const response = await axios.post(
-      `${OPENROUTER_BASE}/chat/completions`,
-      {
-        model: DEFAULT_MODEL,
-        messages,
-        temperature: 0.5,
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': process.env.FRONTEND_URL || 'http://localhost:5173',
-          'X-Title': 'SomeshaKakuma Student AI',
-        },
-        timeout: 40000,
-      }
-    );
-
-    const raw = response.data?.choices?.[0]?.message?.content || '';
+    const client = new OpenAI({ apiKey: apiKey.trim(), ...(baseURL ? { baseURL } : {}), timeout: 40000 });
+    const response = await client.chat.completions.create({ model, messages, temperature: 0.5 });
+    const raw = response.choices?.[0]?.message?.content || '';
     const reply = sanitizeReply(raw);
     return res.status(200).json({ reply });
   } catch (err) {
-    const status = err.response?.status;
-    const apiErr = err.response?.data?.error;
-    console.error('[AI CHAT ERROR]', { status, apiErr: apiErr || err.message });
-
-    // ---- 401: key rejected by OpenRouter ----
-    if (status === 401) {
-      const { diagnostics } = getOpenRouterKey();
-      console.error('[AI AUTH 401] OpenRouter rejected the API key.');
-      if (diagnostics) {
-        console.error('[AI AUTH 401] Key diagnostics:', diagnostics);
-        if (!diagnostics.hasPrefix) {
-          console.error('[AI AUTH 401] Key does not start with "sk-or-v1-". It may be an OpenAI key.');
-        }
-        if (diagnostics.hasWhitespace) {
-          console.error('[AI AUTH 401] Key contains whitespace — likely a CRLF/trailing-space issue in .env.');
-        }
-      }
-      return res.status(500).json({
-        code: 'AI_AUTH_ERROR',
-        message:
-          'The AI service rejected the API key. Please ask your administrator to verify OPENROUTER_API_KEY in .env (must start with "sk-or-v1-", no trailing spaces).',
-      });
-    }
-
-    // ---- 402: no credits ----
-    if (status === 402) {
-      return res.status(500).json({
-        code: 'AI_CREDITS_ERROR',
-        message: 'The AI service account has no credits. Ask your administrator to top up OpenRouter.',
-      });
-    }
-
-    // ---- 429: rate limited ----
-    if (status === 429) {
-      return res.status(429).json({
-        code: 'AI_RATE_LIMITED',
-        message: 'The AI service is busy. Please try again in a minute.',
-      });
-    }
-
-    // ---- Fallback ----
-    const msg = apiErr?.message || 'Failed to generate a response. Please try again in a moment.';
-    return res.status(500).json({ message: msg });
+    if (err.statusCode) return res.status(err.statusCode).json({ code: err.code, message: err.message });
+    const failure = providerFailure(err);
+    console.error('[AI CHAT ERROR]', { status: err.status || err.response?.status, code: failure.code });
+    return res.status(failure.status).json({ code: failure.code, message: failure.message });
   }
 };
 
@@ -257,3 +172,27 @@ exports.materialChat = async (req, res) => {
     });
   }
 };
+
+exports.status = async (_req, res) => {
+  const hasApiKey = [process.env.AI_API_KEY, process.env.OPENAI_API_KEY, process.env.OPENROUTER_API_KEY]
+    .some((value) => Boolean(String(value || '').trim()));
+  const chatModel = [process.env.AI_CHAT_MODEL, process.env.AI_MODEL]
+    .map((value) => String(value || '').trim())
+    .find(Boolean) || '';
+  const embeddingModel = String(process.env.AI_EMBEDDING_MODEL || '').trim();
+  const hasChatModel = Boolean(chatModel);
+  const hasEmbeddingModel = Boolean(embeddingModel);
+  const dimensions = Number(process.env.AI_EMBEDDING_DIMENSIONS || 1536);
+  const indexName = process.env.ATLAS_VECTOR_INDEX_NAME || 'course_material_vector';
+  return res.json({
+    chat: { configured: hasApiKey && hasChatModel, model: chatModel || null },
+    studyTools: {
+      configured: hasApiKey && hasChatModel && hasEmbeddingModel && Number.isInteger(dimensions) && dimensions > 0,
+      embeddingModel: embeddingModel || null,
+      vectorIndex: indexName,
+    },
+  });
+};
+
+exports.getChatConfig = getChatConfig;
+exports.providerFailure = providerFailure;

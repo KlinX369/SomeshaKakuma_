@@ -15,7 +15,7 @@ SomeshaKakuma is a web-based learning and school-management platform for Kenyan 
 | 💬 | Communication | In-app notifications, messaging/discussion features, email notices, and optional SMS delivery. |
 | 💳 | School and platform finance | School fees and payment records; platform plans, tenant licenses, donations, and finance reconciliation. |
 | 📄 | Documents | Report cards, document/certificate verification, and course certificate issuance. |
-| 🤖 | Learning assistance | Course-material AI Q&A and study tools when the AI provider and (for semantic retrieval) Atlas Vector Search are configured. |
+| 🤖 | Learning assistance | AI-generated video transcripts, PDF/text study summaries and flashcards, school-material vector search, course-scoped chat, and AI readiness checks. |
 | 🛡️ | Account security | Authentication, role authorization, email verification/OTP for staff, trusted devices, and rate-limited sensitive flows. |
 | 🐛 | Feedback | Authenticated users report problems; System Admins review and track reports. |
 
@@ -32,10 +32,11 @@ SomeshaKakuma is a web-based learning and school-management platform for Kenyan 
 ### 🎓 Independent online learners
 
 1. Register and verify an individual learner account, then browse and enroll in published courses.
-2. Study published PDF, image, video, text, or HTTPS-link lessons; answer completion checks and track progress by chapter.
+2. Study published PDF, image, video, text, or HTTPS-link lessons directly in the course page; answer completion checks and track progress by chapter.
 3. Complete published text assignments. The configured AI marker grades against the administrator's criteria; if the grader/provider/criteria is unavailable, the answer is preserved for System Admin review instead of receiving an invented grade.
 4. View feedback and scores, retry work that has not passed, and see course XP/leaderboard progress.
-5. Complete every lesson and pass all required assignments, then pay the configured certificate fee through M-Pesa and receive a verifiable certificate after the payment callback is confirmed.
+5. Use **Ask AI** in the learner navigation for help with personal course progress, assignment status and feedback, certificates, and unlocked course notes.
+6. Complete every lesson and pass all required assignments, then pay the configured certificate fee through M-Pesa and receive a verifiable certificate after the payment callback is confirmed.
 
 ### 🧑‍💼 System Admin online-course workflow
 
@@ -51,9 +52,12 @@ Learner course answers are text submissions (up to 20,000 characters). Manual gr
 
 - ✅ Administrators can create/edit courses, add/edit/delete lessons and assignments, publish/unpublish courses and assignments, define marking criteria and score thresholds, grade submissions, and edit certificate design.
 - ✅ Learners can enroll, access published course content, complete lesson checks, submit tasks, view grades/feedback, and pay for certificates after qualifying.
+- ✅ Instructors can upload PDF, image, and video materials or type/paste a text document online; supported files and text are previewed in-page without downloading.
+- ✅ Indexed course materials can provide video transcripts, summaries, flashcards, and source-cited Q&A. AutoLessons requires a configured chat model; material indexing additionally requires an embedding model and the Atlas Vector Search index.
+- ✅ Individual-course chat uses only published lessons from unlocked chapters. When an embedding model is configured it uses cached semantic chunk retrieval; otherwise it ranks the permitted lesson text lexically.
 - ✅ Long submissions are split into grading chunks; the grade is checked against the configured maximum. Provider failures or missing criteria create a manual-review item.
-- ⚙️ Automated marking and the course assistant require a configured chat API key/model.
-- ⚙️ Material Q&A/semantic search requires a compatible embedding model and Atlas Vector Search index.
+- ⚙️ Automated marking, AutoLessons, and chat require a configured provider key and chat model. Instructors can check readiness under **Course Materials → AI status**; `GET /api/ai/status` reports configuration only and never returns credentials.
+- ⚙️ School-material Q&A/semantic search requires a compatible embedding model and Atlas Vector Search index.
 - ⚙️ Email, SMS, social sign-in, and live Daraja payments require provider configuration. Without required live payment credentials, checkout must not be treated as a successful payment.
 - ⚙️ Platform finance records/reconciles payments and withdrawals; recording a withdrawal does not itself send money to a bank or mobile wallet.
 
@@ -125,7 +129,7 @@ Keep backend secrets in `backend/.env` for local development and in the backend 
 
 | Variables | Provider and credential setup |
 | --- | --- |
-| `AI_API_KEY` (or `OPENAI_API_KEY` / `OPENROUTER_API_KEY`), `AI_BASE_URL`, `AI_CHAT_MODEL` (or `AI_MODEL`), `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_DIMENSIONS`, `AI_TRANSCRIPTION_MODEL` | Used for course AI tools, task auto-marking, and supported study workflows. Create a server-side key in [OpenAI Platform](https://platform.openai.com/api-keys) or [OpenRouter](https://openrouter.ai/settings/keys). Choose models available to that key. For OpenRouter, the application defaults to its OpenAI-compatible endpoint unless `AI_BASE_URL` is set. Use `AI_EMBEDDING_DIMENSIONS` matching the embedding model output. Never expose the key in Vite variables. |
+| `AI_API_KEY` (or `OPENAI_API_KEY` / `OPENROUTER_API_KEY`), `AI_BASE_URL`, `AI_CHAT_MODEL` (or `AI_MODEL`), `AI_EMBEDDING_MODEL`, `AI_EMBEDDING_DIMENSIONS`, `AI_TRANSCRIPTION_MODEL` | Used for course AI tools, task auto-marking, and supported study workflows. Create a server-side key in [OpenAI Platform](https://platform.openai.com/api-keys) or [OpenRouter](https://openrouter.ai/settings/keys). Choose models available to that key. OpenAI uses its standard API endpoint by default; OpenRouter uses its OpenAI-compatible endpoint unless `AI_BASE_URL` is set. `AI_EMBEDDING_MODEL` and matching `AI_EMBEDDING_DIMENSIONS` are needed for semantic indexing/retrieval, not AutoLessons alone. Never expose the key in Vite variables. |
 | `ATLAS_VECTOR_INDEX_NAME` | Name of the Atlas Vector Search index used for course-material retrieval. | In MongoDB Atlas, create a Vector Search index on the `materialchunks` collection. Match the index name and vector dimensions to `ATLAS_VECTOR_INDEX_NAME` and `AI_EMBEDDING_DIMENSIONS`; see the index definition in [backend/README.md](./backend/README.md). |
 | `MPESA_ENV`, `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_CALLBACK_URL` | Safaricom Daraja STK checkout for platform, school-fee, donation, and course-certificate payments. | Create/use a Daraja app at the [Safaricom Daraja portal](https://developer.safaricom.co.ke/) to obtain the app consumer key/secret. Obtain the shortcode and STK passkey from the relevant Safaricom business/paybill setup. Set `MPESA_CALLBACK_URL` to a public HTTPS URL ending `/api/mpesa/callback`. Use `MPESA_ENV=sandbox` for test transactions; live payments require Safaricom production enablement and production credentials. |
 | `EMAIL_USER`, `EMAIL_APP_PASSWORD`, `SUPPORT_EMAIL` | Gmail SMTP for OTP, invitations, and notices; `SUPPORT_EMAIL` is an optional reply-to address. | Set `EMAIL_USER` to the sending Gmail mailbox. Enable Google 2-Step Verification and create an app password under Google Account **Security → App passwords** for `EMAIL_APP_PASSWORD` (Workspace administrators may restrict this). |
@@ -146,7 +150,7 @@ The supported OAuth provider currently wired in the backend is Google. The backe
 - 🔒 HTTPS for frontend and API; set exact `FRONTEND_URL`, `FRONTEND_URLS`, and `BACKEND_URL`.
 - 🔑 Store backend credentials in the deployment secret manager; keep provider keys out of frontend builds and logs.
 - 🗄️ Restrict MongoDB network access and use a replica set for transaction-backed flows.
-- 🧪 Test Daraja callbacks, AI availability/fallback, OTP email, and account invitations in sandbox/staging before production use.
+- 🧪 Test Daraja callbacks, AI readiness and provider connectivity, OTP email, and account invitations in sandbox/staging before production use.
 - 💸 Verify payment receipts against provider statements before any manual reconciliation or offline payment approval.
 
 ## 📌 Documentation maintenance

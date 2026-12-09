@@ -5,6 +5,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import InlineMaterialPreview from '../../components/InlineMaterialPreview';
 
 const formatBytes = (bytes) => {
   if (!bytes) return '';
@@ -458,32 +459,7 @@ function MaterialRow({ material, onOpened }) {
     : material.kind === 'link' ? LinkIcon
     : material.kind === 'video' ? Video
     : FileText;
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState(material.fileAccessError || '');
-  const openMaterial = async (event) => {
-    if (material.kind === 'link') return;
-    event.preventDefault();
-    if (opening) return;
-    setOpening(true);
-    setError('');
-    try {
-      const response = await secureFetch(material.fileUrl);
-      if (!response.ok) throw new Error('You are not authorized to access this course file.');
-      if (onOpened) await onOpened();
-      const objectUrl = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = String(material.fileName || material.title || 'course-material').replace(/[\\/:*?"<>|]/g, '_');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-    } catch (openError) {
-      setError(openError.message || 'Unable to open course file.');
-    } finally {
-      setOpening(false);
-    }
-  };
+  const error = material.fileAccessError || '';
   if (material.kind === 'link') {
     return (
       <a
@@ -499,7 +475,7 @@ function MaterialRow({ material, onOpened }) {
       </a>
     );
   }
-  if (!material.fileUrl) {
+  if (!material.fileUrl && !material.textContent) {
     return (
       <div className="smt-row material" role="status">
         <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
@@ -509,7 +485,7 @@ function MaterialRow({ material, onOpened }) {
   }
   return (
     <div className="smt-study-resource">
-      <a className="smt-row material" href="#" onClick={openMaterial} aria-disabled={opening}>
+      <div className="smt-row material">
         <div className={`smt-row-icon kind-${material.kind}`}><Icon size={16} /></div>
         <div className="smt-row-main">
           <b>{material.title}</b>
@@ -520,8 +496,9 @@ function MaterialRow({ material, onOpened }) {
             {material.fileSize ? ` · ${formatBytes(material.fileSize)}` : ''}
           </span>
         </div>
-        <span className="smt-row-open">{opening ? 'Loading…' : 'Download →'}</span>
-      </a>
+        <span className="smt-row-open">Preview</span>
+      </div>
+      <InlineMaterialPreview material={material} onOpened={onOpened} />
       <FileStudyAssistant material={material} />
     </div>
   );

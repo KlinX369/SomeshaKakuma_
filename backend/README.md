@@ -16,7 +16,7 @@ ATLAS_VECTOR_INDEX_NAME=course_material_vector
 AI_TRANSCRIPTION_MODEL=whisper-1
 ```
 
-`AI_API_KEY` may instead be supplied as `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. When using OpenRouter, the service selects its OpenAI-compatible base URL unless `AI_BASE_URL` is set. Set `AI_EMBEDDING_DIMENSIONS` to the exact output dimension of the selected embedding model.
+`AI_API_KEY` may instead be supplied as `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. OpenAI is used at its standard API endpoint unless `AI_BASE_URL` is set; when only an OpenRouter key is configured, the service selects its OpenAI-compatible base URL. Set `AI_EMBEDDING_DIMENSIONS` to the exact output dimension of the selected embedding model. AutoLessons needs chat configuration only; material indexing and school-material vector Q&A also need embeddings.
 
 ### Setup and credential locations
 
@@ -25,6 +25,8 @@ AI_TRANSCRIPTION_MODEL=whisper-1
 3. Use an Atlas cluster that supports Atlas Vector Search. In **Data Services → Atlas Search**, create a Vector Search index for the database collection `materialchunks`. The index name must match `ATLAS_VECTOR_INDEX_NAME`, and its vector dimensions must exactly match `AI_EMBEDDING_DIMENSIONS`. The example below uses 1536 dimensions; change both settings together if the chosen embedding model returns a different size.
 4. For video transcripts, select a transcription model supported by the configured API provider and set `AI_TRANSCRIPTION_MODEL`. The provider key must have access to that model. Use a multimodal chat model if instructors need image text extraction.
 5. The current mail transport uses Gmail. Set `EMAIL_USER` to the sending mailbox and create an app password in that Google account's **Security → 2-Step Verification → App passwords** settings; use that value as `EMAIL_APP_PASSWORD`. App passwords require 2-Step Verification and may be restricted by Google Workspace policy. Generate a unique `JWT_SECRET` of at least 32 characters for authentication. Keep these values in the backend host's secret manager; never commit real credentials.
+
+Authenticated school administrators and instructors can check non-secret AI configuration at `GET /api/ai/status`. General AI requests use the configured OpenAI-compatible provider and return an explicit configuration/provider error when unavailable; they never return mock answers. Uploaded school materials can be PDF, image, video, or text files, and instructors may also type/paste text documents directly. Protected material previews render on the student and instructor pages without requiring a download.
 
 Staff and administrator accounts require email OTP verification on an untrusted device. Choosing to trust a device stores only a hash of a random device token in MongoDB; the browser receives it as an HTTP-only cookie. Clearing that cookie or signing in from another browser/device requires OTP again. Student sign-in intentionally skips staff OTP. Sessions have a 12-hour maximum lifetime and an inactivity timeout selectable as 10, 15, or 30 minutes. In production, serve the frontend and backend over HTTPS and configure the backend CORS allowlist (`FRONTEND_URL`/`FRONTEND_URLS`) for the exact frontend origins.
 
@@ -104,7 +106,7 @@ System Admins can set required/optional assignments, each assignment's maximum s
 
 Course lessons and tasks can be organized by chapter order and subtopic. Learners can filter chapter materials by PDF, image, video, or task; later chapters unlock after all lessons and required passing tasks in the preceding chapter are complete. Assignment submissions are chunked and graded against the System Admin's marking criteria using the configured chat model. If the AI provider is unavailable, the response is invalid, or the task has no usable criteria, the submission is preserved in the System Admin review queue instead of receiving an invented grade. Configure `AI_API_KEY` (or `OPENAI_API_KEY` / `OPENROUTER_API_KEY`) and `AI_CHAT_MODEL` (or `AI_MODEL`) in the backend environment for automatic grading and the individual course assistant.
 
-Learners earn course XP for completing lessons and receiving assignment grades. A streak day requires both a course visit and a completed lesson on the same Nairobi calendar day. Course standings refresh every 20 seconds and show each learner's position, weekly XP, streak, and the previous week's course champion. The course assistant is available to individual learners, answers from published notes and PDF text in unlocked chapters, and does not receive locked lesson content.
+Learners earn course XP for completing lessons and receiving assignment grades. A streak day requires both a course visit and a completed lesson on the same Nairobi calendar day. Course standings refresh every 20 seconds and show each learner's position, weekly XP, streak, and the previous week's course champion. The course assistant is available to individual learners, answers from published notes and PDF text in unlocked chapters, and does not receive locked lesson content. The learner navigation also includes **Ask AI**, which uses only the signed-in learner's published enrollments, unlocked notes, progress, assignment results, and active certificates. When `AI_EMBEDDING_MODEL` is configured, it embeds lesson chunks and caches vectors in a bounded process-local LRU cache; PDF text is also cached by file size and modification time. Without embeddings it uses lexical ranking across the same authorized course materials.
 
 Document verification now accepts eight-character codes. Existing issued documents were stored with hashes only, so their old code text cannot be recovered from MongoDB. To rotate all existing school-document codes, first take a database backup, pause document issuance, and run from `backend`:
 
@@ -120,7 +122,8 @@ Set a stable, private signing secret before issuing documents:
 
 ```env
 DOCUMENT_SIGNING_SECRET=<random secret of at least 32 characters>
-FRONTEND_URL=<public frontend URL>
+FRONTEND_URL=https://somesha-kakuma-7bgs.vercel.app
+FRONTEND_URLS=https://somesha-kakuma-7bgs.vercel.app
 ```
 
 `DOCUMENT_SIGNING_SECRET` is used to sign immutable document snapshots. The service falls back to `JWT_SECRET` if it is unset, but a dedicated stable secret avoids invalidating verification signatures when authentication keys rotate. Never expose either secret to the frontend or commit real values.

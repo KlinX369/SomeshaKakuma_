@@ -8,6 +8,7 @@ const materialSchema = new mongoose.Schema({
   title:        { type: String, required: true, trim: true, maxlength: 200 },
   description:  { type: String, default: '', maxlength: 1000 },
   fileUrl:      { type: String, default: '', maxlength: 2048 },
+  textContent:  { type: String, default: '', maxlength: 60000 },
   externalUrl:  { type: String, default: '', maxlength: 2048 },
   fileName:     { type: String, default: '', maxlength: 255 },
   fileSize:     { type: Number, default: 0 },

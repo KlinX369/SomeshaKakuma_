@@ -129,7 +129,7 @@ exports.downloadMaterialFile = async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, no-store');
     return res.sendFile(filePath, {
-      headers: { 'Content-Disposition': 'attachment' },
+      headers: { 'Content-Disposition': 'inline' },
     });
   } catch (error) {
     if (error.code === 'ENOENT') return res.status(404).json({ message: 'Course file not found.' });
@@ -192,7 +192,7 @@ exports.listTopics = async (req, res) => {
       try {
         return {
           ...material,
-          fileUrl: getProtectedMaterialUrl(material.fileUrl, schoolId, material.instructorId),
+          fileUrl: material.fileUrl ? getProtectedMaterialUrl(material.fileUrl, schoolId, material.instructorId) : '',
           fileAccessError: '',
         };
       } catch (_error) {
@@ -450,22 +450,27 @@ exports.createMaterial = async (req, res) => {
     const schoolId = getSchoolId(req);
     const {
       topicId, kind, title, description = '',
-      fileUrl, externalUrl, fileName, fileSize, mimeType, thumbnailUrl, discussionEnabled = false,
+      fileUrl, textContent, externalUrl, fileName, fileSize, mimeType, thumbnailUrl, discussionEnabled = false,
     } = req.body || {};
     if (!topicId || !kind || !title) return res.status(400).json({ message: 'topicId, kind, title required.' });
     if (!['video', 'image', 'document', 'link'].includes(kind)) return res.status(400).json({ message: 'Invalid kind.' });
 
+    const onlineText = kind === 'document' && !fileUrl && typeof textContent === 'string';
+    if (onlineText && (!textContent.trim() || textContent.length > 60000)) {
+      return res.status(400).json({ message: 'Online documents must contain between 1 and 60,000 characters.' });
+    }
+    if (kind === 'link' && !externalUrl) return res.status(400).json({ message: 'externalUrl required for link.' });
+    if (kind !== 'link' && !fileUrl && !onlineText) return res.status(400).json({ message: 'Upload a course file or enter online document content.' });
+
     const topic = await Topic.findOne({ _id: topicId, schoolId, instructorId: req.user._id });
     if (!topic) return res.status(404).json({ message: 'Topic not found.' });
 
-    if (kind === 'link' && !externalUrl) return res.status(400).json({ message: 'externalUrl required for link.' });
-    if (kind !== 'link' && !fileUrl) return res.status(400).json({ message: 'fileUrl required.' });
-    if (kind !== 'link') {
+    if (kind !== 'link' && fileUrl) {
       const filePath = getLocalMaterialPath(fileUrl, schoolId, req.user._id);
       const stat = await fs.promises.stat(filePath);
       if (!stat.isFile()) return res.status(400).json({ message: 'Upload a valid course file before creating material.' });
     }
-    const storedFileUrl = kind === 'link'
+    const storedFileUrl = kind === 'link' || onlineText
       ? ''
       : new URL(String(fileUrl), process.env.BACKEND_URL || 'http://localhost:5000').pathname;
 
@@ -474,9 +479,10 @@ exports.createMaterial = async (req, res) => {
     const material = await Material.create({
       schoolId, topicId: topic._id, instructorId: req.user._id,
       kind, title: String(title).trim(), description,
-      fileUrl: storedFileUrl, externalUrl: externalUrl || '',
-      fileName: fileName || '', fileSize: fileSize || 0,
-      mimeType: mimeType || '', thumbnailUrl: thumbnailUrl || '',
+      fileUrl: storedFileUrl, textContent: onlineText ? textContent.trim() : '',
+      externalUrl: externalUrl || '',
+      fileName: onlineText ? 'Online document' : fileName || '', fileSize: fileSize || 0,
+      mimeType: onlineText ? 'text/plain' : mimeType || '', thumbnailUrl: thumbnailUrl || '',
       discussionEnabled: Boolean(discussionEnabled),
       orderIndex: (last?.orderIndex ?? -1) + 1,
     });

@@ -754,12 +754,14 @@ export default function SystemAdminDashboard() {
                       <td><b>{x.tenantName || 'Tenant not linked'}</b><small>{x.tenantCode || (x.role === 'org-admin' ? 'Organization' : 'Institution')}</small></td>
                       <td><span className="protected-role">{roleName(x.role)}</span></td>
                       <td>
+                        <div className="tenant-admin-status">
                         <span className={x.isActive ? 'pill good' : 'pill bad'}>
                           {x.isActive ? 'Active' : 'Disabled'}
                         </span>
                         <small className={isOnline(x, now) ? 'green block' : 'muted block'}>
                           {isOnline(x, now) ? 'Online now' : 'Offline'}
                         </small>
+                        </div>
                       </td>
                       <td>{dateText(x.lastVisitAt)}</td>
                       <td>{durationText(liveSeconds(x, now))}</td>
@@ -1121,6 +1123,9 @@ const styles = `
 .green{color:#047857}
 .muted{color:#475569}
 .block{display:block;margin-top:3px;font-size:9px;color:#475569}
+.tenant-admin-status{display:grid;justify-items:start;gap:6px;min-width:76px}
+.tenant-admin-status .pill{white-space:nowrap;line-height:1.2}
+.tenant-admin-status .block{position:static;margin:0;line-height:1.25;white-space:nowrap}
 .filters{display:grid;grid-template-columns:minmax(0,1fr) 170px 170px;gap:9px;padding:0 18px 14px}
 .filters input,.filters select,.role-select,.modal input,.modal select{height:40px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;padding:0 10px;outline:0;color:#0f172a;font-size:11px;transition:background 0.2s, color 0.2s, border-color 0.2s;}
 .filters input::placeholder{color:#64748b}

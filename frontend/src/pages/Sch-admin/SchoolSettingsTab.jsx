@@ -136,7 +136,7 @@ export default function SchoolSettingsTab() {
               <div className="ss-wide ss-logo-field">
                 <label htmlFor="school-logo-url">School logo URL</label>
                 <input id="school-logo-url" type="url" value={school.logo} onChange={(event) => updateSchool('logo', event.target.value)} maxLength={2048} placeholder="https://…" />
-                <small>Use a trusted HTTPS image URL, or upload a PNG, JPEG, or WebP image up to 2 MB.</small>
+                <small>Use a trusted HTTPS image URL, or upload a PNG, JPEG, or WebP image up to 2 MB. Uploaded logos also work on local development.</small>
                 <div className="ss-logo-actions">
                   {school.logo && <img src={school.logo} alt={`${school.name || 'School'} logo preview`} />}
                   <label className="ss-upload">

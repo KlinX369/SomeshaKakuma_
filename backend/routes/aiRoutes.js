@@ -16,6 +16,7 @@ const courseChatLimiter = rateLimit({
 router.use(protect);
 
 router.get('/welcome', c.welcome);
+router.get('/status', authorize('system-admin', 'sch-admin', 'instructor', 'tutor'), c.status);
 router.post('/chat', c.chat);
 router.post('/materials/:materialId/chat', authorize('student'), courseChatLimiter, c.materialChat);
 

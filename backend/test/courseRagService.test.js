@@ -6,6 +6,7 @@ const {
   getProtectedMaterialUrl,
   parseAutoLessonOutline,
   parseStudyGuide,
+  getAiConfig,
 } = require('../services/courseRagService');
 
 const schoolId = '64b000000000000000000001';
@@ -103,4 +104,26 @@ test('rejects AutoLessons responses without usable chapters', () => {
     () => parseAutoLessonOutline(JSON.stringify({ chapters: [{ title: '  ', subtopics: [] }] })),
     /did not find any chapters/
   );
+});
+
+test('AutoLessons configuration does not require an embedding model', () => {
+  const keys = ['AI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'AI_CHAT_MODEL', 'AI_MODEL', 'AI_BASE_URL', 'AI_EMBEDDING_MODEL', 'AI_EMBEDDING_DIMENSIONS'];
+  const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.AI_API_KEY = 'test-provider-key';
+    process.env.AI_CHAT_MODEL = 'test-chat-model';
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.AI_MODEL;
+    delete process.env.AI_BASE_URL;
+    delete process.env.AI_EMBEDDING_MODEL;
+    delete process.env.AI_EMBEDDING_DIMENSIONS;
+    assert.equal(getAiConfig({ requireEmbeddings: false }).chatModel, 'test-chat-model');
+    assert.throws(() => getAiConfig(), /AI_EMBEDDING_MODEL/);
+  } finally {
+    keys.forEach((key) => {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    });
+  }
 });

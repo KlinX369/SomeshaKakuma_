@@ -41,6 +41,17 @@ function validateTimezone(value) {
   }
 }
 
+function isLocalUploadedLogo(logoUrl, req) {
+  if (process.env.NODE_ENV === 'production' || logoUrl.protocol !== 'http:') return false;
+  const schoolId = String(req.user.schoolId || '');
+  if (!new RegExp(`^/uploads/school-logos/${schoolId}/[a-zA-Z0-9._-]+$`).test(logoUrl.pathname)) return false;
+  if (logoUrl.search || logoUrl.hash || !['localhost', '127.0.0.1', '::1'].includes(logoUrl.hostname)) return false;
+  const configuredOrigin = process.env.BACKEND_URL
+    ? new URL(process.env.BACKEND_URL).origin
+    : `${req.protocol}://${req.get('host')}`;
+  return logoUrl.origin === configuredOrigin;
+}
+
 function serializeSchool(school) {
   return {
     name: school.name,
@@ -158,7 +169,7 @@ exports.updateSchoolSettings = async (req, res) => {
       } catch (_error) {
         return res.status(400).json({ message: 'Logo must be an HTTPS image URL.' });
       }
-      if (logoUrl.protocol !== 'https:') {
+      if (logoUrl.protocol !== 'https:' && !isLocalUploadedLogo(logoUrl, req)) {
         return res.status(400).json({ message: 'Logo must be an HTTPS image URL.' });
       }
     }

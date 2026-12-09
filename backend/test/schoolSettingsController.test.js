@@ -42,6 +42,7 @@ test('school settings reject invalid domains, dates, and non-HTTPS logos before 
   const invalidUpdates = [
     { emailDomain: 'not a domain' },
     { logo: 'javascript:alert(1)' },
+    { logo: 'http://example.test/logo.png' },
     { settings: { termStartDate: '2026-02-31' } },
     { settings: { timezone: 'Not/A_Timezone' } },
   ];
@@ -54,6 +55,35 @@ test('school settings reject invalid domains, dates, and non-HTTPS logos before 
       assert.ok(res.body.message);
     });
   }
+});
+
+test('school settings allow this school’s uploaded logo on a local development backend', async (t) => {
+  const originalFindById = School.findById;
+  const school = {
+    name: 'Old name',
+    code: 'SCHOOL-01',
+    address: '',
+    phone: '',
+    logo: '',
+    emailDomain: '',
+    settings: { timezone: 'Africa/Nairobi' },
+    saved: false,
+    async save() { this.saved = true; },
+  };
+  School.findById = async () => school;
+  t.after(() => { School.findById = originalFindById; });
+
+  const res = responseCapture();
+  await controller.updateSchoolSettings({
+    user: { role: 'sch-admin', schoolId: '64b000000000000000000001' },
+    protocol: 'http',
+    get: () => 'localhost:5000',
+    body: { logo: 'http://localhost:5000/uploads/school-logos/64b000000000000000000001/123-logo.webp' },
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(school.saved, true);
+  assert.match(res.body.school.logo, /^http:\/\/localhost:5000\/uploads\/school-logos\//);
 });
 
 test('school settings persist validated profile and term preferences', async (t) => {

@@ -207,7 +207,7 @@ exports.listPublishedContent = async (req, res) => {
       try {
         return {
           ...material,
-          fileUrl: getProtectedMaterialUrl(material.fileUrl, req.user.schoolId, material.instructorId),
+          fileUrl: material.fileUrl ? getProtectedMaterialUrl(material.fileUrl, req.user.schoolId, material.instructorId) : '',
           fileAccessError: '',
         };
       } catch (_error) {

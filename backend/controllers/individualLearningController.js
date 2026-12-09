@@ -29,7 +29,10 @@ const {
   getCourseUnits,
   recordCourseVisit,
 } = require('../services/platformCourseLearningService');
-const { askPlatformCourseQuestion } = require('../services/platformCourseAssistantService');
+const {
+  askPlatformCourseQuestion,
+  askIndividualLearnerQuestion,
+} = require('../services/platformCourseAssistantService');
 
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 const validId = (id) => mongoose.isValidObjectId(id);
@@ -687,6 +690,21 @@ exports.askCourseAssistant = async (req, res) => {
     if (error.statusCode) return res.status(error.statusCode).json({ code: error.code, message: error.message });
     console.error('[INDIVIDUAL COURSE ASSISTANT ERROR]', error);
     return res.status(502).json({ message: 'The course assistant is temporarily unavailable.' });
+  }
+};
+
+exports.askLearningAssistant = async (req, res) => {
+  try {
+    const result = await askIndividualLearnerQuestion(
+      req.user._id,
+      req.body?.message,
+      req.body?.history
+    );
+    return res.json(result);
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ code: error.code, message: error.message });
+    console.error('[INDIVIDUAL LEARNING ASSISTANT ERROR]', error);
+    return res.status(502).json({ message: 'The learning assistant is temporarily unavailable.' });
   }
 };
 
