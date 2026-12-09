@@ -244,6 +244,18 @@ exports.registerStaff = async (req, res) => {
       }
     } catch (emailErr) {
       console.error('[REGISTER_EMAIL_ERROR]', emailErr.message);
+      user.otpHash = null;
+      user.otpExpiry = null;
+      user.otpPurpose = null;
+      user.otpAttempts = 0;
+      user.otpLastSentAt = null;
+      await user.save();
+      return res.status(503).json({
+        message: 'Your account was created, but the verification email could not be sent. Request a new code to continue.',
+        requiresOTP: true,
+        emailDeliveryFailed: true,
+        email,
+      });
     }
 
     return res.status(201).json({
@@ -359,8 +371,24 @@ exports.loginStaff = async (req, res) => {
 
     await user.save();
 
-    if (process.env.NODE_ENV !== 'test') {
-      await sendOTPEmail(user.email, otp, 'authentication');
+    try {
+      if (process.env.NODE_ENV !== 'test') {
+        await sendOTPEmail(user.email, otp, 'authentication');
+      }
+    } catch (emailErr) {
+      console.error('[LOGIN_EMAIL_ERROR]', emailErr.message);
+      user.otpHash = null;
+      user.otpExpiry = null;
+      user.otpPurpose = null;
+      user.otpAttempts = 0;
+      user.otpLastSentAt = null;
+      await user.save();
+      return res.status(503).json({
+        message: 'Your password is correct, but we could not send the verification email. Please try again later.',
+        requiresOTP: true,
+        emailDeliveryFailed: true,
+        email: user.email,
+      });
     }
 
     return res.status(200).json({
@@ -463,8 +491,19 @@ exports.resendOTP = async (req, res) => {
     user.otpLastSentAt = new Date();
     await user.save();
 
-    if (process.env.NODE_ENV !== 'test') {
-      await sendOTPEmail(email, otp, purpose);
+    try {
+      if (process.env.NODE_ENV !== 'test') {
+        await sendOTPEmail(email, otp, purpose);
+      }
+    } catch (emailErr) {
+      console.error('[RESEND_OTP_EMAIL_ERROR]', emailErr.message);
+      user.otpHash = null;
+      user.otpExpiry = null;
+      user.otpPurpose = null;
+      user.otpAttempts = 0;
+      user.otpLastSentAt = null;
+      await user.save();
+      return res.status(200).json(generic);
     }
 
     return res.status(200).json({ ...generic, otpRemainingThisHour: limit.remaining });
@@ -500,8 +539,19 @@ exports.forgotPassword = async (req, res) => {
     user.otpLastSentAt = new Date();
     await user.save();
 
-    if (process.env.NODE_ENV !== 'test') {
-      await sendOTPEmail(email, otp, 'password-reset');
+    try {
+      if (process.env.NODE_ENV !== 'test') {
+        await sendOTPEmail(email, otp, 'password-reset');
+      }
+    } catch (emailErr) {
+      console.error('[FORGOT_PASSWORD_EMAIL_ERROR]', emailErr.message);
+      user.otpHash = null;
+      user.otpExpiry = null;
+      user.otpPurpose = null;
+      user.otpAttempts = 0;
+      user.otpLastSentAt = null;
+      await user.save();
+      return res.status(200).json(generic);
     }
 
     return res.status(200).json(generic);

@@ -91,6 +91,7 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [registrationError, setRegistrationError] = useState('');
   const navigate = useNavigate();
 
   /* =======================================================
@@ -161,9 +162,10 @@ export default function Register() {
      ======================================================= */
   const handleRegister = async (e) => {
     e.preventDefault();
+    setRegistrationError('');
 
     if (password !== confirmPassword) {
-      alert('Passwords do not match!');
+      setRegistrationError('Passwords do not match.');
       return;
     }
 
@@ -178,21 +180,25 @@ export default function Register() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
-      if (response.ok) {
+      if (response.ok || data.emailDeliveryFailed) {
         navigate('/otp-verification', {
           state: {
             email: email.trim().toLowerCase(),
             purpose: 'authentication',
+            deliveryWarning: data.emailDeliveryFailed ? data.message : '',
           },
         });
       } else {
-        alert(`Registration failed: ${data.message || 'Unknown error'}`);
+        const validationDetails = Array.isArray(data.errors)
+          ? data.errors.map(({ field, message }) => `${field}: ${message}`).join(' ')
+          : '';
+        setRegistrationError(validationDetails || data.message || 'Registration failed. Please try again.');
       }
     } catch (error) {
       console.error('Failed to connect to server:', error);
-      alert('Could not connect to the server. Make sure your Node backend is running!');
+      setRegistrationError('Could not connect to the server. Please check your connection and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -225,6 +231,8 @@ export default function Register() {
               Create an independent learner account to enroll in online courses, study course materials, submit assignments, and earn verified certificates.
             </p>
 
+            {registrationError && <p className="auth-error" role="alert">{registrationError}</p>}
+
             <form onSubmit={handleRegister} className="auth-form">
               <div className="field">
                 <label htmlFor="register-email">Email</label>
@@ -249,6 +257,8 @@ export default function Register() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="new-password"
+                    minLength={8}
+                    maxLength={128}
                     required
                   />
                   <button
@@ -438,6 +448,17 @@ body {
   color: #52635a;
   font-size: 11px;
   line-height: 1.55;
+  text-align: left;
+}
+.auth-error {
+  margin: 0 0 14px;
+  padding: 11px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12px;
+  line-height: 1.5;
   text-align: left;
 }
 

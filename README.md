@@ -74,7 +74,10 @@ Learner course answers are text submissions (up to 20,000 characters). Manual gr
 
 3. Open <http://localhost:5173>. The API listens at <http://localhost:5000>.
 
-The frontend's Vite variable is `VITE_BACKEND_URL`; Docker Compose sets it to the local backend origin. The frontend value is a URL, not a secret.
+Docker Compose runs both services in local-development mode. The browser uses
+`http://localhost:5000` for API requests and the backend uses
+`http://localhost:5173` for frontend redirects, even if `backend/.env` contains
+deployment URLs.
 
 ### Run the applications separately
 
@@ -92,7 +95,14 @@ npm install
 npm run dev
 ```
 
-Set `VITE_BACKEND_URL=http://localhost:5000` in `frontend/.env` for the frontend. The backend requires `MONGO_URI` and a `JWT_SECRET` of at least 32 characters at startup. Use a MongoDB replica set (such as Atlas) for workflows that rely on transactions.
+The frontend dev server and backend dev script use local origins; the browser
+URL is `http://localhost:5173`. A generic `VITE_BACKEND_URL` in the frontend
+environment is ignored on local hosts, and the backend's `npm run dev` forces
+development mode so `FRONTEND_URL`, `FRONTEND_URLS`, and `BACKEND_URL` from
+`backend/.env` cannot redirect local flows to a deployed site. The backend
+still requires `MONGO_URI` and a `JWT_SECRET` of at least 32 characters at
+startup. Use a MongoDB replica set (such as Atlas) for workflows that rely on
+transactions.
 
 ### Checks
 
@@ -119,11 +129,11 @@ Keep backend secrets in `backend/.env` for local development and in the backend 
 | `JWT_SECRET` | Signs authentication tokens; must be at least 32 characters. | Generate a unique random value using a password manager or cryptographically secure generator. It is not a third-party API key. |
 | `PORT` | Backend listen port; defaults to `5000`. | Set to the port provided by the hosting platform, or omit locally. |
 | `NODE_ENV` | Runtime mode; defaults to development. | Set to `production` on the production backend. Production requires HTTPS frontend/backend URLs. |
-| `FRONTEND_URL` | Primary frontend origin for redirects, email links, and CORS. | Set to the deployed frontend origin, such as a Vercel domain; locally use `http://localhost:5173`. |
-| `FRONTEND_URLS` | Comma-separated CORS allowlist for additional frontend origins. | Set each exact deployed frontend origin, without paths. Include `FRONTEND_URL`; use HTTPS in production. |
-| `BACKEND_URL` | Public backend origin used when generating links and callbacks. | Set to the backend's public origin, without `/api` or a trailing slash; locally defaults to `http://localhost:5000`. |
+| `FRONTEND_URL` | Primary frontend origin for redirects, email links, and CORS. | Set to the deployed frontend origin in production. Local development always uses `http://localhost:5173`, ignoring this value. |
+| `FRONTEND_URLS` | Comma-separated CORS allowlist for additional frontend origins. | Set exact deployed frontend origins in production. Local development only allows `http://localhost:5173` and `http://127.0.0.1:5173`. |
+| `BACKEND_URL` | Public backend origin used when generating links and callbacks. | Set to the backend's public origin in production. Local development always uses `http://localhost:5000`, ignoring this value. |
 | `ADMIN_BOOTSTRAP_EMAIL` | Email address eligible for the initial System Admin bootstrap flow. | Set to the intended administrator's email. No external credential is issued for this value. |
-| `VITE_BACKEND_URL` | Frontend's API origin, embedded into the Vite build. | Set to the backend origin, e.g. `http://localhost:5000` locally or the deployed API origin in Vercel. Redeploy/rebuild after changing it. It is the only frontend environment variable required by the current frontend. |
+| `VITE_BACKEND_URL` | Frontend's API origin, embedded into production Vite builds. | Set to the deployed API origin in Vercel and rebuild after changing it. Local development and local-host previews always use `http://localhost:5000`, regardless of this value. |
 
 ### External API and service variables
 

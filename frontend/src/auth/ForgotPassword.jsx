@@ -371,6 +371,12 @@ export default function ForgotPassword() {
           )}
         </p>
 
+        {step === 1 && (
+          <p style={{ margin: '-14px 0 22px', color: '#52635a', fontSize: '13px', lineHeight: 1.5 }}>
+            Signed in with Google? Use the same email address to receive a reset code and set a password for this account.
+          </p>
+        )}
+
         {/* =====================================================
             STEP 1
             ===================================================== */}

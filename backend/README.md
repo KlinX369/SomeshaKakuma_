@@ -32,11 +32,27 @@ Staff and administrator accounts require email OTP verification on an untrusted 
 
 OTP delivery is limited to five messages per account in a rolling hour, with a one-minute resend cooldown; verification is also rate-limited by source IP. For trusted devices, browsers must accept credentialed cookies. Production frontends and APIs should use HTTPS and preferably a same-site domain/reverse proxy; browsers may block third-party cookies when the frontend and API are on unrelated sites, which makes the browser request OTP again even though the device record exists.
 
+### OTP and registration troubleshooting on Render
+
+The frontend must be built with `VITE_BACKEND_URL` set to the Render API origin, and then redeployed; Vite embeds this value at build time. The backend must allow the exact Vercel site origin in `FRONTEND_URL`/`FRONTEND_URLS`, and `BACKEND_URL` must be the public HTTPS API origin. A wrong frontend API URL causes network/CORS failures, while an HTTP 400 response from `/api/auth/register` means the request reached the backend and failed input validation. Registration validation requires a valid email and a password of 8–128 characters containing uppercase, lowercase, a digit, and a symbol. The API returns the failed field and reason in `errors`; the registration page now displays those details instead of only “Validation failed.”
+
+OTP email is sent by the backend, not Vercel. Render must have `EMAIL_USER` and `EMAIL_APP_PASSWORD` set for the Gmail mailbox; use a Google app password (not the mailbox's normal password), and confirm the mailbox permits SMTP/app-password access. The current deployment logs startup presence checks without printing the values. Review Render logs for `[OTP_EMAIL_ERROR]`, `[REGISTER_EMAIL_ERROR]`, `[LOGIN_ERROR]`, or `[RESEND_OTP_ERROR]`; never put credentials in the frontend or paste them into logs/support requests. After changing Render environment variables, restart/redeploy the backend. A cold start may delay the first request, but does not itself explain a backend validation response.
+
+Previously, registration could persist an account, catch an email-send failure, and still return success, leaving the learner with no delivered code; repeated registration then failed because that email already existed. Registration and login now report a delivery failure, clear the undelivered OTP and cooldown, and direct the learner to the OTP screen where they can request another code. Password-reset requests keep the same generic response for existing and unknown addresses to prevent account enumeration; on a delivery failure they now clear the undelivered code and cooldown so the user can safely retry. Google-only accounts can use the same reset flow with the email address linked to Google; resetting adds password authentication without removing Google sign-in. Codes expire after ten minutes, are limited to five attempts, and resend requests have a one-minute cooldown and five-per-hour limit. For a durable production design beyond this synchronous Gmail transport, use a transactional outbox with retryable background delivery and provider message IDs, and monitor delivery/bounce events. A production email API or managed SMTP provider with a verified sending domain, SPF, DKIM, and DMARC is generally more reliable than an individual Gmail mailbox.
+
 School administrators can invite additional school administrators from **User Management → Create User → School administrator**. Invitees receive a one-time password-setup link that expires after 48 hours; only the token hash is stored. The school logo can be uploaded from **School Settings** as PNG, JPEG, or WebP (up to 2 MB), or set to a trusted HTTPS image URL.
 
 Physical library requests are visible to school administrators and librarians under **Library → Reservations**. Approving a request atomically issues an available copy and creates a loan; declining records a reason and notifies the student. The student can also see the decision and feedback under **My requests**.
 
-For local development, the backend allows both `http://localhost:5173` and `http://127.0.0.1:5173`. If using a LAN hostname/IP, add that exact frontend origin to `FRONTEND_URLS` and restart the backend. The browser's page origin must be allowed even when the API URL points to `localhost` or a LAN IP.
+For local development, `npm run dev` forces `NODE_ENV=development`; the backend
+uses only `http://localhost:5173` for redirects, allows
+`http://localhost:5173` and `http://127.0.0.1:5173` for CORS, and uses
+`http://localhost:5000` for its public callback/API origin. These local values
+intentionally ignore `FRONTEND_URL`, `FRONTEND_URLS`, and `BACKEND_URL` in
+`backend/.env`, preventing a local login or OAuth callback from returning to a
+deployed frontend. Production deployments continue to use those environment
+variables. For local Google OAuth, also authorize
+`http://localhost:5000/auth/google/callback` in the development OAuth client.
 
 Create an Atlas Vector Search index on the `materialchunks` collection. Use the configured dimensions and include the three filter paths:
 

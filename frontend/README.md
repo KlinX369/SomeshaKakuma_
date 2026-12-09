@@ -17,6 +17,12 @@ Vite embeds this value during the build, so redeploy after changing it. The
 backend URL should be an origin only, without a trailing slash or `/api`; do
 not use the Vercel frontend URL for `VITE_BACKEND_URL`.
 
+For local development, run `npm run dev` and open `http://localhost:5173`.
+Local development and previews served from localhost/127.0.0.1 always call
+`http://localhost:5000`, even if a generic `.env` contains a production
+`VITE_BACKEND_URL`. Do not use the deployed Vercel URL when testing local
+routes.
+
 The production frontend origin is
 `https://somesha-kakuma-7bgs.vercel.app`. Configure the backend's `FRONTEND_URL`
 and `FRONTEND_URLS` environment values on Render with that origin, otherwise

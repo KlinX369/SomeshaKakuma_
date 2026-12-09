@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, GraduationCap, LogOut, Menu, PlayCircle, Award, X, Search, ArrowLeft, ArrowRight, FileText, Image, Video, ClipboardCheck, Trophy, Bot, LockKeyhole, Moon, Sun } from 'lucide-react';
+import { BookOpen, CheckCircle2, LogOut, PlayCircle, Award, X, Search, ArrowLeft, ArrowRight, FileText, Image, Video, ClipboardCheck, Trophy, Bot, LockKeyhole, Moon, Sun, Menu } from 'lucide-react';
 import QRCode from 'qrcode';
 import { secureFetch } from '../../auth/authApi';
+import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import IndividualCourseAssistant from './IndividualCourseAssistant';
 import IndividualCourseLeaderboard from './IndividualCourseLeaderboard';
@@ -12,6 +13,13 @@ async function requestJson(path, options) {
   if (!response.ok) throw new Error(data.message || 'The request could not be completed.');
   return data;
 }
+
+const learnerNavigation = [
+  { id: 'catalog', label: 'Course catalog', icon: BookOpen },
+  { id: 'my-courses', label: 'My learning', icon: PlayCircle },
+  { id: 'assistant', label: 'Ask AI', icon: Bot },
+  { id: 'certificates', label: 'Certificates', icon: Award },
+];
 
 function CertificateCard({ certificate }) {
   const [qr, setQr] = useState('');
@@ -59,7 +67,12 @@ export default function IndividualDashboard() {
   const [user] = useState(() => {
     try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch { return {}; }
   });
+  const learnerName = String(user.name || 'Individual learner').trim() || 'Individual learner';
+  const learnerNameParts = learnerName.split(/\s+/);
+  const learnerFirstName = learnerNameParts[0];
+  const learnerInitials = learnerNameParts.slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const [section, setSection] = useState('catalog');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [courses, setCourses] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [courseSearch, setCourseSearch] = useState('');
@@ -79,7 +92,15 @@ export default function IndividualDashboard() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [sidebarOpen]);
 
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
@@ -331,10 +352,16 @@ export default function IndividualDashboard() {
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('auth_token');
-    localStorage.removeItem('user_data');
-    window.location.assign('/login');
+  const logout = async () => {
+    try {
+      await secureFetch('/api/auth/logout', { method: 'POST' });
+    } catch (logoutError) {
+      console.error('Sign-out request failed.', logoutError);
+    } finally {
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user_data');
+      window.location.assign('/login');
+    }
   };
 
   const activeSectionTitle = section === 'catalog'
@@ -346,35 +373,102 @@ export default function IndividualDashboard() {
       : section === 'certificates'
         ? 'Certificates'
         : course?.course?.title || 'Course';
+  const openSection = (nextSection) => {
+    setSection(nextSection);
+    setCourse(null);
+    setSidebarOpen(false);
+  };
+  const activeNavigationSection = section === 'course' ? 'my-courses' : section;
 
   return (
     <div className="individual-page">
       <style>{styles}</style>
-      {sidebarOpen && <button className="individual-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close navigation" />}
-      <aside className={`individual-sidebar ${sidebarOpen ? 'open' : ''}`}>
-        <div className="individual-brand"><GraduationCap size={24} /><span>Somesha<span>Kakuma</span></span></div>
-        <nav>
-          <button className={section === 'catalog' ? 'active' : ''} onClick={() => { setSection('catalog'); setCourse(null); setSidebarOpen(false); }}><BookOpen size={17} /> Course catalog</button>
-          <button className={section === 'my-courses' ? 'active' : ''} onClick={() => { setSection('my-courses'); setCourse(null); setSidebarOpen(false); }}><PlayCircle size={17} /> My learning</button>
-          <button className={section === 'assistant' ? 'active' : ''} onClick={() => { setSection('assistant'); setCourse(null); setSidebarOpen(false); }}><Bot size={17} /> Ask AI</button>
-          <button className={section === 'certificates' ? 'active' : ''} onClick={() => { setSection('certificates'); setCourse(null); setSidebarOpen(false); }}><Award size={17} /> Certificates</button>
-        </nav>
-        <div className="individual-account">
-          <span>{user.name || 'Individual learner'}</span>
-          <small>{user.email}</small>
-          <button onClick={logout}><LogOut size={15} /> Sign out</button>
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="individual-sidebar-backdrop"
+          aria-label="Dismiss navigation overlay"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+      <aside id="individual-sidebar" className={`individual-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Individual learner sidebar">
+        <div className="individual-sidebar-brand">
+          <div className="individual-brand-lockup">
+            <BrandLogo compact className="individual-brand-mark" />
+            <span className="individual-brand-name">Somesha<span>Kakuma</span></span>
+          </div>
+          <button type="button" className="individual-sidebar-close" aria-label="Close navigation menu" onClick={() => setSidebarOpen(false)}>
+            <X size={19} />
+          </button>
         </div>
-      </aside>
-
-      <main className="individual-main">
-        <header className="individual-header">
-          <button className="individual-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation"><Menu size={21} /></button>
-          <div><small>INDIVIDUAL LEARNING</small><h1>{activeSectionTitle}</h1></div>
-          <span className="individual-greeting">Welcome, {user.name || 'learner'}</span>
+        <nav className="individual-navigation" aria-label="Individual learner navigation">
+          <p className="individual-nav-label">Your learning</p>
+          {learnerNavigation.map(({ id, label, icon: Icon }) => (
+            <button
+              type="button"
+              key={id}
+              aria-current={activeNavigationSection === id ? 'page' : undefined}
+              className={activeNavigationSection === id ? 'active' : ''}
+              onClick={() => openSection(id)}
+            >
+              <Icon size={18} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="individual-sidebar-footer">
+          <div className="individual-profile">
+            <span className="individual-profile-avatar" aria-hidden="true">{learnerInitials}</span>
+            <span className="individual-profile-copy"><strong>{learnerName}</strong><small>{user.email || 'Individual learner'}</small></span>
+          </div>
           <button type="button" className="individual-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}>
             {isDark ? <Sun size={17} /> : <Moon size={17} />}
             <span>{isDark ? 'Light theme' : 'Dark theme'}</span>
           </button>
+          <button type="button" className="individual-sign-out" onClick={logout}><LogOut size={17} /> <span>Sign out</span></button>
+        </div>
+      </aside>
+
+      <div className="individual-workspace">
+        <header className="individual-topbar">
+          <button
+            type="button"
+            className="individual-menu-button"
+            aria-label="Open navigation menu"
+            aria-expanded={sidebarOpen}
+            aria-controls="individual-sidebar"
+            onClick={() => setSidebarOpen(true)}
+          >
+            <Menu size={21} />
+          </button>
+          <div className="individual-mobile-brand">
+            <div className="individual-brand-lockup">
+              <BrandLogo compact className="individual-brand-mark" />
+              <span className="individual-brand-name">Somesha<span>Kakuma</span></span>
+            </div>
+          </div>
+          <div className="individual-topbar-context">
+            <small>LEARNER PORTAL</small>
+            <strong>{activeSectionTitle}</strong>
+          </div>
+        </header>
+      <main className="individual-main">
+        <header className="individual-header">
+          <div className="individual-heading-copy">
+            <small>YOUR LEARNING SPACE</small>
+            <h1>{activeSectionTitle}</h1>
+            <p>{section === 'my-courses'
+              ? 'Pick up where you left off and keep moving toward your goals.'
+              : section === 'certificates'
+                ? 'Celebrate and share the milestones you have earned.'
+                : section === 'assistant'
+                  ? 'Get thoughtful help as you work through your learning journey.'
+                  : 'Explore new skills and take your next step at your own pace.'}</p>
+          </div>
+          <div className="individual-welcome-card">
+            <span className="individual-welcome-avatar" aria-hidden="true">{learnerInitials}</span>
+            <span><small>WELCOME BACK</small><strong>{learnerFirstName}</strong><span>Ready to make progress today?</span></span>
+          </div>
         </header>
         {(error || notice) && <div className={error ? 'individual-alert error' : 'individual-alert'} role="status">{error || notice}<button onClick={() => { setError(''); setNotice(''); }} aria-label="Dismiss"><X size={15} /></button></div>}
 
@@ -603,6 +697,7 @@ export default function IndividualDashboard() {
           </section>
         )}
       </main>
+      </div>
     </div>
   );
 }
@@ -632,12 +727,54 @@ function AssignmentCard({ assignment, busy, onSubmit }) {
 }
 
 const styles = `
-.individual-page{min-height:100vh;background:#f4f7f5;color:#17231b;font-family:Inter,system-ui,sans-serif;display:flex}
-.individual-sidebar{width:250px;flex-shrink:0;background:#123d2e;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:24px 16px;min-height:100vh}
-.individual-brand{display:flex;gap:10px;align-items:center;font-size:17px;font-weight:800;padding:0 10px 28px}.individual-brand>span>span{color:#8ed1a7}
-.individual-sidebar nav{display:grid;gap:7px}.individual-sidebar nav button,.individual-account button{border:0;border-radius:10px;background:transparent;color:#d5e6db;padding:12px;display:flex;align-items:center;gap:11px;text-align:left;cursor:pointer;font:inherit}.individual-sidebar nav button.active,.individual-sidebar nav button:hover{background:#ffffff18;color:#fff}
-.individual-account{display:grid;gap:6px;border-top:1px solid #ffffff24;padding:20px 8px 0}.individual-account>span{font-weight:750}.individual-account small{color:#bdd2c3;overflow-wrap:anywhere}.individual-account button{padding-left:0;margin-top:8px}
-.individual-main{min-width:0;flex:1;padding:0 34px 48px}.individual-header{min-height:100px;border-bottom:1px solid #e1e9e3;display:flex;align-items:center;gap:14px}.individual-header small,.individual-lesson-title>span,.individual-certificate-checkout>div>span{font-size:10px;letter-spacing:.13em;color:#62806b;font-weight:800}.individual-header h1{font-size:24px;margin:4px 0 0}.individual-greeting{margin-left:auto;color:#66776a;font-size:13px}.individual-menu{display:none;border:0;background:none;color:inherit}.individual-alert{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:20px 0;padding:13px 15px;border-radius:10px;background:#e8f4eb;color:#1c603b}.individual-alert.error{background:#fff1ed;color:#9e3320}.individual-alert button{border:0;background:none;color:inherit;cursor:pointer}
+html,body,#root{min-width:0}
+.individual-page{display:flex;min-height:100vh;background:#f4f7f5;color:#17231b;font-family:Inter,system-ui,sans-serif}
+.individual-workspace{flex:1;min-width:0}
+.individual-sidebar{position:sticky;top:0;z-index:30;display:flex;flex:0 0 272px;flex-direction:column;width:272px;height:100vh;height:100dvh;min-height:0;overflow:hidden;border-right:1px solid #e1e9e3;background:#fff;color:#173c2b;padding:22px 17px 17px}
+.individual-sidebar-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px 19px;border-bottom:1px solid #e8eee9}
+.individual-brand-lockup{display:flex;align-items:center;gap:12px;min-width:0}
+.individual-brand-mark.sk-brand-lockup{display:inline-flex;flex-direction:row;align-items:center;justify-content:center;flex:none;width:46px;height:46px;gap:0;overflow:hidden;border-radius:13px;background:#fff}
+.individual-brand-mark.sk-brand-lockup img{width:46px;height:46px;max-width:none;object-fit:contain;border-radius:13px}
+.individual-brand-name{color:#173c2b;font-size:21px;font-weight:780;letter-spacing:-.045em;white-space:nowrap}
+.individual-brand-name>span{color:#288055}
+.individual-navigation{display:flex;flex:1;flex-direction:column;align-items:stretch;gap:5px;min-height:0;overflow-y:auto;margin:22px 0 15px;padding:0;border:0;background:transparent}
+.individual-nav-label{margin:0 0 8px;padding:0 10px;color:#859188;font-size:10px;font-weight:800;letter-spacing:.13em;text-transform:uppercase}
+.individual-navigation button{display:flex;width:100%;align-items:center;justify-content:flex-start;gap:11px;min-height:46px;border:0;border-radius:11px;background:transparent;color:#53645a;padding:11px 12px;text-align:left;cursor:pointer;font:inherit;font-size:13px;font-weight:650;transition:background .16s ease,color .16s ease,box-shadow .16s ease}
+.individual-navigation button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.individual-navigation button.active{background:#17653e;color:#fff;box-shadow:0 4px 10px #17653e25}
+.individual-navigation button:hover:not(.active){background:#e8f1e9;color:#1b6039}
+.individual-navigation button:focus-visible,.individual-theme-toggle:focus-visible,.individual-sign-out:focus-visible,.individual-menu-button:focus-visible,.individual-sidebar-close:focus-visible,.individual-button:focus-visible{outline:3px solid #e6bf63;outline-offset:2px}
+.individual-sidebar-footer{display:grid;flex:none;gap:11px;padding-top:15px;border-top:1px solid #e8eee9}
+.individual-profile{display:flex;align-items:center;gap:10px;min-width:0}
+.individual-profile-avatar{display:grid;place-items:center;flex:none;width:39px;height:39px;border:1px solid #d5e7db;border-radius:50%;background:#eaf4ed;color:#216b40;font-size:12px;font-weight:800}
+.individual-profile-copy{display:grid;gap:2px;min-width:0;max-width:190px}
+.individual-profile-copy strong,.individual-profile-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.individual-profile-copy strong{color:#1d3024;font-size:12px;font-weight:750}
+.individual-profile-copy small{color:#75847a;font-size:10px}
+.individual-theme-toggle{display:flex;width:100%;align-items:center;gap:10px;min-height:43px;border:1px solid #d6e0d8;border-radius:10px;background:#f8faf8;color:#315b40;padding:10px 12px;text-align:left;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.individual-theme-toggle:hover{border-color:#8bb89a;background:#f0f7f1}
+.individual-sign-out{display:flex;width:100%;align-items:center;gap:10px;min-height:43px;border:1px solid #f2d3cf;border-radius:10px;background:#fff;color:#a33d32;padding:10px 12px;text-align:left;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.individual-sign-out:hover{background:#fff0ee;color:#8f2f25}
+.individual-sidebar-close,.individual-menu-button{display:none}
+.individual-sidebar-backdrop{display:none}
+.individual-topbar{position:sticky;top:0;z-index:20;display:flex;min-height:70px;align-items:center;gap:14px;border-bottom:1px solid #e1e9e3;background:#fff;color:#173c2b;padding:12px clamp(20px,3vw,42px);box-shadow:0 6px 24px #102f200d}
+.individual-topbar-context{display:grid;gap:3px}
+.individual-topbar-context small{color:#819087;font-size:9px;font-weight:800;letter-spacing:.14em}
+.individual-topbar-context strong{color:#244331;font-size:15px;font-weight:750}
+.individual-mobile-brand{display:none}
+.individual-main{width:min(100%,1400px);min-width:0;margin:0 auto;padding:0 34px 48px}.individual-lesson-title>span,.individual-certificate-checkout>div>span{font-size:10px;letter-spacing:.13em;color:#62806b;font-weight:800}.individual-alert{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:20px 0;padding:13px 15px;border-radius:10px;background:#e8f4eb;color:#1c603b}.individual-alert.error{background:#fff1ed;color:#9e3320}.individual-alert button{border:0;background:none;color:inherit;cursor:pointer}
+.individual-header{min-height:168px;margin:23px 0 20px;padding:24px 28px;border:0;border-radius:22px;background:linear-gradient(118deg,#143f2e 0%,#1d5a3b 70%,#2d704b 100%);box-shadow:0 16px 38px #123d2e20;display:flex;align-items:center;justify-content:space-between;gap:24px;color:#fff}
+.individual-heading-copy{max-width:650px;min-width:0}
+.individual-header .individual-heading-copy>small{font-size:10px;letter-spacing:.16em;color:#c7e4cf;font-weight:800}
+.individual-header h1{margin:7px 0 8px;color:#fff;font-size:clamp(24px,3vw,34px);line-height:1.12;letter-spacing:-.035em}
+.individual-heading-copy p{max-width:580px;margin:0;color:#d7e8dc;font-size:13px;line-height:1.6}
+.individual-welcome-card{display:flex;align-items:center;gap:13px;min-width:250px;padding:14px 16px;border:1px solid #ffffff35;border-radius:16px;background:#ffffff14}
+.individual-welcome-avatar{display:grid;place-items:center;flex:none;width:48px;height:48px;border:2px solid #ffffff55;border-radius:50%;background:#e6b64e;color:#173c2b;font-size:14px;font-weight:850}
+.individual-welcome-card>span:last-child{display:grid;gap:3px}
+.individual-welcome-card small{color:#c7e4cf;font-size:9px;font-weight:800;letter-spacing:.13em}
+.individual-welcome-card strong{color:#fff;font-size:15px}
+.individual-welcome-card>span:last-child>span{color:#e1eee4;font-size:10px}
+.individual-alert{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:20px 0;padding:13px 15px;border-radius:10px;background:#e8f4eb;color:#1c603b}.individual-alert.error{background:#fff1ed;color:#9e3320}.individual-alert button{border:0;background:none;color:inherit;cursor:pointer}
 .individual-section-head{display:flex;justify-content:space-between;align-items:center;margin:26px 0 18px}.individual-section-head h2{margin:0 0 6px;font-size:22px}.individual-section-head p,.individual-course-heading p{color:#6b786d;margin:0}.individual-section-head>button,.individual-back{border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:9px 13px;color:#315b40;cursor:pointer}.individual-section-head>button:disabled{opacity:.55;cursor:wait}
 .individual-learning-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0}.individual-learning-summary article{display:grid;gap:4px;padding:17px 19px;border:1px solid #e1e9e3;border-radius:12px;background:#fff}.individual-learning-summary strong{font-size:23px;color:#226840}.individual-learning-summary span{font-size:12px;color:#758078}
 .individual-course-filters{display:flex;align-items:end;gap:12px;margin:18px 0}.individual-course-search{display:flex;align-items:center;gap:8px;flex:1;min-width:170px;border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:0 11px;color:#728076}.individual-course-search input{width:100%;border:0;outline:0;background:transparent;padding:11px 0;font:inherit;font-size:13px;color:#24362a}.individual-filter-label{display:grid;gap:5px;color:#708074;font-size:10px;font-weight:750}.individual-filter-label select{min-width:145px;border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:10px;color:#315b40;font:inherit;font-size:12px}
@@ -648,7 +785,6 @@ const styles = `
 .individual-course-view{max-width:1120px;margin:22px auto}.individual-back{margin-bottom:20px}.individual-course-heading{display:flex;justify-content:space-between;gap:30px;align-items:center;background:#fff;padding:24px;border:1px solid #e1e9e3;border-radius:16px}.individual-course-heading h2{font-size:28px;margin:10px 0}.individual-progress{min-width:190px;display:grid;gap:5px;text-align:right}.individual-progress strong{font-size:27px;color:#24683e}.individual-progress span{font-size:11px;color:#6b786d}.individual-progress>div{margin-top:6px}.individual-learning-grid{display:grid;grid-template-columns:280px 1fr;gap:18px;margin-top:18px}.individual-content-list,.individual-lesson-panel,.individual-assignments,.individual-certificate-checkout{background:#fff;border:1px solid #e2e9e3;border-radius:15px;padding:20px}.individual-content-list h3,.individual-assignments h3{margin:0 0 14px}.individual-content-list>button{width:100%;display:flex;gap:10px;text-align:left;border:0;border-radius:9px;background:transparent;padding:11px 8px;color:#46564a;cursor:pointer}.individual-content-list>button.selected{background:#edf5ef;color:#1d6b3b}.individual-content-list>button>span:first-child{padding-top:2px}.individual-content-list>button small{display:block;color:#8b968d;font-size:9px;margin-top:3px}.individual-lesson-panel{min-height:320px}.individual-lesson-title h3{font-size:21px;margin:6px 0}.individual-lesson-title p{color:#718075}.individual-text-content{white-space:pre-wrap;line-height:1.7;color:#36453a;padding:15px;background:#f8faf8;border-radius:10px;margin:15px 0}.individual-pdf,.individual-video{width:100%;height:440px;border:1px solid #e1e7e2;border-radius:10px;margin:12px 0}.individual-video{height:auto;max-height:520px;background:#101813}.individual-assignments{margin-top:18px}.individual-assignment{border-top:1px solid #edf0ed;padding:16px 0}.individual-assignment>div>span{display:block;color:#748078;font-size:11px;margin:5px 0}.individual-assignment p{color:#6c786f;font-size:13px;white-space:pre-wrap}.individual-assignment textarea{width:100%;min-height:110px;box-sizing:border-box;padding:12px;border:1px solid #d9e2db;border-radius:9px;font:inherit}.individual-assignment form{display:grid;gap:10px}.assignment-result.passed{color:#217642;font-weight:700}
 .individual-certificate-checkout{display:flex;align-items:center;justify-content:space-between;gap:25px;margin-top:18px;background:#f0f7f1}.individual-certificate-checkout h3{margin:6px 0}.individual-certificate-checkout p{max-width:580px;color:#6e7c71;font-size:13px}.individual-certificate-checkout form{display:grid;min-width:210px;gap:8px}.individual-certificate-checkout form strong{font-size:21px}.individual-certificate-checkout input{border:1px solid #d3dfd5;border-radius:8px;padding:10px;font:inherit}.individual-certificate-checkout small{color:#56745e}
 .individual-certificate-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px}.individual-certificate{position:relative;background:#fff;border:8px double var(--certificate-accent);padding:30px;text-align:center;min-height:300px;box-sizing:border-box;color:#23372a}.certificate-top{display:flex;justify-content:center;align-items:center;gap:9px;color:#68806c;font-size:9px;letter-spacing:.16em;font-weight:800}.certificate-top img{max-width:65px;max-height:48px;object-fit:contain}.individual-certificate h2{color:var(--certificate-primary);font-family:Georgia,serif;font-size:25px;margin:22px 0 10px}.individual-certificate>p{color:#6c786f;line-height:1.6}.individual-certificate>strong{display:block;font-family:Georgia,serif;font-size:24px;margin:10px}.individual-certificate h3{font-family:Georgia,serif;color:var(--certificate-primary)}.certificate-bottom{display:flex;justify-content:space-between;align-items:end;text-align:left;margin-top:20px}.certificate-bottom>div{display:grid;gap:5px}.certificate-bottom span,.certificate-bottom small{font-size:10px;color:#708074}.certificate-bottom code{font-size:13px;color:var(--certificate-primary);font-weight:800}.certificate-qr{width:70px;height:70px}.print-button{margin-top:16px}
-.individual-backdrop{display:none}
 .individual-lesson-navigation{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:22px;padding-top:16px;border-top:1px solid #edf0ed}.individual-lesson-navigation .individual-button{gap:6px}.individual-lesson-navigation>span{color:#708074;font-size:11px}
 .individual-image{display:block;max-width:100%;max-height:620px;object-fit:contain;margin:16px auto;border:1px solid #e1e7e2;border-radius:10px}
 .individual-course-tabs{display:flex;gap:8px;margin:18px 0 4px;padding-bottom:10px;border-bottom:1px solid #e1e9e3;overflow:auto}
@@ -672,7 +808,18 @@ html.dark-theme .individual-assistant-message{border-color:#2b4033}
 html.dark-theme .individual-assistant-message p,html.dark-theme .individual-assistant-message small,html.dark-theme .individual-assistant-empty,html.dark-theme .individual-assistant-pending{color:#c4d2c7}
 html.dark-theme .individual-header{border-color:#293a30}
 html.dark-theme .individual-header small,html.dark-theme .individual-lesson-title>span,html.dark-theme .individual-certificate-checkout>div>span{color:#a7c7ae}
-html.dark-theme .individual-greeting,html.dark-theme .individual-section-head p,html.dark-theme .individual-course-heading p,html.dark-theme .individual-course-card p,html.dark-theme .individual-course-meta,html.dark-theme .individual-progress span{color:#aab8ad}
+html.dark-theme .individual-sidebar,html.dark-theme .individual-topbar{background:#101d15;border-color:#2b4033;color:#e8f0ea}
+html.dark-theme .individual-sidebar-brand,html.dark-theme .individual-sidebar-footer{border-color:#2b4033}
+html.dark-theme .individual-brand-name,html.dark-theme .individual-profile-copy strong{color:#e8f0ea}
+html.dark-theme .individual-brand-name>span{color:#8ed1a7}
+html.dark-theme .individual-nav-label,html.dark-theme .individual-topbar-context small{color:#9baea0}
+html.dark-theme .individual-topbar-context strong{color:#e8f0ea}
+html.dark-theme .individual-navigation button{color:#c4d2c7}
+html.dark-theme .individual-navigation button.active{background:#246b43;color:#fff}
+html.dark-theme .individual-sign-out{background:#301e1c;border-color:#65403a;color:#ffc9c1}
+html.dark-theme .individual-sign-out:hover{background:#472521;color:#fff}
+html.dark-theme .individual-profile-avatar{background:#1b3524;border-color:#385b40;color:#c7f0d2}
+html.dark-theme .individual-section-head p,html.dark-theme .individual-course-heading p,html.dark-theme .individual-course-card p,html.dark-theme .individual-course-meta,html.dark-theme .individual-progress span{color:#aab8ad}
 html.dark-theme .individual-section-head>button,html.dark-theme .individual-back,html.dark-theme .individual-course-heading,html.dark-theme .individual-learning-summary article,html.dark-theme .individual-course-search,html.dark-theme .individual-filter-label select,html.dark-theme .individual-course-card,html.dark-theme .individual-empty,html.dark-theme .individual-content-list,html.dark-theme .individual-lesson-panel,html.dark-theme .individual-assignments,html.dark-theme .individual-certificate-checkout,html.dark-theme .individual-course-tabs button,html.dark-theme .individual-course-assistant,html.dark-theme .individual-leaderboard{background:#14231a;border-color:#2b4033;color:#e8f0ea}
 html.dark-theme .individual-learning-summary strong,html.dark-theme .individual-progress strong,html.dark-theme .individual-course-card h3,html.dark-theme .individual-course-heading h2,html.dark-theme .individual-section-head h2,html.dark-theme .individual-content-list h3,html.dark-theme .individual-assignments h3,html.dark-theme .individual-lesson-title h3,html.dark-theme .individual-course-assistant h2,html.dark-theme .leaderboard-heading h2{color:#e8f0ea}
 html.dark-theme .individual-course-search input,html.dark-theme .individual-filter-label select,html.dark-theme .individual-assignment textarea,html.dark-theme .individual-completion-check input,html.dark-theme .individual-certificate-checkout input,html.dark-theme .individual-assistant-form textarea{background:#0f1b14;border-color:#3a5141;color:#e8f0ea}
@@ -684,15 +831,22 @@ html.dark-theme .individual-text-content,html.dark-theme .individual-assistant-m
 html.dark-theme .individual-assistant-message,html.dark-theme .leaderboard-table-wrap{background:#111d15;border-color:#2b4033}
 html.dark-theme .leaderboard-table th,html.dark-theme .leaderboard-table td{background:#14231a;border-color:#2b4033;color:#cad8cd}
 html.dark-theme .leaderboard-table .current-learner{background:#1b3524}
-html.dark-theme .individual-theme-toggle{border-color:#395443;background:#14231a;color:#d9ebdd}
+html.dark-theme .individual-theme-toggle,html.dark-theme .individual-menu-button,html.dark-theme .individual-sidebar-close{border-color:#395443;background:#14231a;color:#d9ebdd}
 html.dark-theme .individual-progress>div{background:#273a2d}
 html.dark-theme .individual-alert{background:#173622;color:#c7f0d2}
 html.dark-theme .individual-alert.error{background:#3a201a;color:#fecaca}
 html.dark-theme .individual-inline-link{color:#91d5a5}
 html.dark-theme .individual-assistant-error,html.dark-theme .leaderboard-error{color:#fca5a5}
 html.dark-theme .leaderboard-winner{border-color:#745f2e;background:linear-gradient(110deg,#352d19,#282416 70%);color:#e8c66c}
-.individual-theme-toggle{display:inline-flex;align-items:center;gap:7px;flex-shrink:0;border:1px solid #d6e0d8;border-radius:9px;background:#fff;color:#315b40;padding:9px 11px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
-.individual-theme-toggle:hover{border-color:#8bb89a}
-@media(max-width:850px){.individual-sidebar{position:fixed;z-index:10;left:-270px;top:0;transition:left .2s}.individual-sidebar.open{left:0}.individual-backdrop{display:block;position:fixed;inset:0;background:#08150eb0;border:0;z-index:9}.individual-menu{display:block}.individual-main{padding:0 18px 36px}.individual-course-heading{align-items:flex-start;flex-direction:column}.individual-progress{width:100%;text-align:left}.individual-learning-grid{grid-template-columns:1fr}.individual-content-list{max-height:300px;overflow:auto}.individual-certificate-checkout{align-items:flex-start;flex-direction:column}.individual-certificate-grid{grid-template-columns:1fr}.individual-course-filters{align-items:stretch;flex-direction:column}.individual-learning-summary{grid-template-columns:1fr}.individual-filter-label select{width:100%}.leaderboard-stats{grid-template-columns:1fr}.individual-assistant-form{grid-template-columns:1fr}.individual-assistant-form .individual-button{justify-self:end}.leaderboard-heading{align-items:flex-start}.leaderboard-heading .individual-button{padding:8px}.individual-course-tabs{margin-right:-4px}.individual-lesson-navigation>span{display:none}}
-@media print{.individual-sidebar,.individual-header,.individual-alert,.individual-course-catalog,.individual-menu,.individual-back,.individual-assignments,.individual-certificate-checkout,.print-button{display:none!important}.individual-page{background:#fff}.individual-main{padding:0}.individual-certificate{page-break-inside:avoid;box-shadow:none}}
+.individual-menu-button{width:42px;height:42px;place-items:center;flex:none;border:1px solid #d6e0d8;border-radius:11px;background:#fff;color:#315b40;cursor:pointer}
+.individual-menu-button:hover,.individual-sidebar-close:hover{border-color:#8bb89a;background:#f0f7f1}
+.individual-sidebar-close{width:36px;height:36px;place-items:center;flex:none;border:1px solid #d6e0d8;border-radius:10px;background:#fff;color:#53645a;cursor:pointer}
+@media(max-width:1023px){.individual-sidebar{position:fixed;top:0;bottom:0;left:0;width:min(86vw,312px);height:100vh;height:100dvh;transform:translateX(-105%);transition:transform .24s ease;box-shadow:none;padding-top:max(18px,env(safe-area-inset-top))}.individual-sidebar.open{transform:translateX(0);box-shadow:14px 0 42px #07150d38}.individual-sidebar-backdrop{position:fixed;inset:0;z-index:29;display:block;border:0;background:#07150d99;backdrop-filter:blur(3px)}.individual-sidebar-close,.individual-menu-button{display:grid}.individual-topbar{min-height:66px;padding:10px 18px}.individual-mobile-brand{display:flex;align-items:center;min-width:0}.individual-mobile-brand .individual-brand-mark.sk-brand-lockup,.individual-mobile-brand .individual-brand-mark.sk-brand-lockup img{width:38px;height:38px}.individual-mobile-brand .individual-brand-lockup{gap:9px}.individual-topbar-context{display:none}}
+@media(max-width:850px){.individual-main{padding:0 18px 36px}.individual-course-heading{align-items:flex-start;flex-direction:column}.individual-progress{width:100%;text-align:left}.individual-learning-grid{grid-template-columns:1fr}.individual-content-list{max-height:300px;overflow:auto}.individual-certificate-checkout{align-items:flex-start;flex-direction:column}.individual-certificate-grid{grid-template-columns:1fr}.individual-course-filters{align-items:stretch;flex-direction:column}.individual-filter-label select{width:100%}.leaderboard-stats{grid-template-columns:1fr}.individual-assistant-form{grid-template-columns:1fr}.individual-assistant-form .individual-button{justify-self:end}.leaderboard-heading{align-items:flex-start}.leaderboard-heading .individual-button{padding:8px}.individual-course-tabs{margin-right:-4px}.individual-lesson-navigation>span{display:none}}
+@media(max-width:850px){.individual-main{padding:0 18px 36px}.individual-learning-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:680px){.individual-topbar{padding:10px 12px;gap:10px}.individual-brand-name{font-size:18px}.individual-menu-button{width:40px;height:40px}.individual-header{min-height:0;align-items:stretch;flex-direction:column;padding:22px;gap:17px}.individual-welcome-card{min-width:0;width:100%}}
+@media(max-width:480px){.individual-mobile-brand .individual-brand-name{font-size:18px}.individual-mobile-brand .individual-brand-mark.sk-brand-lockup,.individual-mobile-brand .individual-brand-mark.sk-brand-lockup img{width:36px;height:36px}.individual-main{padding:0 12px 28px}.individual-header{padding:19px 16px;border-radius:17px}.individual-header h1{font-size:23px}.individual-heading-copy p{font-size:12px}.individual-welcome-card{padding:12px}.individual-section-head{align-items:flex-start;gap:12px}.individual-section-head h2{font-size:19px}.individual-section-head>button{flex-shrink:0}.individual-learning-summary{grid-template-columns:1fr}.individual-course-grid{grid-template-columns:minmax(0,1fr)}.individual-course-card{padding:17px}.individual-course-meta{flex-wrap:wrap}.individual-course-heading{padding:18px}.individual-course-heading h2{font-size:23px}.individual-content-list,.individual-lesson-panel,.individual-assignments,.individual-certificate-checkout,.individual-course-assistant,.individual-leaderboard{padding:15px}.individual-certificate{padding:18px 12px;border-width:5px}.individual-certificate h2{font-size:21px}.individual-certificate>strong{font-size:20px}.certificate-bottom{gap:10px}.individual-lesson-navigation{flex-wrap:wrap}.individual-lesson-navigation .individual-button{flex:1}.individual-lesson-navigation>span{display:none}.leaderboard-stats{grid-template-columns:1fr}.individual-assistant-form{grid-template-columns:minmax(0,1fr)}.individual-course-tabs button{padding:9px 10px}.individual-course-filters{gap:9px}.individual-pdf{height:60vh;min-height:300px}}
+@media(max-width:350px){.individual-brand-name{font-size:17px}.individual-navigation button{font-size:11px;gap:6px}.individual-header h1{font-size:21px}.individual-main{padding-right:9px;padding-left:9px}.individual-course-card{padding:14px}.individual-certificate h2{font-size:18px}}
+@media(prefers-reduced-motion:reduce){.individual-navigation button{transition:none}}
+@media print{.individual-sidebar,.individual-topbar,.individual-header,.individual-alert,.individual-course-catalog,.individual-back,.individual-assignments,.individual-certificate-checkout,.print-button{display:none!important}.individual-page{display:block;background:#fff}.individual-main{padding:0}.individual-certificate{page-break-inside:avoid;box-shadow:none}}
 `;

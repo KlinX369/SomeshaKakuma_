@@ -143,10 +143,14 @@ export default function Login() {
 
       const data = await response.json().catch(() => ({}));
 
-      if (response.ok && data.requiresOTP) {
+      if ((response.ok && data.requiresOTP) || data.emailDeliveryFailed) {
         navigate('/otp-verification', {
           replace: true,
-          state: { email: cleanEmail, purpose: 'authentication' },
+          state: {
+            email: cleanEmail,
+            purpose: 'authentication',
+            deliveryWarning: data.emailDeliveryFailed ? data.message : '',
+          },
         });
         return;
       }

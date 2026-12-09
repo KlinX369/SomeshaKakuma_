@@ -9,6 +9,8 @@ import { secureFetch } from './authApi';
 export default function OtpVerification() {
   const [otp, setOtp] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
   const [trustDevice, setTrustDevice] = useState(false);
 
   const navigate = useNavigate();
@@ -17,12 +19,39 @@ export default function OtpVerification() {
   const email = location.state?.email;
   const purpose = location.state?.purpose || 'authentication';
   const isPasswordReset = purpose === 'password-reset';
+  const deliveryWarning = location.state?.deliveryWarning;
 
   useEffect(() => {
     if (!email) {
       navigate('/login', { replace: true });
     }
   }, [email, navigate]);
+
+  const handleResendOTP = async () => {
+    setIsResending(true);
+    setResendMessage('');
+    try {
+      const response = await secureFetch('/api/auth/resend-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          purpose,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      setResendMessage(
+        response.ok
+          ? 'If this account exists and email delivery is available, a new code will be sent. Check your inbox and spam folder.'
+          : data.message || 'A new code could not be requested. Please try again later.'
+      );
+    } catch (error) {
+      console.error('OTP resend error:', error);
+      setResendMessage('Could not connect to the server. Please try again.');
+    } finally {
+      setIsResending(false);
+    }
+  };
 
   const handleVerifyOTP = async (e) => {
     e.preventDefault();
@@ -224,9 +253,11 @@ export default function OtpVerification() {
         >
           {isPasswordReset ? (
             <>
-              We sent a 6-digit password reset code to
+              If an active account uses this address, a 6-digit reset code was requested for
               <br />
               <strong>{email}</strong>
+              <br />
+              Check your inbox and spam folder, or request another code below.
             </>
           ) : (
             <>
@@ -236,6 +267,12 @@ export default function OtpVerification() {
             </>
           )}
         </p>
+
+        {deliveryWarning && (
+          <p role="status" style={{ margin: '0 0 18px', padding: '12px', borderRadius: '10px', background: '#fff7ed', color: '#9a3412', fontSize: '13px', lineHeight: 1.5 }}>
+            {deliveryWarning}
+          </p>
+        )}
 
         <form
           onSubmit={handleVerifyOTP}
@@ -298,6 +335,18 @@ export default function OtpVerification() {
             {isLoading ? 'Verifying...' : 'Verify Code'}
           </button>
         </form>
+
+        <div style={{ marginTop: '18px' }}>
+          <button
+            type="button"
+            onClick={handleResendOTP}
+            disabled={isResending}
+            style={{ border: 0, background: 'transparent', color: '#145b43', fontSize: '14px', fontWeight: '600', cursor: isResending ? 'wait' : 'pointer' }}
+          >
+            {isResending ? 'Requesting a new code…' : `Resend ${isPasswordReset ? 'reset' : 'verification'} code`}
+          </button>
+          {resendMessage && <p role="status" style={{ margin: '8px 0 0', color: '#52635a', fontSize: '12px', lineHeight: 1.5 }}>{resendMessage}</p>}
+        </div>
 
         <p
           style={{

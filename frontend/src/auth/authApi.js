@@ -1,5 +1,11 @@
 // src/auth/authApi.js
-export const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const isLocalHost = typeof window !== 'undefined' && LOCAL_HOSTNAMES.has(window.location.hostname);
+const isLocalRuntime = import.meta.env.DEV || isLocalHost;
+
+export const BACKEND_URL = isLocalRuntime
+  ? 'http://localhost:5000'
+  : import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 
 let csrfToken = null;
 let csrfPromise = null;

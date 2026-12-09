@@ -152,7 +152,7 @@ export default function LandingPage() {
       <header className="site-nav">
         <div className="nav-inner">
           <a href="#home" className="brand" aria-label="SomeshaKakuma home">
-            <BrandLogo />
+            <BrandLogo className="landing-brand-logo" />
           </a>
 
           <nav className="desktop-nav" aria-label="Primary navigation">
@@ -351,33 +351,12 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* AUDIENCE */}
-        <section className="section audience-section">
-          <div className="container">
-            <div className="section-heading-centered"><span className="section-kicker">04 / ONE ECOSYSTEM</span><h2 className="section-title">Different roles.<br /><span>One connected platform.</span></h2><p className="body-copy">Whether you run a single school or oversee an entire network, the platform meets you where you work.</p></div>
-            <div className="audience-grid">
-              <article className="audience-card institution-card">
-                <div className="audience-card-top"><span className="audience-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-6h6v6" /></svg></span><span>FOR SCHOOLS</span></div>
-                <h3>For institutions</h3><p>Give your school a structured workspace for managing learners, teachers, classes, attendance, exams, fees and essential records.</p>
-                <button type="button" className="button button-dark-green" onClick={() => goToRegister('institution')}>Explore institution plan <span>↗</span></button>
-                <div className="audience-decoration" aria-hidden="true">01</div>
-              </article>
-              <article className="audience-card organization-card">
-                <div className="audience-card-top"><span className="audience-icon"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg></span><span>FOR NETWORKS</span></div>
-                <h3>For organizations</h3><p>Oversee multiple schools, coordinate donor funding, monitor programmes and compare performance across your network.</p>
-                <button type="button" className="button button-dark-green" onClick={() => goToRegister('organization')}>Explore organization plan <span>↗</span></button>
-                <div className="audience-decoration" aria-hidden="true">02</div>
-              </article>
-            </div>
-          </div>
-        </section>
-
         {/* VERIFY */}
         <section className="section verify-section" id="verify">
           <div className="container">
             <div className="verify-panel">
               <div className="verify-copy">
-                <span className="section-kicker section-kicker-light">05 / DOCUMENT CONFIDENCE</span>
+                <span className="section-kicker section-kicker-light">04 / DOCUMENT CONFIDENCE</span>
                 <div className="verify-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 20 6v5c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6l8-3Z" /><path d="m8.5 12 2.2 2.2 4.8-5" /></svg></div>
                 <h2>Verify an academic document.</h2>
                 <p>Use the document reference to confirm the issuer and open its signed, read-only copy.</p>
@@ -404,7 +383,7 @@ export default function LandingPage() {
         {/* PRICING */}
         <section className="section pricing-section" id="pricing">
           <div className="container">
-            <div className="section-heading-centered"><span className="section-kicker">06 / PREMIUM ACCESS</span><h2 className="section-title">Choose the workspace<br /><span>that fits your mission.</span></h2><p className="body-copy">Start where you work today. Expand as your institution or network grows.</p></div>
+            <div className="section-heading-centered"><span className="section-kicker">05 / PREMIUM ACCESS</span><h2 className="section-title">Choose the workspace<br /><span>that fits your mission.</span></h2><p className="body-copy">Start where you work today. Expand as your institution or network grows.</p></div>
             <div className="pricing-grid">
               <article className="price-card">
                 <div className="price-card-top"><span className="price-icon"><Building2 size={20} /></span><span className="price-type">INSTITUTION PREMIUM</span></div>
@@ -440,7 +419,7 @@ export default function LandingPage() {
           <div className="container">
             <div className="support-panel">
               <div className="support-mark" aria-hidden="true"><HeartHandshake size={26} /></div>
-              <div className="support-copy"><span className="section-kicker">07 / SUPPORT THE MISSION</span><h2>Help make learning<br /><span>more connected.</span></h2><p>Your support advances digital access, educator capacity, learning resources and the tools that help schools and education partners coordinate their work.</p></div>
+              <div className="support-copy"><span className="section-kicker">06 / SUPPORT THE MISSION</span><h2>Help make learning<br /><span>more connected.</span></h2><p>Your support advances digital access, educator capacity, learning resources and the tools that help schools and education partners coordinate their work.</p></div>
               <button type="button" className="button button-dark-green button-large" onClick={() => navigate('/donate')}>Donate with M-Pesa <span>↗</span></button>
             </div>
             <p className="disclaimer">Donations are processed through a secure M-Pesa prompt. A confirmed M-Pesa receipt is shown after successful payment.</p>
@@ -450,7 +429,7 @@ export default function LandingPage() {
         {/* FAQ */}
         <section className="section faq-section">
           <div className="container faq-layout">
-            <div className="faq-intro"><span className="section-kicker">08 / FAQ</span><h2 className="section-title">Good questions.<br /><span>Clear answers.</span></h2><p className="body-copy">A little more about the platform, the vision and what is currently available.</p><a href="#sign-in" className="faq-link">Ready to explore? <span>↗</span></a></div>
+            <div className="faq-intro"><span className="section-kicker">07 / FAQ</span><h2 className="section-title">Good questions.<br /><span>Clear answers.</span></h2><p className="body-copy">A little more about the platform, the vision and what is currently available.</p><a href="#sign-in" className="faq-link">Ready to explore? <span>↗</span></a></div>
             <div className="faq-list">
               <details><summary>Is SomeshaKakuma only for schools in Kakuma?</summary><p>The project is inspired by education needs and opportunities in Kakuma. Its architecture is intended to support institutions and education partners in other locations as the platform grows.</p></details>
               <details><summary>Can an organization manage schools it does not own?</summary><p>Yes. The intended model supports different relationships, including ownership, operation, funding, sponsorship and oversight. Access should be limited to the responsibilities and permissions agreed with each institution.</p></details>
@@ -477,7 +456,7 @@ export default function LandingPage() {
         <div className="container">
           <div className="footer-grid">
             <div className="footer-brand-block">
-              <a href="#home" className="brand brand-footer" aria-label="SomeshaKakuma home"><BrandLogo /></a>
+              <a href="#home" className="brand brand-footer" aria-label="SomeshaKakuma home"><BrandLogo className="landing-brand-logo" /></a>
               <p>Connecting learning, strengthening school management and helping education partners make informed decisions.</p>
             </div>
             <div className="footer-column"><h4>Explore</h4><a href="#about">Our inspiration</a><a href="#platform">The platform</a><a href="#pricing">Premium plans</a><a href="#donate">Donate</a></div>
@@ -557,6 +536,8 @@ const css = `
   .site-nav { height: var(--nav-height); position: sticky; top: 0; z-index: 100; background: rgba(255,255,255,.9); border-bottom: 1px solid rgba(222,232,224,.85); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
   .nav-inner { width: min(1240px, calc(100% - 48px)); height: 100%; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 26px; }
   .brand { display: inline-flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .site-nav .landing-brand-logo img { width: clamp(42px, 4.2vw, 58px); height: auto; aspect-ratio: 1; object-fit: contain; object-position: center; }
+  .brand-footer .landing-brand-logo img { width: clamp(52px, 5vw, 68px); height: auto; aspect-ratio: 1; object-fit: contain; object-position: center; }
   .brand-mark { width: 39px; height: 39px; display: grid; place-items: center; color: #fff; background: linear-gradient(145deg, var(--green-600), var(--green-900)); border-radius: 13px; box-shadow: 0 7px 16px rgba(20,115,79,.2); }
   .brand-mark svg { width: 22px; height: 22px; }
   .brand-name { color: var(--green-950); font-size: 1.12rem; font-weight: 850; letter-spacing: -.055em; white-space: nowrap; }
@@ -723,20 +704,6 @@ const css = `
   .process-item h3 { margin: 0 0 9px; color: #263a2e; font-size: 1.02rem; letter-spacing: -.02em; }
   .process-item p { max-width: 245px; margin: 0; color: #748178; font-size: .84rem; line-height: 1.75; }
 
-  /* Audience */
-  .audience-section { background: #f5f8f4; }
-  .audience-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-  .audience-card { min-height: 350px; position: relative; overflow: hidden; padding: 34px; border-radius: 21px; display: flex; flex-direction: column; align-items: flex-start; }
-  .institution-card { background: linear-gradient(135deg, #eaf4e9, #dcecdf); }
-  .organization-card { background: linear-gradient(135deg, #edf4e7, #e5efd6); }
-  .audience-card-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #78917c; font-size: .65rem; font-weight: 850; letter-spacing: .13em; }
-  .audience-icon { width: 48px; height: 48px; display: grid; place-items: center; background: rgba(255,255,255,.86); color: #217650; border-radius: 14px; box-shadow: 0 5px 16px rgba(21,81,50,.06); }
-  .audience-icon svg { width: 24px; height: 24px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .audience-card h3 { z-index: 1; margin: 27px 0 9px; color: #1b3627; font-size: 1.65rem; letter-spacing: -.045em; }
-  .audience-card p { z-index: 1; max-width: 445px; margin: 0 0 25px; color: #536b59; font-size: .91rem; line-height: 1.75; }
-  .audience-card .button { z-index: 1; margin-top: auto; }
-  .audience-decoration { position: absolute; right: 12px; bottom: -70px; color: rgba(22,101,65,.07); font-size: 12rem; font-weight: 900; line-height: 1; letter-spacing: -.1em; }
-
   /* Verification */
   .verify-section { background: #fff; padding-top: 90px; }
   .verify-panel { display: grid; grid-template-columns: .92fr 1.08fr; gap: 60px; align-items: center; position: relative; overflow: hidden; padding: 55px; color: #fff; border-radius: 27px; background: radial-gradient(ellipse at 5% 100%, rgba(159,206,127,.17), transparent 42%), linear-gradient(125deg, #0d3d2d, #08271f); box-shadow: var(--shadow-deep); }
@@ -857,7 +824,6 @@ const css = `
     .insight-panel { padding: 27px 22px; border-radius: 19px; }.insight-list { gap: 8px; }.insight-list div { min-height: 78px; padding: 11px; }
     .platform-grid { grid-template-columns: 1fr; }.platform-card-large { grid-column: auto; }.platform-card { min-height: 215px; padding: 23px; }
     .process-grid { grid-template-columns: 1fr; gap: 28px; }.process-item { display: grid; grid-template-columns: 48px 1fr; column-gap: 15px; padding: 0; }.process-number { grid-row: span 2; margin: 0; }.process-item h3 { margin: 3px 0 5px; }.process-item p { max-width: 100%; }
-    .audience-grid { grid-template-columns: 1fr; }.audience-card { min-height: 330px; padding: 27px; }.audience-card h3 { font-size: 1.45rem; }
     .verify-panel { padding: 29px 21px; border-radius: 20px; }.verify-form { padding: 20px; }.verify-input-wrap { flex-direction: column; }.verify-input-wrap .button { width: 100%; }.verify-copy h2 { font-size: 2rem; }
     .pricing-grid { grid-template-columns: 1fr; gap: 22px; }.price-card { min-height: 0; padding: 25px; }.price-amount strong { font-size: 2rem; }
     .support-panel { grid-template-columns: 1fr; gap: 17px; padding: 27px; }.support-mark { width: 48px; height: 48px; }.support-panel > .button { grid-column: auto; width: 100%; }.support-copy h2 { font-size: 2rem; }
@@ -866,8 +832,23 @@ const css = `
     .footer-grid { grid-template-columns: 1fr 1fr; gap: 30px 20px; }.footer-brand-block { grid-column: 1 / -1; }.footer-bottom { flex-direction: column; gap: 7px; }
     .enquiry-modal { padding: 27px 22px; }
   }
+  @media (max-width: 480px) {
+    .container, .nav-inner, .hero-inner, .hero-bottom-line { width: calc(100% - 32px); }
+    .hero { padding: 50px 0 70px; }.hero-kicker { flex-wrap: wrap; gap: 7px; font-size: clamp(.57rem, 2.3vw, .66rem); }.hero h1 { font-size: clamp(2rem, 10vw, 2.7rem); }.hero-description { font-size: .9rem; line-height: 1.7; }
+    .hero-bottom-line { display: grid; grid-template-columns: 1fr; gap: 4px; bottom: 10px; font-size: .48rem; line-height: 1.35; }
+    .dashboard-card { border-radius: 14px; }.dashboard-topbar { height: 43px; padding-inline: 9px; }.dashboard-content { padding: 10px; }.dashboard-heading { align-items: flex-start; }.dashboard-heading h3 { font-size: .9rem; }.dashboard-period { padding: 5px 6px; font-size: .52rem; white-space: nowrap; }
+    .dashboard-metrics { gap: 5px; }.dashboard-metric { min-height: 82px; padding: 8px 6px; }.dashboard-metric > span { font-size: .49rem; line-height: 1.3; }.dashboard-metric strong { font-size: clamp(.7rem, 3.8vw, .9rem); overflow-wrap: anywhere; }.dashboard-metric small { font-size: .5rem; }
+    .activity-chart { height: 62px; gap: 5px; padding-inline: 4px; }.school-row { gap: 5px; font-size: .52rem; }.school-row-icon { flex: 0 0 19px; }
+    .trust-strip { padding: 19px 0; }.trust-inner { align-items: flex-start; }.trust-label { text-align: center; font-size: .62rem; }
+    .section { padding: 60px 0; }.section-heading-row { margin-bottom: 30px; }.insight-panel { padding: 23px 18px; }.insight-list { grid-template-columns: 1fr 1fr; }
+    .verify-panel { padding: 24px 16px; }.verify-form { padding: 17px 14px; }.verify-copy h2 { font-size: 1.8rem; }
+    .price-card { padding: 22px 18px; }.network-badge { right: 15px; font-size: .55rem; }
+    .support-panel, .signin-panel { padding: 24px 18px; }.footer-grid { gap: 25px 14px; }.footer-column a, .footer-column button { overflow-wrap: anywhere; }
+    .enquiry-modal { padding: 24px 18px; }.modal-overlay { align-items: flex-start; padding: 12px; }
+  }
   @media (max-width: 380px) {
-    .brand-name { font-size: 1rem; }.brand-mark { width: 35px; height: 35px; }.dashboard-status { display: none; }.hero-kicker { font-size: .64rem; }.hero h1 { font-size: 2.35rem; }.dashboard-metric strong { font-size: .78rem; }.trust-list span { font-size: .62rem; }
+    .site-nav .landing-brand-logo img { width: clamp(36px, 12vw, 44px); }.brand-footer .landing-brand-logo img { width: clamp(48px, 15vw, 60px); }
+    .dashboard-status { display: none; }.hero-kicker { font-size: .59rem; }.hero h1 { font-size: 2.25rem; }.dashboard-metric strong { font-size: .73rem; }.trust-list span { font-size: .62rem; }
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }

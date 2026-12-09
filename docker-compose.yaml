@@ -5,6 +5,8 @@ services:
       - "5000:5000"
     env_file:
       - ./backend/.env
+    environment:
+      - NODE_ENV=development
     dns:
       - 8.8.8.8
       - 1.1.1.1
