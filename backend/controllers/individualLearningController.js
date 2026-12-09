@@ -420,7 +420,8 @@ exports.createAssignment = async (req, res) => {
     const title = cleanText(req.body?.title, 200);
     const maxScore = Number(req.body?.maxScore);
     const passMark = Number(req.body?.passMark);
-    if (!title || !Number.isSafeInteger(maxScore) || maxScore < 1 || !Number.isSafeInteger(passMark) || passMark < 0 || passMark > maxScore) {
+    if (!title || !Number.isSafeInteger(maxScore) || maxScore < 1 || maxScore > 100000 ||
+        !Number.isSafeInteger(passMark) || passMark < 0 || passMark > maxScore) {
       return res.status(400).json({ message: 'Provide a title, a positive maximum score, and a passing score from zero to the maximum.' });
     }
     const assignment = await PlatformCourseAssignment.create({
@@ -430,6 +431,7 @@ exports.createAssignment = async (req, res) => {
       gradingCriteria: cleanText(req.body?.gradingCriteria, 5000),
       ...chapterFields(req.body || {}),
       isRequired: req.body?.isRequired !== false && req.body?.isRequired !== 'false',
+      isPublished: req.body?.isPublished !== false && req.body?.isPublished !== 'false',
       maxScore,
       passMark,
       orderIndex: positiveOrder(req.body?.orderIndex, 'Task order'),
@@ -449,8 +451,17 @@ exports.updateAssignment = async (req, res) => {
     if (!assignment) return res.status(404).json({ message: 'Course assignment not found.' });
     const maxScore = req.body?.maxScore === undefined ? assignment.maxScore : Number(req.body.maxScore);
     const passMark = req.body?.passMark === undefined ? assignment.passMark : Number(req.body.passMark);
-    if (!Number.isSafeInteger(maxScore) || maxScore < 1 || !Number.isSafeInteger(passMark) || passMark < 0 || passMark > maxScore) {
+    if (!Number.isSafeInteger(maxScore) || maxScore < 1 || maxScore > 100000 ||
+        !Number.isSafeInteger(passMark) || passMark < 0 || passMark > maxScore) {
       return res.status(400).json({ message: 'Passing score must be an integer from zero to the maximum score.' });
+    }
+    const gradeAboveMaximum = await PlatformCourseAssignmentSubmission.exists({
+      assignmentId: assignment._id,
+      status: 'graded',
+      score: { $gt: maxScore },
+    });
+    if (gradeAboveMaximum) {
+      return res.status(409).json({ message: 'Maximum score cannot be lower than an existing learner grade.' });
     }
     if (req.body?.title !== undefined) assignment.title = cleanText(req.body.title, 200);
     if (req.body?.instructions !== undefined) assignment.instructions = cleanText(req.body.instructions, 10000);

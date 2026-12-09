@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, ClipboardCheck, FileBadge2, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
@@ -35,6 +35,7 @@ const emptyAssignment = {
   maxScore: '100',
   passMark: '50',
   isRequired: true,
+  isPublished: true,
 };
 const emptyTemplate = {
   titleText: 'Certificate of Completion',
@@ -49,6 +50,9 @@ export default function PlatformCoursesPanel() {
   const [view, setView] = useState('courses');
   const [courses, setCourses] = useState([]);
   const [submissions, setSubmissions] = useState([]);
+  const [submissionStatusFilter, setSubmissionStatusFilter] = useState('all');
+  const [submissionCourseFilter, setSubmissionCourseFilter] = useState('all');
+  const [submissionSearch, setSubmissionSearch] = useState('');
   const [template, setTemplate] = useState(emptyTemplate);
   const [courseForm, setCourseForm] = useState(emptyCourse);
   const [feeEdits, setFeeEdits] = useState({});
@@ -86,6 +90,22 @@ export default function PlatformCoursesPanel() {
 
   const selectedCourse = courses.find((course) => course._id === selectedCourseId);
   const feeEdit = feeEdits[selectedCourseId] ?? String(selectedCourse?.certificateFee || '');
+  const visibleSubmissions = useMemo(() => {
+    const query = submissionSearch.trim().toLowerCase();
+    return submissions.filter((submission) => {
+      if (submissionCourseFilter !== 'all' && String(submission.courseId?._id) !== submissionCourseFilter) return false;
+      if (submissionStatusFilter === 'needs-review' && !['submitted', 'review'].includes(submission.status)) return false;
+      if (submissionStatusFilter === 'graded' && submission.status !== 'graded') return false;
+      if (!query) return true;
+      return [
+        submission.assignmentId?.title,
+        submission.courseId?.title,
+        submission.learnerId?.name,
+        submission.learnerId?.email,
+        submission.answer,
+      ].some((value) => String(value || '').toLowerCase().includes(query));
+    });
+  }, [submissions, submissionCourseFilter, submissionStatusFilter, submissionSearch]);
   const adminAction = async (action, successMessage) => {
     setBusy(true);
     setError('');
@@ -222,8 +242,11 @@ export default function PlatformCoursesPanel() {
     const form = new FormData(event.currentTarget);
     const details = Object.fromEntries(form.entries());
     details.isRequired = form.get('isRequired') === 'on';
+    details.isPublished = form.get('isPublished') === 'on';
     details.chapterOrderIndex = Number(details.chapterOrderIndex);
     details.orderIndex = Number(details.orderIndex);
+    details.maxScore = Number(details.maxScore);
+    details.passMark = Number(details.passMark);
     adminAction(async () => {
       await requestJson(`/api/system-admin/courses/${encodeURIComponent(selectedCourseId)}/assignments/${encodeURIComponent(assignment._id)}`, {
         method: 'PATCH',
@@ -362,7 +385,7 @@ export default function PlatformCoursesPanel() {
                     <h3>Assignments and grading scale</h3>
                     {(selectedCourse.assignments || []).map((assignment) => (
                       <div key={assignment._id}>
-                        <div className="pc-list-row"><span><ClipboardCheck size={15} /></span><div><b>{assignment.title}</b><small>Chapter {Number(assignment.chapterOrderIndex || 0) + 1}: {assignment.chapterTitle || 'Course introduction'}{assignment.subtopicTitle ? ` · ${assignment.subtopicTitle}` : ''} · {assignment.isRequired ? 'Required' : 'Optional'} · pass {assignment.passMark}/{assignment.maxScore}</small></div><button className="pc-edit-button" type="button" onClick={() => setEditingAssignmentId(editingAssignmentId === assignment._id ? '' : assignment._id)}>Edit details</button><button onClick={() => deleteAssignment(assignment)} aria-label="Delete assignment"><Trash2 size={15} /></button></div>
+                        <div className="pc-list-row"><span><ClipboardCheck size={15} /></span><div><b>{assignment.title}</b><small>Chapter {Number(assignment.chapterOrderIndex || 0) + 1}: {assignment.chapterTitle || 'Course introduction'}{assignment.subtopicTitle ? ` · ${assignment.subtopicTitle}` : ''} · {assignment.isPublished ? 'Published' : 'Draft'} · {assignment.isRequired ? 'Required' : 'Optional'} · pass {assignment.passMark}/{assignment.maxScore}</small></div><button className="pc-edit-button" type="button" onClick={() => setEditingAssignmentId(editingAssignmentId === assignment._id ? '' : assignment._id)}>Edit details</button><button type="button" onClick={() => deleteAssignment(assignment)} aria-label="Delete assignment"><Trash2 size={15} /></button></div>
                         {editingAssignmentId === assignment._id && (
                           <form className="pc-form pc-edit-form" onSubmit={(event) => saveAssignmentDetails(event, assignment)}>
                             <h4>Edit task details</h4>
@@ -371,7 +394,9 @@ export default function PlatformCoursesPanel() {
                             <label>Marking criteria<textarea name="gradingCriteria" defaultValue={assignment.gradingCriteria || ''} maxLength={5000} /></label>
                             <div className="pc-two"><label>Chapter title<input name="chapterTitle" defaultValue={assignment.chapterTitle || 'Course introduction'} maxLength={120} required /></label><label>Chapter order<input name="chapterOrderIndex" type="number" min="0" max="10000" step="1" defaultValue={assignment.chapterOrderIndex || 0} required /></label></div>
                             <div className="pc-two"><label>Subtopic title<input name="subtopicTitle" defaultValue={assignment.subtopicTitle || ''} maxLength={120} /></label><label>Task order<input name="orderIndex" type="number" min="0" max="10000" step="1" defaultValue={assignment.orderIndex || 0} required /></label></div>
+                            <div className="pc-two"><label>Maximum score<input name="maxScore" type="number" min="1" max="100000" step="1" defaultValue={assignment.maxScore} required /></label><label>Pass mark<input name="passMark" type="number" min="0" max="100000" step="1" defaultValue={assignment.passMark} required /></label></div>
                             <label className="pc-check"><input name="isRequired" type="checkbox" defaultChecked={assignment.isRequired} /> Required for course certificate</label>
+                            <label className="pc-check"><input name="isPublished" type="checkbox" defaultChecked={assignment.isPublished} /> Published and visible to learners</label>
                             <div className="pc-course-actions"><button className="pc-primary" disabled={busy}>Save details</button><button className="pc-secondary" type="button" onClick={() => setEditingAssignmentId('')}>Cancel</button></div>
                           </form>
                         )}
@@ -384,8 +409,9 @@ export default function PlatformCoursesPanel() {
                       <label>Marking criteria<textarea value={assignmentForm.gradingCriteria} onChange={(event) => setAssignmentForm({ ...assignmentForm, gradingCriteria: event.target.value })} maxLength={5000} placeholder="Explain what a correct answer must include; used by the instant AI marker." /></label>
                       <div className="pc-two"><label>Chapter title<input value={assignmentForm.chapterTitle} onChange={(event) => setAssignmentForm({ ...assignmentForm, chapterTitle: event.target.value })} maxLength={120} required /></label><label>Chapter order<input type="number" min="0" max="10000" step="1" value={assignmentForm.chapterOrderIndex} onChange={(event) => setAssignmentForm({ ...assignmentForm, chapterOrderIndex: event.target.value })} required /></label></div>
                       <div className="pc-two"><label>Subtopic title<input value={assignmentForm.subtopicTitle} onChange={(event) => setAssignmentForm({ ...assignmentForm, subtopicTitle: event.target.value })} maxLength={120} placeholder="Optional" /></label><label>Task order<input type="number" min="0" max="10000" step="1" value={assignmentForm.orderIndex} onChange={(event) => setAssignmentForm({ ...assignmentForm, orderIndex: event.target.value })} required /></label></div>
-                      <div className="pc-two"><label>Maximum score<input type="number" min="1" step="1" value={assignmentForm.maxScore} onChange={(event) => setAssignmentForm({ ...assignmentForm, maxScore: event.target.value })} required /></label><label>Pass mark<input type="number" min="0" step="1" value={assignmentForm.passMark} onChange={(event) => setAssignmentForm({ ...assignmentForm, passMark: event.target.value })} required /></label></div>
+                      <div className="pc-two"><label>Maximum score<input type="number" min="1" max="100000" step="1" value={assignmentForm.maxScore} onChange={(event) => setAssignmentForm({ ...assignmentForm, maxScore: event.target.value })} required /></label><label>Pass mark<input type="number" min="0" max={Number(assignmentForm.maxScore) || undefined} step="1" value={assignmentForm.passMark} onChange={(event) => setAssignmentForm({ ...assignmentForm, passMark: event.target.value })} required /></label></div>
                       <label className="pc-check"><input type="checkbox" checked={assignmentForm.isRequired} onChange={(event) => setAssignmentForm({ ...assignmentForm, isRequired: event.target.checked })} /> Required for course certificate</label>
+                      <label className="pc-check"><input type="checkbox" checked={assignmentForm.isPublished} onChange={(event) => setAssignmentForm({ ...assignmentForm, isPublished: event.target.checked })} /> Publish assignment to learners</label>
                       <button className="pc-primary" disabled={busy}>Add assignment</button>
                     </form>
                   </section>
@@ -397,15 +423,35 @@ export default function PlatformCoursesPanel() {
       )}
 
       {!loading && view === 'grading' && (
+        <>
+        <div className="pc-grading-filters">
+          <label>Status
+            <select value={submissionStatusFilter} onChange={(event) => setSubmissionStatusFilter(event.target.value)}>
+              <option value="all">All submissions</option>
+              <option value="needs-review">Needs review</option>
+              <option value="graded">Graded</option>
+            </select>
+          </label>
+          <label>Course
+            <select value={submissionCourseFilter} onChange={(event) => setSubmissionCourseFilter(event.target.value)}>
+              <option value="all">All courses</option>
+              {courses.map((course) => <option value={course._id} key={course._id}>{course.title}</option>)}
+            </select>
+          </label>
+          <label>Learner, assignment, or answer
+            <input value={submissionSearch} onChange={(event) => setSubmissionSearch(event.target.value)} placeholder="Search submissions" />
+          </label>
+        </div>
         <div className="pc-grading-list">
-          {submissions.map((submission) => (
+          {visibleSubmissions.map((submission) => (
             <form className="pc-submission" key={submission._id} onSubmit={(event) => gradeSubmission(event, submission)}>
               <div><span className={`pc-status ${submission.status}`}>{submission.status === 'review' ? 'Needs review' : submission.status}</span> {submission.gradingMethod === 'ai' && <span className="pc-status graded">AI graded</span>}<h3>{submission.assignmentId?.title || 'Assignment'}</h3><p>{submission.courseId?.title} · {submission.learnerId?.name} ({submission.learnerId?.email})</p><p>{submission.assignmentId?.chapterTitle || 'Course introduction'}{submission.assignmentId?.subtopicTitle ? ` · ${submission.assignmentId.subtopicTitle}` : ''}</p><blockquote>{submission.answer}</blockquote>{submission.feedback && <p className="pc-feedback">{submission.feedback}</p>}</div>
               <div className="pc-grade-inputs"><label>Score / {submission.assignmentId?.maxScore}<input name="score" type="number" min="0" max={submission.assignmentId?.maxScore} step="1" defaultValue={submission.score ?? ''} required /></label><label>Feedback<textarea name="feedback" defaultValue={submission.feedback || ''} maxLength={5000} /></label><button className="pc-primary" disabled={busy}>Save grade (pass: {submission.assignmentId?.passMark})</button></div>
             </form>
           ))}
-          {!submissions.length && <div className="pc-empty">No learner submissions yet.</div>}
+          {!visibleSubmissions.length && <div className="pc-empty">{submissions.length ? 'No submissions match these filters.' : 'No learner submissions yet.'}</div>}
         </div>
+        </>
       )}
 
       {!loading && view === 'template' && (
@@ -424,6 +470,8 @@ export default function PlatformCoursesPanel() {
 }
 
 const styles = `
+.pc-grading-filters{display:grid;grid-template-columns:minmax(150px,.8fr) minmax(180px,1fr) minmax(220px,1.4fr);gap:10px;margin-bottom:12px}.pc-grading-filters label{display:grid;gap:5px;color:#506054;font-size:11px;font-weight:700}.pc-grading-filters input,.pc-grading-filters select{width:100%;box-sizing:border-box;border:1px solid #d8e1da;border-radius:7px;background:#fff;padding:9px;font:inherit;font-size:12px;color:#27372c}
+@media(max-width:600px){.pc-grading-filters{grid-template-columns:1fr}}
 .pc-panel{background:#fff;border:1px solid #e1e8e2;border-radius:16px;padding:22px;margin-top:18px;color:#24342a}.pc-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:15px}.pc-heading h2{margin:0 0 6px;font-size:20px}.pc-heading p{margin:0;color:#6b786d;font-size:13px}.pc-refresh,.pc-secondary{display:inline-flex;align-items:center;gap:7px;border:1px solid #d5e0d7;background:#fff;border-radius:8px;color:#315d3d;padding:9px 12px;cursor:pointer;font:inherit}.pc-tabs{display:flex;gap:7px;border-bottom:1px solid #e7ece8;margin:18px 0}.pc-tabs button{display:flex;align-items:center;gap:7px;border:0;border-bottom:2px solid transparent;background:transparent;padding:11px 9px;color:#6b786d;cursor:pointer;font:inherit;font-size:12px}.pc-tabs button.active{border-color:#277345;color:#23663e;font-weight:750}.pc-tabs button span{background:#edf4ee;border-radius:20px;padding:2px 6px}.pc-alert{padding:10px 12px;margin:12px 0;background:#eaf5ed;color:#24683b;border-radius:8px;font-size:13px}.pc-alert.error{background:#fff0ed;color:#a23a2b}.pc-layout{display:grid;grid-template-columns:minmax(230px,300px) 1fr;gap:18px}.pc-course-list{display:grid;align-content:start;gap:8px}.pc-course-list>button{text-align:left;border:1px solid #e5ebe6;border-radius:9px;padding:11px;background:#fff;cursor:pointer;color:#34433a}.pc-course-list>button.selected{border-color:#5a9a6d;background:#f4faf5}.pc-course-list>button b,.pc-course-list>button span,.pc-course-list>button small{display:block}.pc-course-list>button span,.pc-course-list>button small{font-size:10px;color:#77827a;margin-top:4px}.pc-form,.pc-template{display:grid;gap:10px;border:1px solid #e3eae4;border-radius:11px;background:#fafcfb;padding:14px}.pc-form h3,.pc-form h4{display:flex;align-items:center;gap:5px;margin:2px 0 4px;font-size:14px}.pc-form label,.pc-template label,.pc-grade-inputs label{display:grid;gap:5px;color:#506054;font-size:11px;font-weight:700}.pc-form input,.pc-form textarea,.pc-form select,.pc-template input,.pc-template textarea,.pc-grade-inputs input,.pc-grade-inputs textarea{width:100%;box-sizing:border-box;border:1px solid #d8e1da;border-radius:7px;background:#fff;padding:9px;font:inherit;font-size:12px;color:#27372c}.pc-form textarea,.pc-template textarea,.pc-grade-inputs textarea{min-height:75px;resize:vertical}.pc-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pc-check{display:flex!important;align-items:center;gap:8px!important}.pc-check input{width:auto}.pc-primary{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:8px;background:#17653e;color:white;padding:10px 13px;font:inherit;font-size:12px;font-weight:750;cursor:pointer}.pc-primary:disabled,.pc-refresh:disabled{opacity:.55;cursor:not-allowed}.pc-course-workspace{min-width:0}.pc-course-summary{display:flex;justify-content:space-between;gap:15px;align-items:flex-start;border:1px solid #e5ebe6;border-radius:11px;padding:16px;margin-bottom:14px}.pc-course-summary h3{margin:7px 0}.pc-course-summary p{margin:0 0 8px;color:#6b786d;font-size:12px}.pc-course-summary small{color:#7a867d}.pc-course-actions{display:flex;gap:8px;flex-shrink:0}.pc-status{display:inline-flex;text-transform:capitalize;background:#edf1ee;color:#617066;padding:4px 7px;border-radius:20px;font-size:9px;font-weight:800}.pc-status.published,.pc-status.graded{background:#e6f4ea;color:#237342}.pc-status.submitted{background:#fff4df;color:#8c6312}.pc-content-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px}.pc-content-block{border:1px solid #e5ebe6;border-radius:11px;padding:14px;min-width:0}.pc-content-block h3{font-size:14px;margin:0 0 10px}.pc-list-row{display:flex;align-items:center;gap:9px;padding:9px 2px;border-bottom:1px solid #eef1ef;font-size:11px}.pc-list-row>span{color:#68806d}.pc-list-row>div{flex:1;min-width:0}.pc-list-row b,.pc-list-row small{display:block;overflow-wrap:anywhere}.pc-list-row small{color:#758178;margin-top:3px;font-size:9px}.pc-list-row>button{border:0;background:transparent;color:#9b493c;cursor:pointer}.pc-list-row>button.pc-edit-button{color:#315d3d;white-space:nowrap;font-size:10px}.pc-content-block .pc-form{margin-top:14px}.pc-edit-form{margin:8px 0 12px}.pc-edit-form .pc-course-actions{justify-content:flex-start}.pc-grading-list{display:grid;gap:12px}.pc-submission{display:grid;grid-template-columns:1.2fr .8fr;gap:16px;padding:15px;border:1px solid #e3eae4;border-radius:10px}.pc-submission h3{margin:8px 0 3px;font-size:15px}.pc-submission p,.pc-submission blockquote{font-size:12px;color:#67756b}.pc-submission blockquote{white-space:pre-wrap;background:#f7faf7;padding:12px;border-radius:8px;margin:10px 0}.pc-grade-inputs{display:grid;gap:9px;align-content:start}.pc-template{max-width:680px}.pc-template>div h3{margin:2px 0}.pc-template>div p,.pc-template small{font-size:12px;color:#6b786d}.pc-template input[type=color]{height:38px;padding:3px}.pc-empty{padding:24px;color:#718075;text-align:center}.pc-course-list>p{font-size:12px;color:#718075}
 @media(max-width:920px){.pc-layout,.pc-content-columns{grid-template-columns:1fr}.pc-course-list{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.pc-course-list>.pc-form{grid-column:1/-1}.pc-submission{grid-template-columns:1fr}}@media(max-width:600px){.pc-panel{padding:14px}.pc-heading{align-items:flex-start}.pc-heading h2{font-size:17px}.pc-tabs{overflow:auto}.pc-tabs button{white-space:nowrap}.pc-two{grid-template-columns:1fr}}
 `;

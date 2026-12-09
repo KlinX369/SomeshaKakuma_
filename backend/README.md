@@ -1,5 +1,7 @@
 # Backend configuration
 
+For the product MVP overview, role workflows, local run instructions, and provider credential guide, see the repository [README](../README.md). This file keeps backend-specific setup and operational details.
+
 ## Course-material AI assistant
 
 Course Q&A uses an OpenAI-compatible embeddings and chat API. Configure these values in the backend environment; do not put API keys in frontend configuration:
