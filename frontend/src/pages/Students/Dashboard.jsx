@@ -6,6 +6,7 @@ import {
   AlertCircle, Megaphone
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import FileUploader from '../../components/FileUploader';
@@ -392,7 +393,7 @@ export default function StudentDashboard() {
         </div>
         <div>
           <div className="dash-user">
-            <Avatar user={user}/>
+            <AccountAvatar user={user} className="avatar" onAvatarUpdated={setUser} />
             <div><b>{user?.name || 'Student'}</b><span>{user?.email}</span></div>
           </div>
           <button className="dash-logout" onClick={logout}><LogOut size={16}/>Sign out</button>
@@ -869,12 +870,6 @@ export default function StudentDashboard() {
 
 function Nav({active, onClick, icon, text}) {
   return <button className={active ? 'nav active' : 'nav'} onClick={onClick}>{icon}{text}</button>
-}
-
-function Avatar({user}) {
-  return user?.avatar
-    ? <img className="avatar" src={user.avatar} alt=""/>
-    : <div className="avatar">{(user?.name || user?.email || 'U').slice(0,1).toUpperCase()}</div>
 }
 
 function Stat({title, value, note, icon}) {

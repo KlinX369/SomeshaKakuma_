@@ -9,6 +9,7 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell 
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 
@@ -220,7 +221,7 @@ export default function AcademicDashboard() {
 
         <div className="ac-sidebar-bottom">
           <div className="ac-user-mini">
-            <div className="ac-avatar">{user.name?.charAt(0) || 'A'}</div>
+            <AccountAvatar user={user} className="ac-avatar" />
             <div>
               <p>{user.name || 'Academic Director'}</p>
               <span>{user.email}</span>
@@ -244,7 +245,7 @@ export default function AcademicDashboard() {
               {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             <button className="ac-icon-btn"><Bell size={20} /></button>
-            <div className="ac-profile-pic">{user.name?.charAt(0) || 'A'}</div>
+            <AccountAvatar user={user} className="ac-profile-pic" />
           </div>
         </header>
 

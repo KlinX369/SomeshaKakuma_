@@ -14,6 +14,7 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend,
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import StudentCreateModal from './StudentCreateModal';
@@ -1141,7 +1142,7 @@ export default function SchAdminDashboard() {
 
         <div className="sa-sidebar-bottom">
           <div className="sa-user-mini">
-            <div className="sa-avatar">{user.name?.charAt(0) || 'A'}</div>
+            <AccountAvatar user={user} className="sa-avatar" />
             <div><p>{user.name || 'School Admin'}</p><span>{user.email}</span></div>
           </div>
           <button className="sa-logout" onClick={handleLogout}><LogOut size={16} /> Sign Out</button>

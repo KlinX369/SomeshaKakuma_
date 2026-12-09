@@ -7,6 +7,7 @@ import FeedbackWidget from './components/FeedbackWidget';
 const HEARTBEAT_INTERVAL_MS = 60 * 1000;
 const ACTIVITY_STORAGE_KEY = 'someshakakuma_last_activity';
 const ALLOWED_IDLE_TIMEOUTS = [10, 15, 30];
+const IDLE_TIMEOUT_EXEMPT_ROLES = new Set(['student', 'individual']);
 
 const getIdleTimeoutMs = () => {
   try {
@@ -18,7 +19,8 @@ const getIdleTimeoutMs = () => {
   }
 };
 
-const IdleSessionGuard = ({ children }) => {
+const IdleSessionGuard = ({ children, role }) => {
+  const idleTimeoutEnabled = !IDLE_TIMEOUT_EXEMPT_ROLES.has(role);
   const lastActivityAt = useRef(0);
   const lastHeartbeatAt = useRef(0);
 
@@ -78,7 +80,7 @@ const IdleSessionGuard = ({ children }) => {
 
     const timer = window.setInterval(() => {
       const now = Date.now();
-      if (now - lastActivityAt.current >= getIdleTimeoutMs()) {
+      if (idleTimeoutEnabled && now - lastActivityAt.current >= getIdleTimeoutMs()) {
         expireSession();
         return;
       }
@@ -90,13 +92,13 @@ const IdleSessionGuard = ({ children }) => {
       activityEvents.forEach((eventName) => window.removeEventListener(eventName, handleActivity));
       window.removeEventListener('storage', handleStorage);
     };
-  }, []);
+  }, [idleTimeoutEnabled]);
 
   return (
     <>
       {children}
       <FeedbackWidget />
-      <SessionTimeoutSettings />
+      {idleTimeoutEnabled && <SessionTimeoutSettings />}
     </>
   );
 };
@@ -176,7 +178,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     return <Navigate to={fallback} replace />;
   }
 
-  return <IdleSessionGuard>{children}</IdleSessionGuard>;
+  return <IdleSessionGuard role={user.role}>{children}</IdleSessionGuard>;
 };
 
 // =========================================================

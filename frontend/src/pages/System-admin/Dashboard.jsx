@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import PlatformBillingPanel from './PlatformBillingPanel';
@@ -397,7 +398,7 @@ export default function SystemAdminDashboard() {
         </div>
         <div className="sidebar-bottom">
           <div className="mini-user">
-            <Avatar user={user} />
+            <AccountAvatar user={user} className="avatar" onAvatarUpdated={setUser} />
             <div>
               <b>{user?.name || 'System Admin'}</b>
               <span>{user?.email}</span>

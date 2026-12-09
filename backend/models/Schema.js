@@ -18,6 +18,9 @@ const staffSchema = new mongoose.Schema(
     },
 
     name:       { type: String, default: 'New User', trim: true, maxlength: 120 },
+    bio:        { type: String, default: '', trim: true, maxlength: 500 },
+    phone:      { type: String, default: '', trim: true, maxlength: 30 },
+    location:   { type: String, default: '', trim: true, maxlength: 100 },
     avatar:     { type: String, default: '', maxlength: 2048 },
     department: { type: String, default: 'Unassigned', trim: true, maxlength: 120 },
     departmentId: {

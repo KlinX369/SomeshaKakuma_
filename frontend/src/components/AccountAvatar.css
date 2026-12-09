@@ -1,0 +1,90 @@
+.account-avatar-control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.account-avatar-button {
+  position: relative;
+  display: grid;
+  width: var(--account-avatar-size, 40px);
+  height: var(--account-avatar-size, 40px);
+  min-width: var(--account-avatar-size, 40px);
+  place-items: center;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.account-avatar-button > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.account-avatar-button:disabled {
+  cursor: progress;
+  opacity: .8;
+}
+
+.account-avatar-button:focus-visible {
+  outline: 3px solid #e6bf63;
+  outline-offset: 3px;
+}
+
+.account-avatar-edit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #17653e;
+  color: #fff;
+}
+
+.account-avatar-spinner {
+  animation: account-avatar-spin .8s linear infinite;
+}
+
+.account-avatar-file {
+  display: none;
+}
+
+.account-avatar-feedback {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 1200;
+  width: max-content;
+  max-width: min(250px, calc(100vw - 28px));
+  padding: 8px 10px;
+  border: 1px solid #cfe4d2;
+  border-radius: 8px;
+  background: #f0f8f1;
+  color: #225d34;
+  box-shadow: 0 8px 24px #102f201a;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.account-avatar-feedback.error {
+  border-color: #efc7c1;
+  background: #fff2f0;
+  color: #962f24;
+}
+
+@keyframes account-avatar-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-avatar-spinner { animation: none; }
+}

@@ -7,6 +7,7 @@ import {
   Upload, CheckSquare, UserCheck, AlertCircle, MessageCircle
 } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import MaterialsTab from './MaterialsTab';                          // NEW (was: FileUploader import)
@@ -513,9 +514,15 @@ export default function InstructorDashboard() {
 
         <div className="ins-sidebar-bottom">
           <div className="ins-user-mini">
-            <div className="ins-avatar">
-              {profilePhotoUrl ? <img src={profilePhotoUrl} alt={`${user?.name || 'Instructor'} profile`} /> : user?.name?.charAt(0) || 'T'}
-            </div>
+            <AccountAvatar
+              user={user}
+              className="ins-avatar"
+              onAvatarUpdated={(updatedUser) => queryClient.setQueryData(['instructorProfile'], (current) => ({
+                ...current,
+                avatar: updatedUser.avatar,
+                photoUrl: updatedUser.photoUrl,
+              }))}
+            />
             <div>
               <p>{user?.name || 'Instructor'}</p>
               <span>{user?.email}</span>

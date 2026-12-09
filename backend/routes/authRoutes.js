@@ -2,12 +2,14 @@
 const express = require('express');
 const crypto = require('crypto');           // ← NEW
 const router = express.Router();
+const profileAvatarController = require('../controllers/profileAvatarController');
+const { avatarUpload } = require('../middleware/upload');
 
 const {
   registerStaff, loginStaff, verifyOTP, resendOTP,
   forgotPassword, verifyResetOTP, resetPassword, acceptInvite, changePassword,
   logout, getCurrentUser, activityHeartbeat,
-  updateSessionPreferences, listTrustedDevices, revokeTrustedDevice,
+  updateProfile, updateSessionPreferences, listTrustedDevices, revokeTrustedDevice,
   getAdminUsers, updateUserRole, updateUserStatus, revokeUserSessions,
 } = require('../controllers/authController');
 
@@ -109,6 +111,19 @@ router.post(
    AUTHENTICATED
    ========================================================= */
 router.get('/me', protect, getCurrentUser);
+router.patch('/profile', protect, updateProfile);
+router.post(
+  '/avatar',
+  protect,
+  (req, res, next) => {
+    avatarUpload.single('file')(req, res, (error) => {
+      if (!error) return next();
+      const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : (error.statusCode || 400);
+      return res.status(status).json({ message: error.message || 'Profile photo upload failed.' });
+    });
+  },
+  profileAvatarController.updateProfileAvatar
+);
 router.post('/logout', protect, logout);
 router.patch('/session-preferences', protect, updateSessionPreferences);
 router.get('/trusted-devices', protect, listTrustedDevices);

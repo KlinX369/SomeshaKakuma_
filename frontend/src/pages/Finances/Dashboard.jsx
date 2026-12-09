@@ -8,6 +8,7 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell 
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import FinanceWorkflows from './FinanceWorkflows';
@@ -254,7 +255,7 @@ export default function FinanceDashboard() {
 
         <div className="fn-sidebar-bottom">
           <div className="fn-user-mini">
-            <div className="fn-avatar">{user.name?.charAt(0) || 'F'}</div>
+            <AccountAvatar user={user} className="fn-avatar" />
             <div>
               <p>{user.name || 'Finance Officer'}</p>
               <span>{user.email || 'finance@school.ac.ke'}</span>

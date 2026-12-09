@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, LogOut, PlayCircle, Award, X, Search, ArrowLeft, ArrowRight, FileText, Image, Video, ClipboardCheck, Trophy, Bot, LockKeyhole, Moon, Sun, Menu } from 'lucide-react';
+import { BookOpen, CheckCircle2, LogOut, PlayCircle, Award, X, Search, ArrowLeft, ArrowRight, FileText, Image, Video, ClipboardCheck, Trophy, Bot, LockKeyhole, Menu, Settings } from 'lucide-react';
 import QRCode from 'qrcode';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
-import useDashboardTheme from '../../hooks/useDashboardTheme';
 import IndividualCourseAssistant from './IndividualCourseAssistant';
 import IndividualCourseLeaderboard from './IndividualCourseLeaderboard';
 
@@ -19,6 +19,7 @@ const learnerNavigation = [
   { id: 'my-courses', label: 'My learning', icon: PlayCircle },
   { id: 'assistant', label: 'Ask AI', icon: Bot },
   { id: 'certificates', label: 'Certificates', icon: Award },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 function CertificateCard({ certificate }) {
@@ -63,14 +64,19 @@ function CertificateCard({ certificate }) {
 }
 
 export default function IndividualDashboard() {
-  const [isDark, toggleTheme] = useDashboardTheme();
-  const [user] = useState(() => {
+  const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch { return {}; }
   });
+  const [profileForm, setProfileForm] = useState(() => ({
+    name: user.name || '',
+    bio: user.bio || '',
+    phone: user.phone || '',
+    location: user.location || '',
+  }));
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '' });
   const learnerName = String(user.name || 'Individual learner').trim() || 'Individual learner';
   const learnerNameParts = learnerName.split(/\s+/);
   const learnerFirstName = learnerNameParts[0];
-  const learnerInitials = learnerNameParts.slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const [section, setSection] = useState('catalog');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [courses, setCourses] = useState([]);
@@ -92,6 +98,16 @@ export default function IndividualDashboard() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
+
+  useEffect(() => {
+    const syncProfile = (event) => {
+      if (!event.detail) return;
+      setUser((current) => ({ ...current, ...event.detail }));
+    };
+    window.addEventListener('somesha:profile-avatar-updated', syncProfile);
+    return () => window.removeEventListener('somesha:profile-avatar-updated', syncProfile);
+  }, []);
 
   useEffect(() => {
     if (!sidebarOpen) return undefined;
@@ -364,6 +380,49 @@ export default function IndividualDashboard() {
     }
   };
 
+  const saveProfile = async (event) => {
+    event.preventDefault();
+    setSettingsBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await requestJson('/api/auth/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profileForm),
+      });
+      const updatedUser = { ...user, ...result.user };
+      setUser(updatedUser);
+      localStorage.setItem('user_data', JSON.stringify(updatedUser));
+      setNotice(result.message || 'Profile updated.');
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
+  const updatePassword = async (event) => {
+    event.preventDefault();
+    setSettingsBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await requestJson('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(passwordForm),
+      });
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user_data');
+      setNotice(result.message || 'Password changed. Please sign in again.');
+      window.setTimeout(() => window.location.assign('/login'), 900);
+    } catch (passwordError) {
+      setError(passwordError.message);
+      setSettingsBusy(false);
+    }
+  };
+
   const activeSectionTitle = section === 'catalog'
     ? 'Course catalog'
     : section === 'my-courses'
@@ -372,6 +431,8 @@ export default function IndividualDashboard() {
         ? 'Ask AI'
       : section === 'certificates'
         ? 'Certificates'
+        : section === 'settings'
+          ? 'Settings'
         : course?.course?.title || 'Course';
   const openSection = (nextSection) => {
     setSection(nextSection);
@@ -418,13 +479,9 @@ export default function IndividualDashboard() {
         </nav>
         <div className="individual-sidebar-footer">
           <div className="individual-profile">
-            <span className="individual-profile-avatar" aria-hidden="true">{learnerInitials}</span>
+            <AccountAvatar user={user} className="individual-profile-avatar" size={39} />
             <span className="individual-profile-copy"><strong>{learnerName}</strong><small>{user.email || 'Individual learner'}</small></span>
           </div>
-          <button type="button" className="individual-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}>
-            {isDark ? <Sun size={17} /> : <Moon size={17} />}
-            <span>{isDark ? 'Light theme' : 'Dark theme'}</span>
-          </button>
           <button type="button" className="individual-sign-out" onClick={logout}><LogOut size={17} /> <span>Sign out</span></button>
         </div>
       </aside>
@@ -463,14 +520,56 @@ export default function IndividualDashboard() {
                 ? 'Celebrate and share the milestones you have earned.'
                 : section === 'assistant'
                   ? 'Get thoughtful help as you work through your learning journey.'
+                    : section === 'settings'
+                      ? 'Manage your personal information and account security.'
                   : 'Explore new skills and take your next step at your own pace.'}</p>
           </div>
           <div className="individual-welcome-card">
-            <span className="individual-welcome-avatar" aria-hidden="true">{learnerInitials}</span>
+            <AccountAvatar user={user} className="individual-welcome-avatar" size={48} />
             <span><small>WELCOME BACK</small><strong>{learnerFirstName}</strong><span>Ready to make progress today?</span></span>
           </div>
         </header>
         {(error || notice) && <div className={error ? 'individual-alert error' : 'individual-alert'} role="status">{error || notice}<button onClick={() => { setError(''); setNotice(''); }} aria-label="Dismiss"><X size={15} /></button></div>}
+
+        {section === 'settings' && (
+          <section className="individual-settings-grid" aria-label="Account settings">
+            <form className="individual-settings-card" onSubmit={saveProfile}>
+              <div><h2>Profile details</h2><p>Update how your learner profile appears.</p></div>
+              <label>Full name
+                <input value={profileForm.name} maxLength={120} required onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })} />
+              </label>
+              <label>Email address
+                <input value={user.email || ''} type="email" readOnly aria-describedby="individual-email-help" />
+                <small id="individual-email-help">Email address cannot be changed here.</small>
+              </label>
+              <label>Bio
+                <textarea value={profileForm.bio} maxLength={500} rows={4} placeholder="Tell others a little about yourself" onChange={(event) => setProfileForm({ ...profileForm, bio: event.target.value })} />
+                <small>{profileForm.bio.length}/500 characters</small>
+              </label>
+              <div className="individual-settings-fields">
+                <label>Phone
+                  <input value={profileForm.phone} maxLength={30} autoComplete="tel" onChange={(event) => setProfileForm({ ...profileForm, phone: event.target.value })} />
+                </label>
+                <label>Location
+                  <input value={profileForm.location} maxLength={100} autoComplete="address-level2" onChange={(event) => setProfileForm({ ...profileForm, location: event.target.value })} />
+                </label>
+              </div>
+              <button className="individual-button" disabled={settingsBusy}>Save profile</button>
+            </form>
+
+            <form className="individual-settings-card" onSubmit={updatePassword}>
+              <div><h2>Change password</h2><p>Use your current password to set a new one.</p></div>
+              <label>Current password
+                <input type="password" autoComplete="current-password" required value={passwordForm.currentPassword} onChange={(event) => setPasswordForm({ ...passwordForm, currentPassword: event.target.value })} />
+              </label>
+              <label>New password
+                <input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={passwordForm.newPassword} onChange={(event) => setPasswordForm({ ...passwordForm, newPassword: event.target.value })} />
+                <small>Use 8-128 characters with uppercase, lowercase, a number, and a symbol.</small>
+              </label>
+              <button className="individual-button" disabled={settingsBusy}>Update password</button>
+            </form>
+          </section>
+        )}
 
         {section === 'course' && course && (
           <section className="individual-course-view">
@@ -743,7 +842,7 @@ html,body,#root{min-width:0}
 .individual-navigation button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .individual-navigation button.active{background:#17653e;color:#fff;box-shadow:0 4px 10px #17653e25}
 .individual-navigation button:hover:not(.active){background:#e8f1e9;color:#1b6039}
-.individual-navigation button:focus-visible,.individual-theme-toggle:focus-visible,.individual-sign-out:focus-visible,.individual-menu-button:focus-visible,.individual-sidebar-close:focus-visible,.individual-button:focus-visible{outline:3px solid #e6bf63;outline-offset:2px}
+.individual-navigation button:focus-visible,.individual-sign-out:focus-visible,.individual-menu-button:focus-visible,.individual-sidebar-close:focus-visible,.individual-button:focus-visible{outline:3px solid #e6bf63;outline-offset:2px}
 .individual-sidebar-footer{display:grid;flex:none;gap:11px;padding-top:15px;border-top:1px solid #e8eee9}
 .individual-profile{display:flex;align-items:center;gap:10px;min-width:0}
 .individual-profile-avatar{display:grid;place-items:center;flex:none;width:39px;height:39px;border:1px solid #d5e7db;border-radius:50%;background:#eaf4ed;color:#216b40;font-size:12px;font-weight:800}
@@ -751,8 +850,6 @@ html,body,#root{min-width:0}
 .individual-profile-copy strong,.individual-profile-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .individual-profile-copy strong{color:#1d3024;font-size:12px;font-weight:750}
 .individual-profile-copy small{color:#75847a;font-size:10px}
-.individual-theme-toggle{display:flex;width:100%;align-items:center;gap:10px;min-height:43px;border:1px solid #d6e0d8;border-radius:10px;background:#f8faf8;color:#315b40;padding:10px 12px;text-align:left;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
-.individual-theme-toggle:hover{border-color:#8bb89a;background:#f0f7f1}
 .individual-sign-out{display:flex;width:100%;align-items:center;gap:10px;min-height:43px;border:1px solid #f2d3cf;border-radius:10px;background:#fff;color:#a33d32;padding:10px 12px;text-align:left;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
 .individual-sign-out:hover{background:#fff0ee;color:#8f2f25}
 .individual-sidebar-close,.individual-menu-button{display:none}
@@ -831,7 +928,7 @@ html.dark-theme .individual-text-content,html.dark-theme .individual-assistant-m
 html.dark-theme .individual-assistant-message,html.dark-theme .leaderboard-table-wrap{background:#111d15;border-color:#2b4033}
 html.dark-theme .leaderboard-table th,html.dark-theme .leaderboard-table td{background:#14231a;border-color:#2b4033;color:#cad8cd}
 html.dark-theme .leaderboard-table .current-learner{background:#1b3524}
-html.dark-theme .individual-theme-toggle,html.dark-theme .individual-menu-button,html.dark-theme .individual-sidebar-close{border-color:#395443;background:#14231a;color:#d9ebdd}
+html.dark-theme .individual-menu-button,html.dark-theme .individual-sidebar-close{border-color:#395443;background:#14231a;color:#d9ebdd}
 html.dark-theme .individual-progress>div{background:#273a2d}
 html.dark-theme .individual-alert{background:#173622;color:#c7f0d2}
 html.dark-theme .individual-alert.error{background:#3a201a;color:#fecaca}
@@ -841,6 +938,18 @@ html.dark-theme .leaderboard-winner{border-color:#745f2e;background:linear-gradi
 .individual-menu-button{width:42px;height:42px;place-items:center;flex:none;border:1px solid #d6e0d8;border-radius:11px;background:#fff;color:#315b40;cursor:pointer}
 .individual-menu-button:hover,.individual-sidebar-close:hover{border-color:#8bb89a;background:#f0f7f1}
 .individual-sidebar-close{width:36px;height:36px;place-items:center;flex:none;border:1px solid #d6e0d8;border-radius:10px;background:#fff;color:#53645a;cursor:pointer}
+.individual-settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:start;gap:18px;margin:22px 0}
+.individual-settings-card{display:grid;gap:15px;padding:22px;border:1px solid #e2e9e3;border-radius:15px;background:#fff;box-shadow:0 5px 18px #183a2110}
+.individual-settings-card>div:first-child h2{margin:0 0 5px;font-size:19px}.individual-settings-card>div:first-child p{margin:0;color:#718075;font-size:12px}
+.individual-settings-card label{display:grid;gap:6px;color:#425549;font-size:12px;font-weight:700}
+.individual-settings-card input,.individual-settings-card textarea{box-sizing:border-box;width:100%;border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:11px 12px;color:#24362a;font:inherit;font-size:13px;font-weight:400}
+.individual-settings-card textarea{resize:vertical;min-height:96px}.individual-settings-card input[readonly]{background:#f3f6f3;color:#748078}
+.individual-settings-card label small{color:#78857b;font-size:10px;font-weight:400;line-height:1.5}
+.individual-settings-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+html.dark-theme .individual-settings-card{background:#14231a;border-color:#2b4033;color:#e8f0ea}
+html.dark-theme .individual-settings-card>div:first-child h2{color:#e8f0ea}
+html.dark-theme .individual-settings-card input,html.dark-theme .individual-settings-card textarea{background:#102018;border-color:#344b3b;color:#e8f0ea}
+html.dark-theme .individual-settings-card input[readonly]{background:#1b2b20;color:#aab8ad}
 @media(max-width:1023px){.individual-sidebar{position:fixed;top:0;bottom:0;left:0;width:min(86vw,312px);height:100vh;height:100dvh;transform:translateX(-105%);transition:transform .24s ease;box-shadow:none;padding-top:max(18px,env(safe-area-inset-top))}.individual-sidebar.open{transform:translateX(0);box-shadow:14px 0 42px #07150d38}.individual-sidebar-backdrop{position:fixed;inset:0;z-index:29;display:block;border:0;background:#07150d99;backdrop-filter:blur(3px)}.individual-sidebar-close,.individual-menu-button{display:grid}.individual-topbar{min-height:66px;padding:10px 18px}.individual-mobile-brand{display:flex;align-items:center;min-width:0}.individual-mobile-brand .individual-brand-mark.sk-brand-lockup,.individual-mobile-brand .individual-brand-mark.sk-brand-lockup img{width:38px;height:38px}.individual-mobile-brand .individual-brand-lockup{gap:9px}.individual-topbar-context{display:none}}
 @media(max-width:850px){.individual-main{padding:0 18px 36px}.individual-course-heading{align-items:flex-start;flex-direction:column}.individual-progress{width:100%;text-align:left}.individual-learning-grid{grid-template-columns:1fr}.individual-content-list{max-height:300px;overflow:auto}.individual-certificate-checkout{align-items:flex-start;flex-direction:column}.individual-certificate-grid{grid-template-columns:1fr}.individual-course-filters{align-items:stretch;flex-direction:column}.individual-filter-label select{width:100%}.leaderboard-stats{grid-template-columns:1fr}.individual-assistant-form{grid-template-columns:1fr}.individual-assistant-form .individual-button{justify-self:end}.leaderboard-heading{align-items:flex-start}.leaderboard-heading .individual-button{padding:8px}.individual-course-tabs{margin-right:-4px}.individual-lesson-navigation>span{display:none}}
 @media(max-width:850px){.individual-main{padding:0 18px 36px}.individual-learning-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}

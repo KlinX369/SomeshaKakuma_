@@ -50,6 +50,9 @@ function sanitizeUser(user) {
     id: String(user._id),
     email: user.email || '',
     name: user.name || 'User',
+    bio: user.bio || '',
+    phone: user.phone || '',
+    location: user.location || '',
     role: user.role,
     department: user.department || 'Unassigned',
     avatar: user.avatar || user.photoUrl || '',
@@ -861,6 +864,41 @@ exports.logout = async (req, res) => {
    ========================================================= */
 exports.getCurrentUser = (req, res) => {
   return res.status(200).json({ authenticated: true, user: sanitizeUser(req.user) });
+};
+
+exports.updateProfile = async (req, res) => {
+  const fields = ['name', 'bio', 'phone', 'location'];
+  const providedFields = fields.filter((field) => Object.prototype.hasOwnProperty.call(req.body || {}, field));
+  if (!providedFields.length) {
+    return res.status(400).json({ message: 'Provide at least one profile field to update.' });
+  }
+  if (providedFields.some((field) => typeof req.body[field] !== 'string')) {
+    return res.status(400).json({ message: 'Profile fields must be text.' });
+  }
+
+  const limits = { name: 120, bio: 500, phone: 30, location: 100 };
+  for (const field of providedFields) {
+    if (req.body[field].trim().length > limits[field]) {
+      return res.status(400).json({ message: `${field} cannot exceed ${limits[field]} characters.` });
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(req.body, 'name') && !req.body.name.trim()) {
+    return res.status(400).json({ message: 'Name cannot be empty.' });
+  }
+
+  try {
+    const user = await Schema.findById(req.user._id);
+    if (!user || !user.isActive) return res.status(401).json({ message: 'Account not available.' });
+    for (const field of providedFields) user[field] = req.body[field].trim();
+    await user.save();
+    return res.status(200).json({
+      message: 'Profile updated.',
+      user: sanitizeUser(user),
+    });
+  } catch (error) {
+    console.error('[PROFILE_UPDATE_ERROR]', error);
+    return res.status(500).json({ message: 'Could not update your profile.' });
+  }
 };
 
 exports.updateSessionPreferences = async (req, res) => {

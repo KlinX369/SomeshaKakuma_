@@ -4,6 +4,11 @@ const nodemailer = require('nodemailer');
 const emailUser = String(process.env.EMAIL_USER || '').trim();
 const emailAppPassword = process.env.EMAIL_APP_PASSWORD;
 const supportEmail = String(process.env.SUPPORT_EMAIL || '').trim();
+const mailjetApiKey = String(process.env.MAILJET_API_KEY || '').trim();
+const mailjetApiSecret = String(process.env.MAILJET_API_SECRET || '').trim();
+const mailjetSenderEmail = String(process.env.MAILJET_SENDER_EMAIL || emailUser).trim();
+const hasMailjetConfiguration = Boolean(mailjetApiKey && mailjetApiSecret && mailjetSenderEmail);
+const hasSmtpConfiguration = Boolean(emailUser && emailAppPassword);
 
 const transporter = nodemailer.createTransport({
   service: 'gmail',
@@ -20,13 +25,86 @@ function escapeHtml(value) {
 }
 
 function assertEmailConfiguration() {
-  if (!emailUser || !emailAppPassword) {
-    throw new Error('Missing EMAIL_USER / EMAIL_APP_PASSWORD');
+  if (!hasMailjetConfiguration && !hasSmtpConfiguration) {
+    throw new Error('Configure Mailjet or SMTP email credentials.');
   }
+}
+
+function getAddress(value) {
+  if (typeof value === 'string') return { email: value };
+  if (value && typeof value === 'object' && typeof value.address === 'string') {
+    return { email: value.address, name: value.name };
+  }
+  throw new Error('Email recipient is invalid.');
+}
+
+function getSenderName(value) {
+  if (value && typeof value === 'object') return value.name || 'SomeshaKakuma';
+  const match = String(value || '').match(/^"?([^"<]+)"?\s*<[^>]+>$/);
+  return match ? match[1].trim() : 'SomeshaKakuma';
+}
+
+function toMailjetMessage(message) {
+  const recipients = (Array.isArray(message.to) ? message.to : [message.to])
+    .map(getAddress)
+    .map(({ email, name }) => ({ Email: email, ...(name ? { Name: name } : {}) }));
+  const replyTo = message.replyTo
+    ? getAddress(message.replyTo)
+    : (supportEmail ? { email: supportEmail } : null);
+
+  return {
+    From: { Email: mailjetSenderEmail, Name: getSenderName(message.from) },
+    To: recipients,
+    Subject: String(message.subject || ''),
+    ...(message.text ? { TextPart: message.text } : {}),
+    ...(message.html ? { HTMLPart: message.html } : {}),
+    ...(replyTo ? { ReplyTo: { Email: replyTo.email, ...(replyTo.name ? { Name: replyTo.name } : {}) } } : {}),
+    ...(message.attachments?.length ? {
+      Attachments: message.attachments.map((attachment) => ({
+        ContentType: attachment.contentType || 'application/octet-stream',
+        Filename: attachment.filename || 'attachment',
+        Base64Content: Buffer.isBuffer(attachment.content)
+          ? attachment.content.toString('base64')
+          : Buffer.from(String(attachment.content || ''), 'utf8').toString('base64'),
+        ...(attachment.cid ? { ContentID: attachment.cid } : {}),
+      })),
+    } : {}),
+  };
+}
+
+async function sendWithMailjet(message) {
+  const response = await fetch('https://api.mailjet.com/v3.1/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${mailjetApiKey}:${mailjetApiSecret}`).toString('base64')}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({ Messages: [toMailjetMessage(message)] }),
+  });
+  if (!response.ok) {
+    throw new Error(`Mailjet returned HTTP ${response.status}.`);
+  }
+  return response.json();
+}
+
+async function deliverEmail(message) {
+  if (hasMailjetConfiguration) {
+    try {
+      return await sendWithMailjet(message);
+    } catch (mailjetError) {
+      if (!hasSmtpConfiguration) throw mailjetError;
+      console.warn('[MAILJET_DELIVERY_FALLBACK] Mailjet delivery failed; trying configured SMTP fallback.');
+    }
+  }
+  if (hasSmtpConfiguration) return transporter.sendMail(message);
+  throw new Error('No configured email provider is available.');
 }
 
 async function sendOTPEmail(email, otp, purpose = 'authentication') {
   assertEmailConfiguration();
+  const fromEmail = hasMailjetConfiguration ? mailjetSenderEmail : emailUser;
 
   const isPasswordReset = purpose === 'password-reset';
   const subject = isPasswordReset
@@ -41,8 +119,8 @@ async function sendOTPEmail(email, otp, purpose = 'authentication') {
   const safeOtp = escapeHtml(otp);
 
   try {
-    await transporter.sendMail({
-      from: `"SomeshaKakuma" <${emailUser}>`,
+    await deliverEmail({
+      from: `"SomeshaKakuma" <${fromEmail}>`,
       ...(supportEmail ? { replyTo: supportEmail } : {}),
       to: email,
       subject,
@@ -77,14 +155,15 @@ async function sendOTPEmail(email, otp, purpose = 'authentication') {
 
 async function sendSecurityEmail(email, subject, message) {
   assertEmailConfiguration();
+  const fromEmail = hasMailjetConfiguration ? mailjetSenderEmail : emailUser;
 
   const safeSubject = String(subject || 'SomeshaKakuma security notification').slice(0, 200);
   const safeMessage = String(message || '').slice(0, 5000);
   const htmlMessage = escapeHtml(safeMessage).replace(/\r?\n/g, '<br>');
 
   try {
-    await transporter.sendMail({
-      from: `"SomeshaKakuma" <${emailUser}>`,
+    await deliverEmail({
+      from: `"SomeshaKakuma" <${fromEmail}>`,
       ...(supportEmail ? { replyTo: supportEmail } : {}),
       to: email,
       subject: safeSubject,
@@ -110,6 +189,7 @@ async function sendSecurityEmail(email, subject, message) {
 
 async function sendReportEmail(email, report) {
   assertEmailConfiguration();
+  const fromEmail = hasMailjetConfiguration ? mailjetSenderEmail : emailUser;
   if (
     !Buffer.isBuffer(report.pdfBuffer)
     || report.pdfBuffer.subarray(0, 5).toString() !== '%PDF-'
@@ -155,8 +235,8 @@ async function sendReportEmail(email, report) {
   const subject = safeHeader(`${examTitle} report for ${studentName}`, 'Student report', 200);
 
   try {
-    await transporter.sendMail({
-      from: { name: schoolName, address: emailUser },
+    await deliverEmail({
+      from: { name: schoolName, address: fromEmail },
       ...(supportEmail ? { replyTo: supportEmail } : {}),
       to: email,
       subject,

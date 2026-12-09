@@ -11,6 +11,7 @@ import {
   ResponsiveContainer, Legend,
 } from 'recharts';
 import { secureFetch } from '../../auth/authApi';
+import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 
@@ -428,7 +429,7 @@ export default function OrgAdminDashboard() {
 
         <div className="oa-sidebar-bottom">
           <div className="oa-user-mini">
-            <div className="oa-avatar">{user.name?.charAt(0) || 'O'}</div>
+            <AccountAvatar user={user} className="oa-avatar" />
             <div className="oa-user-info">
               <p>{user.name || 'Org Admin'}</p>
               <span>{user.email}</span>
