@@ -39,6 +39,16 @@ function httpError(statusCode, message) {
   return error;
 }
 
+function requireDarajaCheckout() {
+  const readiness = mpesaController.getDarajaReadiness();
+  if (!readiness.ready) {
+    throw httpError(
+      503,
+      `M-Pesa checkout is not ready. Missing or invalid backend settings: ${readiness.missingSettings.join(', ')}.`
+    );
+  }
+}
+
 function sendError(res, error, tag) {
   if (error.code === 11000) {
     return res.status(409).json({ message: 'A record with these details already exists.' });
@@ -133,9 +143,12 @@ function expiryForPeriod(startDate, billingPeriod) {
   return expiresAt;
 }
 
-async function getActivePrice(tenantType, requestedPeriod) {
+async function getActivePrice(tenantType, requestedPeriod, requirePublicCheckout = false) {
   const billingPeriod = normalizeBillingPeriod(requestedPeriod);
-  const pricing = await PlatformPricing.findOne({ key: 'default', isActive: true }).lean();
+  const pricing = await PlatformPricing.findOne({ key: 'default' }).lean();
+  if (requirePublicCheckout && !pricing?.isActive) {
+    throw httpError(409, 'Online software purchases are paused. Ask the System Administrator to activate public checkout.');
+  }
   const amount = pricing?.[priceField(tenantType, billingPeriod)];
   if (!Number.isSafeInteger(amount) || amount < 1) {
     throw httpError(409, 'The system administrator has not configured this license price yet.');
@@ -173,13 +186,13 @@ function purchaseView(purchase) {
   };
 }
 
-async function sendInvitation({ email, name, token }) {
+async function sendInvitation({ email, name, token, workspaceName }) {
   const frontendUrl = String(process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
   const invitationUrl = `${frontendUrl}/accept-invite?token=${encodeURIComponent(token)}`;
   await sendSecurityEmail(
     email,
-    'Set up your SomeshaKakuma administrator account',
-    `Hello ${name},\n\nYour SomeshaKakuma access has been approved. Use this one-time link within 48 hours to set your password:\n\n${invitationUrl}\n\nIf you did not expect this invitation, contact your platform administrator.`
+    `Set up your ${workspaceName} administrator account`,
+    `Hello ${name},\n\nAccess for ${workspaceName} on SomeshaKakuma has been approved. Use this one-time link within 48 hours to set your password:\n\n${invitationUrl}\n\nIf you did not expect this invitation, contact your platform administrator.`
   );
 }
 
@@ -188,7 +201,7 @@ exports.getPublicPricing = async (_req, res) => {
     const pricing = await PlatformPricing.findOne({ key: 'default' })
       .select('currency institutionMonthlyPrice institutionAnnualPrice institutionLifetimePrice organizationMonthlyPrice organizationAnnualPrice organizationLifetimePrice isActive')
       .lean();
-    const checkoutConfigured = mpesaController.isDarajaConfigured();
+    const gateway = mpesaController.getDarajaReadiness();
     const pricesConfigured = Boolean(
       pricing
       && [
@@ -200,6 +213,9 @@ exports.getPublicPricing = async (_req, res) => {
         pricing.organizationLifetimePrice,
       ].every((price) => Number.isSafeInteger(price) && price >= 1)
     );
+    const checkoutBlockers = [];
+    if (!pricing?.isActive) checkoutBlockers.push('Public software checkout is paused by the System Administrator.');
+    if (!gateway.ready) checkoutBlockers.push('M-Pesa checkout is not ready. The System Administrator must complete Daraja configuration.');
     return res.status(200).json({
       currency: pricing?.currency || 'KES',
       institutionMonthlyPrice: pricing?.institutionMonthlyPrice || null,
@@ -211,18 +227,15 @@ exports.getPublicPricing = async (_req, res) => {
       organizationYearlyPrice: pricing?.organizationAnnualPrice || null,
       organizationLifetimePrice: pricing?.organizationLifetimePrice || null,
       billingPeriod: 'yearly',
-      checkoutAvailable: Boolean(
-        pricing?.isActive
-        && pricesConfigured
-        && checkoutConfigured
-      ),
-      donationCheckoutAvailable: checkoutConfigured,
+      pricesConfigured,
+      paymentEnvironment: gateway.environment,
+      checkoutAvailable: Boolean(pricing?.isActive && gateway.ready),
+      checkoutBlockers,
+      donationCheckoutAvailable: gateway.ready,
       checkoutUnavailableReason: !pricing?.isActive
-        ? 'Online purchasing is not active yet.'
-        : !checkoutConfigured
+        ? 'Public online purchasing is paused. The System Administrator must activate checkout.'
+        : !gateway.ready
         ? 'M-Pesa Daraja checkout is not configured yet.'
-        : !pricesConfigured
-        ? 'The System Administrator must configure all license prices first.'
         : '',
     });
   } catch (error) {
@@ -233,15 +246,18 @@ exports.getPublicPricing = async (_req, res) => {
 exports.getPricing = async (_req, res) => {
   try {
     const pricing = await PlatformPricing.findOne({ key: 'default' }).lean();
-    return res.status(200).json(pricing || {
-      currency: 'KES',
-      institutionMonthlyPrice: null,
-      institutionAnnualPrice: null,
-      institutionLifetimePrice: null,
-      organizationMonthlyPrice: null,
-      organizationAnnualPrice: null,
-      organizationLifetimePrice: null,
-      isActive: false,
+    return res.status(200).json({
+      ...(pricing || {
+        currency: 'KES',
+        institutionMonthlyPrice: null,
+        institutionAnnualPrice: null,
+        institutionLifetimePrice: null,
+        organizationMonthlyPrice: null,
+        organizationAnnualPrice: null,
+        organizationLifetimePrice: null,
+        isActive: false,
+      }),
+      paymentGateway: mpesaController.getDarajaReadiness(),
     });
   } catch (error) {
     return sendError(res, error, '[PLATFORM_GET_PRICING]');
@@ -294,7 +310,10 @@ exports.updatePricing = async (req, res) => {
       },
       { new: true, upsert: true, runValidators: true }
     ).lean();
-    return res.status(200).json(pricing);
+    return res.status(200).json({
+      ...pricing,
+      paymentGateway: mpesaController.getDarajaReadiness(),
+    });
   } catch (error) {
     return sendError(res, error, '[PLATFORM_UPDATE_PRICING]');
   }
@@ -303,12 +322,10 @@ exports.updatePricing = async (req, res) => {
 exports.createPublicPurchase = async (req, res) => {
   let purchase;
   try {
-    if (!mpesaController.isDarajaConfigured()) {
-      throw httpError(503, 'M-Pesa checkout is not configured. Please contact the platform administrator.');
-    }
+    requireDarajaCheckout();
     const tenantType = String(req.body?.tenantType || '');
     const contact = normalizeContact(req.body || {}, tenantType);
-    const { amount, currency, billingPeriod } = await getActivePrice(tenantType, req.body?.billingPeriod);
+    const { amount, currency, billingPeriod } = await getActivePrice(tenantType, req.body?.billingPeriod, true);
     if (amount > MAX_DARAJA_AMOUNT) {
       throw httpError(400, 'This license price exceeds the M-Pesa checkout limit. Contact the System Administrator to arrange a verified bank payment.');
     }
@@ -380,9 +397,7 @@ exports.createPublicPurchase = async (req, res) => {
 exports.createPublicDonation = async (req, res) => {
   let donation;
   try {
-    if (!mpesaController.isDarajaConfigured()) {
-      throw httpError(503, 'M-Pesa donations are not configured. Please try again later.');
-    }
+    requireDarajaCheckout();
     const amount = Number(req.body?.amount);
     const donorName = String(req.body?.donorName || '').trim();
     const donorEmail = String(req.body?.donorEmail || '').trim().toLowerCase();
@@ -731,6 +746,9 @@ exports.approvePurchase = async (req, res) => {
         invitee: {
           name: purchase.adminName,
           email: purchase.adminEmail,
+          workspaceName: purchase.tenantType === 'institution'
+            ? purchase.schoolName
+            : purchase.organizationName,
         },
       };
     });
@@ -779,7 +797,12 @@ exports.resendInvitation = async (req, res) => {
 
     let emailSent = true;
     try {
-      await sendInvitation({ name: admin.name, email: admin.email, token: rawToken });
+      await sendInvitation({
+        name: admin.name,
+        email: admin.email,
+        token: rawToken,
+        workspaceName: purchase.tenantType === 'institution' ? purchase.schoolName : purchase.organizationName,
+      });
     } catch (error) {
       emailSent = false;
       console.error('[PLATFORM_RESEND_INVITATION_EMAIL]', error.message);
@@ -797,9 +820,14 @@ exports.resendInvitation = async (req, res) => {
 
 exports.getFinanceOverview = async (_req, res) => {
   try {
-    const [account, transactions, openWithdrawals, pendingPayments, reviewDonations] = await Promise.all([
+    const page = Math.max(1, Number.parseInt(_req.query?.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(_req.query?.limit, 10) || 50));
+    const donationReviewPage = Math.max(1, Number.parseInt(_req.query?.donationReviewPage, 10) || 1);
+    const donationReviewLimit = 25;
+    const [account, transactions, transactionCount, openWithdrawals, pendingPayments, reviewDonations, donationReviewCount] = await Promise.all([
       PlatformFinanceAccount.findById('primary').lean(),
-      PlatformTransaction.find({}).sort({ occurredAt: -1 }).limit(100).lean(),
+      PlatformTransaction.find({}).sort({ occurredAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      PlatformTransaction.countDocuments(),
       PlatformWithdrawal.find({ status: 'requested' }).sort({ createdAt: 1 }).lean(),
       PlatformPurchase.aggregate([
         { $match: { status: { $in: ['payment_pending', 'payment_review', 'awaiting_payment_verification'] } } },
@@ -814,8 +842,10 @@ exports.getFinanceOverview = async (_req, res) => {
       PlatformDonation.find({ status: 'payment_review' })
         .select('donorName donorEmail phone amount amountReceived mpesaReceiptNumber paymentResultDescription createdAt')
         .sort({ createdAt: -1 })
-        .limit(50)
+        .skip((donationReviewPage - 1) * donationReviewLimit)
+        .limit(donationReviewLimit)
         .lean(),
+      PlatformDonation.countDocuments({ status: 'payment_review' }),
     ]);
     return res.status(200).json({
       currency: account?.currency || 'KES',
@@ -825,6 +855,12 @@ exports.getFinanceOverview = async (_req, res) => {
       reservedBalance: account?.reservedBalance || 0,
       pendingPaymentCount: pendingPayments[0]?.count || 0,
       pendingPaymentAmount: pendingPayments[0]?.amount || 0,
+      transactionPage: page,
+      transactionLimit: limit,
+      transactionCount,
+      donationReviewPage,
+      donationReviewLimit,
+      donationReviewCount,
       donationsRequiringReview: reviewDonations,
       transactions,
       openWithdrawals: openWithdrawals.map((withdrawal) => ({

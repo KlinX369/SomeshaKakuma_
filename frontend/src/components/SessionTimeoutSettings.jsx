@@ -85,7 +85,7 @@ export default function SessionTimeoutSettings() {
         </section>
       )}
       <style>{`
-        .sk-session-settings { position: fixed; z-index: 1100; right: 20px; bottom: 20px; font-family: inherit; }
+        .sk-session-settings { position: fixed; z-index: 1100; right: 20px; bottom: 76px; font-family: inherit; }
         .sk-session-trigger { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid #dfe8e2; border-radius: 50%; color: #145b43; background: #fff; box-shadow: 0 8px 24px #102f201a; cursor: pointer; }
         .sk-session-trigger:hover, .sk-session-trigger:focus-visible { background: #edf5f0; outline: 2px solid #d7a33b; outline-offset: 2px; }
         .sk-session-panel { position: absolute; right: 0; bottom: 54px; width: min(320px, calc(100vw - 32px)); padding: 18px; border: 1px solid #dfe8e2; border-radius: 14px; color: #17231e; background: #fff; box-shadow: 0 18px 48px #102f2026; }
@@ -99,7 +99,7 @@ export default function SessionTimeoutSettings() {
         .sk-session-panel select { width: 100%; padding: 10px; border: 1px solid #dfe8e2; border-radius: 8px; color: #17231e; background: #fff; font: inherit; }
         .sk-session-note { margin-top: 10px; }
         .sk-session-error { margin: 8px 0 0; color: #a22d2d; font-size: 12px; }
-        @media (max-width: 520px) { .sk-session-settings { right: 14px; bottom: 14px; } }
+        @media (max-width: 520px) { .sk-session-settings { right: 12px; bottom: 68px; } }
       `}</style>
     </div>
   );

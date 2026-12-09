@@ -17,7 +17,6 @@ router.use(protect);
 
 router.get('/welcome', c.welcome);
 router.post('/chat', c.chat);
-router.post('/course-chat', authorize('student'), courseChatLimiter, c.courseChat);
 router.post('/materials/:materialId/chat', authorize('student'), courseChatLimiter, c.materialChat);
 
 module.exports = router;

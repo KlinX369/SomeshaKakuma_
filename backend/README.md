@@ -63,6 +63,8 @@ The reminder scheduler checks every five minutes and emails active System Admins
 
 Daraja STK checkout is limited to 150,000 KES per request. For more expensive plans, record the external payment and verify it against the bank/provider statement before approval or renewal. The public pricing page displays configured prices; users choose the billing period during checkout.
 
+Public license checkout has a separate System Admin sales switch: set all six plan prices, enable **Public checkout active** under **Plans & Payments**, and save. If the purchase page says checkout is paused, the switch is off in the database; restarting the frontend will not enable it. The selected plan must also have a valid amount. `MPESA_ENV` defaults to `sandbox` when omitted, so STK requests in that mode are provider tests and do not charge real customers. To collect live payments, Safaricom must enable the production Daraja app and the backend must be configured with its production credentials and `MPESA_ENV=production`; then test the callback and settlement with the provider before opening public sales.
+
 Subscription checkout uses the existing Daraja app configuration, stored only in the backend environment:
 
 ```env
@@ -88,6 +90,8 @@ Approval creates the institution/organization administrator as inactive and emai
 
 The finance page can also record donations made outside the online Donate page after an administrator reconciles the receipt or cash record; references must be unique to prevent double-crediting. It reserves funds when a withdrawal is requested but does not send money to M-Pesa or a bank. Execute the payout through the provider, then record its external reference as paid; rejecting a request releases the reservation. Subscription payments, online and reconciled donations, and withdrawals are written to the platform ledger. These multi-record financial and provisioning operations require MongoDB transactions, so use a replica-set deployment such as MongoDB Atlas.
 
+The System Admin finance ledger and purchase-request list are paginated so older records remain accessible; finance rows show each recorded M-Pesa receipt or external payment reference. Donation callbacks that do not match the requested payment are kept in a paginated reconciliation queue and are not credited until reviewed against the provider statement. After a verified purchase is approved, the administrator receives a one-time password-setup invitation naming the institution or organization. If delivery fails, correct the backend email configuration and use **Resend invite**; the system does not email passwords.
+
 Authenticated public uploads are restricted to recognized image, document, text, and video formats; file extensions and MIME types must agree, and binary formats are signature-checked before public storage. HTML, SVG, and script-capable web files are not accepted or served from `/uploads`.
 
 ## Independent online courses
@@ -95,6 +99,10 @@ Authenticated public uploads are restricted to recognized image, document, text,
 Public registration creates an email-verified `individual` learner account without a school assignment. Individuals can enroll in published platform courses for free, then access private PDF/video lesson files, complete lesson progress, submit text assignments, and view their percentage completion. Platform courses and certificate designs are managed from **System Admin → Online Courses**. A course can be published after it has at least one published lesson; each course must have its certificate fee configured in KES.
 
 System Admins can set required/optional assignments, each assignment's maximum score, and the score required to pass. Required assignments count toward certificate eligibility only after they have been graded at or above that course-specific pass mark. Certificate checkout is available only after every published lesson is complete and every required assignment is passed. The M-Pesa callback validates its one-time token, receipt, phone, and amount before the certificate is issued and the platform revenue ledger is credited. Certificate codes are eight characters and their QR links open a public authenticity check. The certificate snapshots the learner, course, fee, template, and issue date; template changes affect certificates issued later, not prior certificates.
+
+Course lessons and tasks can be organized by chapter order and subtopic. Learners can filter chapter materials by PDF, image, video, or task; later chapters unlock after all lessons and required passing tasks in the preceding chapter are complete. Assignment submissions are chunked and graded against the System Admin's marking criteria using the configured chat model. If the AI provider is unavailable, the response is invalid, or the task has no usable criteria, the submission is preserved in the System Admin review queue instead of receiving an invented grade. Configure `AI_API_KEY` (or `OPENAI_API_KEY` / `OPENROUTER_API_KEY`) and `AI_CHAT_MODEL` (or `AI_MODEL`) in the backend environment for automatic grading and the individual course assistant.
+
+Learners earn course XP for completing lessons and receiving assignment grades. A streak day requires both a course visit and a completed lesson on the same Nairobi calendar day. Course standings refresh every 20 seconds and show each learner's position, weekly XP, streak, and the previous week's course champion. The course assistant is available to individual learners, answers from published notes and PDF text in unlocked chapters, and does not receive locked lesson content.
 
 Document verification now accepts eight-character codes. Existing issued documents were stored with hashes only, so their old code text cannot be recovered from MongoDB. To rotate all existing school-document codes, first take a database backup, pause document issuance, and run from `backend`:
 
@@ -118,3 +126,9 @@ FRONTEND_URL=<public frontend URL>
 Report-card emails include a colored PDF attachment rendered from the school's active report-card template. Each issuance gets a verification reference in the form `SK-<school-tag>-<random-token>`: the school tag is derived with HMAC from the signing secret and school ID, and the token contains 128 random bits. The PDF includes this reference and a QR code that opens the read-only verification page. Existing `SK-<random-token>` references remain verifiable.
 
 Email delivery uses the existing SMTP settings (`EMAIL_USER` and `EMAIL_APP_PASSWORD`). The PDF and QR tests use generated sample data and a mocked mail transport; they do not send email or write to MongoDB.
+
+## Platform feedback reports
+
+Every authenticated dashboard has a persistent **Report a problem** action for crashes, failures, access or billing issues, content corrections, suggestions, and other complaints. Reports include the submitting account, current page, and browser user-agent details; do not include passwords, payment PINs, or other secrets in report text. The System Admin reviews and updates report status and internal notes from **Feedback reports**.
+
+The authenticated API accepts `POST /api/platform-feedback` with `category`, `title`, `description`, and `impact` (`low`, `normal`, or `high`). Optional `pageUrl` and `userAgent` fields provide troubleshooting context. Submission is limited to five reports per 15 minutes per source IP. System Admins can list/filter reports with `GET /api/platform-feedback` and update their status/internal note with `PATCH /api/platform-feedback/:reportId`.

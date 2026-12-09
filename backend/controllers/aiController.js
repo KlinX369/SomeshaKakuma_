@@ -1,6 +1,6 @@
 const axios = require('axios');
 const { buildStudentContext } = require('../services/studentContext');
-const { askCourseQuestion, askMaterialQuestion } = require('../services/courseRagService');
+const { askMaterialQuestion } = require('../services/courseRagService');
 
 const SYSTEM_PROMPT_BASE = `You are Somesha AI, the personal academic assistant for a logged-in student of SomeshaKakuma school.
 
@@ -231,29 +231,6 @@ exports.chat = async (req, res) => {
     // ---- Fallback ----
     const msg = apiErr?.message || 'Failed to generate a response. Please try again in a moment.';
     return res.status(500).json({ message: msg });
-  }
-};
-
-exports.courseChat = async (req, res) => {
-  try {
-    const result = await askCourseQuestion(
-      req.user,
-      req.body?.message,
-      req.body?.history
-    );
-    return res.status(200).json(result);
-  } catch (error) {
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        code: error.code || 'COURSE_AI_ERROR',
-        message: error.message,
-      });
-    }
-    console.error('[COURSE AI ERROR]', { code: error.code, status: error.status, message: error.message });
-    return res.status(502).json({
-      code: 'COURSE_AI_UNAVAILABLE',
-      message: 'The course assistant is temporarily unavailable. Please try again later.',
-    });
   }
 };
 

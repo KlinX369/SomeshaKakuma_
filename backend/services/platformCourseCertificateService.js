@@ -59,8 +59,8 @@ async function getCourseProgress(courseId, learnerId, session) {
   }
   const [course, lessons, assignments, enrollment, submissions] = await Promise.all([
     courseQuery.lean(),
-    many(PlatformCourseLesson, { courseId, isPublished: true }).sort({ orderIndex: 1 }).lean(),
-    many(PlatformCourseAssignment, { courseId, isPublished: true }).sort({ orderIndex: 1 }).lean(),
+    many(PlatformCourseLesson, { courseId, isPublished: true }).sort({ chapterOrderIndex: 1, orderIndex: 1 }).lean(),
+    many(PlatformCourseAssignment, { courseId, isPublished: true }).sort({ chapterOrderIndex: 1, orderIndex: 1 }).lean(),
     enrollmentQuery,
     many(PlatformCourseAssignmentSubmission, { courseId, learnerId }).lean(),
   ]);
@@ -77,7 +77,7 @@ async function getCourseProgress(courseId, learnerId, session) {
     return submission?.status === 'graded' && Number(submission.score) >= assignment.passMark;
   });
   const completedLessonCount = lessons.filter((lesson) => (
-    lesson.completionQuestion && completedLessons.has(String(lesson._id))
+    completedLessons.has(String(lesson._id))
   )).length;
   const totalRequirements = lessons.length + requiredAssignments.length;
   const completedRequirements = completedLessonCount + passedAssignments.length;

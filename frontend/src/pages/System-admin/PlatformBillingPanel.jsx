@@ -57,6 +57,10 @@ export default function PlatformBillingPanel({ view }) {
   const [purchases, setPurchases] = useState([]);
   const [licenses, setLicenses] = useState([]);
   const [finance, setFinance] = useState(null);
+  const [purchasePage, setPurchasePage] = useState(1);
+  const [purchaseCount, setPurchaseCount] = useState(0);
+  const [transactionPage, setTransactionPage] = useState(1);
+  const [donationReviewPage, setDonationReviewPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
@@ -71,12 +75,17 @@ export default function PlatformBillingPanel({ view }) {
   const [freezeReasons, setFreezeReasons] = useState({});
   const [licensePayments, setLicensePayments] = useState({});
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (background = false) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       if (view === 'finance') {
-        const response = await secureFetch('/api/system-admin/platform-finance');
+        const query = new URLSearchParams({
+          page: String(transactionPage),
+          limit: '50',
+          donationReviewPage: String(donationReviewPage),
+        });
+        const response = await secureFetch(`/api/system-admin/platform-finance?${query}`);
         const data = await responseJson(response);
         if (!response.ok) throw new Error(data.message || 'Unable to load platform finance.');
         setFinance(data);
@@ -89,7 +98,7 @@ export default function PlatformBillingPanel({ view }) {
       } else {
         const [pricingResponse, purchaseResponse] = await Promise.all([
           secureFetch('/api/system-admin/platform-pricing'),
-          secureFetch('/api/system-admin/platform-purchases'),
+          secureFetch(`/api/system-admin/platform-purchases?page=${purchasePage}&limit=50`),
         ]);
         const [pricingData, purchaseData] = await Promise.all([
           responseJson(pricingResponse),
@@ -99,18 +108,27 @@ export default function PlatformBillingPanel({ view }) {
         if (!purchaseResponse.ok) throw new Error(purchaseData.message || 'Unable to load purchases.');
         setPricing(pricingData);
         setPurchases(Array.isArray(purchaseData.purchases) ? purchaseData.purchases : []);
+        setPurchaseCount(Number(purchaseData.total) || 0);
       }
     } catch (loadError) {
       setError(loadError.message || 'Unable to load platform billing data.');
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
-  }, [view]);
+  }, [view, purchasePage, transactionPage, donationReviewPage]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (!['sales', 'finance'].includes(view)) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load(true);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [load, view]);
 
   const updatePricing = (event) => {
     const { name, value, type, checked } = event.target;
@@ -470,6 +488,18 @@ export default function PlatformBillingPanel({ view }) {
               <div><h3>License prices</h3><p>Set monthly, yearly, and lifetime prices for each tenant type, in KES.</p></div>
               <span className={pricing?.isActive ? 'pb-state pb-state-green' : 'pb-state'}>{pricing?.isActive ? 'Sales active' : 'Sales paused'}</span>
             </div>
+            <div className={`pb-gateway-status ${pricing?.paymentGateway?.ready ? 'ready' : 'blocked'}`} role="status">
+              <strong>
+                M-Pesa gateway: {pricing?.paymentGateway?.ready
+                  ? `${pricing.paymentGateway.environment} ready`
+                  : 'not ready'}
+              </strong>
+              {pricing?.paymentGateway?.ready
+                ? pricing.paymentGateway.environment === 'sandbox'
+                  ? <span>Sandbox only; real customer charges require live Daraja credentials and MPESA_ENV=production.</span>
+                  : <span>Production mode is configured. Safaricom account activation and live callback delivery still need provider verification.</span>
+                : <span>Configure these backend settings and restart the backend: {pricing?.paymentGateway?.missingSettings?.join(', ') || 'Daraja credentials and the public HTTPS callback URL'}.</span>}
+            </div>
             <form className="pb-pricing-form" onSubmit={savePricing}>
               <label>Institution monthly (KES)<input name="institutionMonthlyPrice" type="number" min="1" step="1" required value={pricing?.institutionMonthlyPrice ?? ''} onChange={updatePricing} /></label>
               <label>Institution yearly (KES)<input name="institutionAnnualPrice" type="number" min="1" step="1" required value={pricing?.institutionAnnualPrice ?? ''} onChange={updatePricing} /></label>
@@ -482,12 +512,12 @@ export default function PlatformBillingPanel({ view }) {
                 {saving ? <LoaderCircle size={15} className="pb-spin" /> : <Check size={15} />} Save prices
               </button>
             </form>
-            <p className="pb-note"><ShieldCheck size={14} />Daraja checkout supports up to 150,000 KES per request. Larger plans can be paid by bank transfer and reconciled manually. Approved licenses start when access is provisioned.</p>
+            <p className="pb-note"><ShieldCheck size={14} />To enable online software purchases, configure all six plan prices, tick Public checkout active, and save. Daraja checkout supports up to 150,000 KES per request. Larger plans can be paid by bank transfer and reconciled manually. Approved licenses start when access is provisioned.</p>
           </section>
 
           <section className="pb-panel">
             <div className="pb-panel-heading">
-              <div><h3>Purchase requests</h3><p>{purchases.length} latest records · public checkout and admin-entered payments</p></div>
+              <div><h3>Purchase requests</h3><p>{purchaseCount} records · public checkout and admin-entered payments · refreshes every 15 seconds</p></div>
               <button type="button" className="pb-button pb-button-muted" onClick={() => setManualOpen((open) => !open)}>
                 <Banknote size={15} /> {manualOpen ? 'Close manual entry' : 'Record external payment'}
               </button>
@@ -530,7 +560,7 @@ export default function PlatformBillingPanel({ view }) {
                           <small>{purchase.source === 'public' ? 'Public request' : 'Admin entry'} · {purchase.schoolCode || purchase.phone}</small>
                         </td>
                         <td><strong>{moneyText(purchase.amount, purchase.currency)}</strong></td>
-                        <td><span>{purchase.paymentMethod === 'mpesa' ? 'M-Pesa' : 'External'}</span><small>{purchase.paymentReference || purchase.paymentStatus}</small></td>
+                        <td><span>{purchase.paymentMethod === 'mpesa' ? 'M-Pesa' : 'External'}</span><small>{purchase.paymentReference || purchase.paymentStatus}</small>{purchase.amountReceived != null && <small>Received {moneyText(purchase.amountReceived, purchase.currency)}</small>}</td>
                         <td><span className={`pb-state ${purchase.status === 'approved' ? 'pb-state-green' : purchase.status === 'pending_approval' ? 'pb-state-blue' : ''}`}>{purchase.status.replaceAll('_', ' ')}</span></td>
                         <td>{dateText(purchase.paidAt || purchase.createdAt)}</td>
                         <td className="pb-actions">
@@ -554,6 +584,13 @@ export default function PlatformBillingPanel({ view }) {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {purchaseCount > 50 && (
+              <div className="pb-pagination">
+                <span>Page {purchasePage} of {Math.ceil(purchaseCount / 50)}</span>
+                <button type="button" className="pb-button pb-button-muted" disabled={purchasePage <= 1 || loading} onClick={() => setPurchasePage((page) => page - 1)}>Previous</button>
+                <button type="button" className="pb-button pb-button-muted" disabled={purchasePage >= Math.ceil(purchaseCount / 50) || loading} onClick={() => setPurchasePage((page) => page + 1)}>Next</button>
               </div>
             )}
           </section>
@@ -620,9 +657,9 @@ export default function PlatformBillingPanel({ view }) {
             <FinanceStat title="Available" amount={finance.availableBalance} currency={finance.currency} icon={<Wallet size={17} />} tone="green" />
             <FinanceStat title="Reserved" amount={finance.reservedBalance} currency={finance.currency} icon={<CreditCard size={17} />} tone="amber" />
           </section>
-          {finance.donationsRequiringReview?.length > 0 && (
+          {finance.donationReviewCount > 0 && (
             <section className="pb-panel">
-              <div className="pb-panel-heading"><div><h3>Donations requiring review</h3><p>Match each callback with the provider statement before recording it.</p></div></div>
+              <div className="pb-panel-heading"><div><h3>Donations requiring review</h3><p>{finance.donationReviewCount} records · match each callback with the provider statement before recording it.</p></div></div>
               <div className="pb-table-wrap">
                 <table className="pb-table">
                   <thead><tr><th>Donor</th><th>Amount</th><th>Receipt</th><th>Received</th><th>Action</th></tr></thead>
@@ -638,6 +675,11 @@ export default function PlatformBillingPanel({ view }) {
                     ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="pb-pagination">
+                <span>Page {finance.donationReviewPage} of {Math.ceil(finance.donationReviewCount / finance.donationReviewLimit)}</span>
+                <button type="button" className="pb-button pb-button-muted" disabled={finance.donationReviewPage <= 1 || loading} onClick={() => setDonationReviewPage((page) => page - 1)}>Previous</button>
+                <button type="button" className="pb-button pb-button-muted" disabled={finance.donationReviewPage >= Math.ceil(finance.donationReviewCount / finance.donationReviewLimit) || loading} onClick={() => setDonationReviewPage((page) => page + 1)}>Next</button>
               </div>
             </section>
           )}
@@ -697,11 +739,11 @@ export default function PlatformBillingPanel({ view }) {
           </section>
 
           <section className="pb-panel">
-            <div className="pb-panel-heading"><div><h3>Platform transactions</h3><p>Latest 100 verified license payments and recorded payouts.</p></div></div>
+            <div className="pb-panel-heading"><div><h3>Platform transactions</h3><p>{finance.transactionCount} recorded payments and payouts · includes purchase, donation, and course receipts.</p></div></div>
             {!finance.transactions?.length ? <div className="pb-empty">No completed platform transactions.</div> : (
               <div className="pb-table-wrap">
                 <table className="pb-table">
-                  <thead><tr><th>Transaction</th><th>Counterparty</th><th>Reference</th><th>Amount</th><th>Date</th></tr></thead>
+                  <thead><tr><th>Transaction</th><th>Counterparty</th><th>Receipt / reference</th><th>Amount</th><th>Date</th></tr></thead>
                   <tbody>
                     {finance.transactions.map((transaction) => (
                       <tr key={transaction.idempotencyKey}>
@@ -714,6 +756,13 @@ export default function PlatformBillingPanel({ view }) {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {finance.transactionCount > finance.transactionLimit && (
+              <div className="pb-pagination">
+                <span>Page {finance.transactionPage} of {Math.ceil(finance.transactionCount / finance.transactionLimit)}</span>
+                <button type="button" className="pb-button pb-button-muted" disabled={finance.transactionPage <= 1 || loading} onClick={() => setTransactionPage((page) => page - 1)}>Previous</button>
+                <button type="button" className="pb-button pb-button-muted" disabled={finance.transactionPage >= Math.ceil(finance.transactionCount / finance.transactionLimit) || loading} onClick={() => setTransactionPage((page) => page + 1)}>Next</button>
               </div>
             )}
           </section>
@@ -749,10 +798,12 @@ const styles = `
   .pb-pricing-form input:not([type=checkbox]),.pb-manual-form input,.pb-manual-form select,.pb-withdrawal-form input,.pb-withdrawal-form select,.pb-withdrawal input{height:39px;width:100%;padding:0 10px;border:1px solid #dbe2ea;border-radius:9px;background:#fff;color:#0f172a;font:inherit;font-weight:500}
   .pb-toggle{display:flex!important;align-items:center;gap:8px;white-space:nowrap}.pb-toggle input{width:16px;height:16px;accent-color:#14734f}
   .pb-note{display:flex;align-items:flex-start;gap:8px;margin:14px 0 0;color:#758294;font-size:.72rem;line-height:1.55}.pb-note svg{flex:0 0 auto;color:#16845b}
+  .pb-gateway-status{display:grid;gap:4px;padding:11px 13px;margin:0 0 14px;border:1px solid;border-radius:10px;font-size:.75rem;line-height:1.5}.pb-gateway-status span{font-size:.72rem}.pb-gateway-status.ready{background:#edf8ef;border-color:#cfe8d3;color:#21643a}.pb-gateway-status.blocked{background:#fff7f4;border-color:#f4c7bd;color:#9a3412}
   .pb-state{display:inline-flex;align-items:center;padding:5px 9px;border-radius:999px;background:#f1f5f9;color:#526174;font-size:.66rem;font-weight:800;text-transform:capitalize;white-space:nowrap}
   .pb-state-green{background:#e8f5ed;color:#14734f}.pb-state-blue{background:#eaf2ff;color:#2259a5}
   .pb-alert,.pb-notice{display:flex;align-items:flex-start;gap:8px;padding:11px 13px;border-radius:10px;font-size:.8rem}.pb-alert{background:#fff7f4;border:1px solid #f4c7bd;color:#9a3412}.pb-notice{background:#edf8ef;border:1px solid #cfe8d3;color:#21643a}
   .pb-loading,.pb-empty{display:flex;align-items:center;justify-content:center;gap:9px;padding:28px;color:#748195;font-size:.82rem}
+  .pb-pagination{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-top:14px;color:#64748b;font-size:.74rem}.pb-pagination>span{margin-right:auto}
   .pb-manual-form{margin:0 0 18px;padding:16px;border:1px solid #e1e9e2;border-radius:13px;background:#f8fbf8}.pb-manual-form h4{margin:0;font-size:.9rem}.pb-manual-form>p{margin:4px 0 14px;color:#718077;font-size:.76rem}
   .pb-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin-bottom:14px}
   .pb-table-wrap{overflow:auto}.pb-table{width:100%;border-collapse:collapse;min-width:760px}.pb-table th{padding:10px;text-align:left;background:#f8fafc;color:#778397;font-size:.64rem;letter-spacing:.07em;text-transform:uppercase}

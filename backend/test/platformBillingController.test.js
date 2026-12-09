@@ -7,11 +7,162 @@ const PlatformWithdrawal = require('../models/PlatformWithdrawal');
 const controller = require('../controllers/platformBillingController');
 const PlatformDonation = require('../models/PlatformDonation');
 const mpesaController = require('../controllers/mpesaController');
+const PlatformPricing = require('../models/PlatformPricing');
 
 const response = () => ({
   statusCode: 200,
   status(code) { this.statusCode = code; return this; },
   json(body) { this.body = body; return this; },
+});
+
+test('public pricing reports all blockers without requiring unrelated plan prices to enable checkout', async (t) => {
+  const originals = {
+    pricingFindOne: PlatformPricing.findOne,
+    readiness: mpesaController.getDarajaReadiness,
+  };
+  PlatformPricing.findOne = () => ({
+    select() { return this; },
+    lean: async () => ({
+      currency: 'KES',
+      institutionMonthlyPrice: 1200,
+      isActive: true,
+    }),
+  });
+  mpesaController.getDarajaReadiness = () => ({
+    ready: true,
+    environment: 'sandbox',
+    missingSettings: [],
+  });
+  t.after(() => {
+    PlatformPricing.findOne = originals.pricingFindOne;
+    mpesaController.getDarajaReadiness = originals.readiness;
+  });
+
+  const res = response();
+  await controller.getPublicPricing({}, res);
+
+  assert.equal(res.body.checkoutAvailable, true);
+  assert.equal(res.body.donationCheckoutAvailable, true);
+  assert.equal(res.body.pricesConfigured, false);
+  assert.equal(res.body.paymentEnvironment, 'sandbox');
+  assert.deepEqual(res.body.checkoutBlockers, []);
+});
+
+test('public purchase cannot initiate an STK prompt while sales are paused', async (t) => {
+  const originals = {
+    pricingFindOne: PlatformPricing.findOne,
+    readiness: mpesaController.getDarajaReadiness,
+    isDarajaConfigured: mpesaController.isDarajaConfigured,
+    initiateSubscriptionStkPush: mpesaController.initiateSubscriptionStkPush,
+  };
+  let pushStarted = false;
+  PlatformPricing.findOne = () => ({
+    lean: async () => ({ isActive: false, institutionMonthlyPrice: 1200 }),
+  });
+  mpesaController.getDarajaReadiness = () => ({ ready: true, environment: 'sandbox', missingSettings: [] });
+  mpesaController.isDarajaConfigured = () => true;
+  mpesaController.initiateSubscriptionStkPush = async () => {
+    pushStarted = true;
+  };
+  t.after(() => {
+    PlatformPricing.findOne = originals.pricingFindOne;
+    mpesaController.getDarajaReadiness = originals.readiness;
+    mpesaController.isDarajaConfigured = originals.isDarajaConfigured;
+    mpesaController.initiateSubscriptionStkPush = originals.initiateSubscriptionStkPush;
+  });
+
+  const res = response();
+  await controller.createPublicPurchase({
+    body: {
+      tenantType: 'institution',
+      billingPeriod: 'monthly',
+      schoolName: 'Test Institution',
+      schoolCode: 'TEST01',
+      adminName: 'Admin User',
+      adminEmail: 'admin@example.org',
+      phone: '254712345678',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /paused/i);
+  assert.equal(pushStarted, false);
+});
+
+test('active public software purchase creates a pending record and starts the requested STK prompt', async (t) => {
+  const School = require('../models/School');
+  const Staff = require('../models/Schema');
+  const originals = {
+    pricingFindOne: PlatformPricing.findOne,
+    readiness: mpesaController.getDarajaReadiness,
+    staffFindOne: Staff.findOne,
+    schoolFindOne: School.findOne,
+    purchaseFindOne: require('../models/PlatformPurchase').findOne,
+    purchaseCreate: require('../models/PlatformPurchase').create,
+    isDarajaConfigured: mpesaController.isDarajaConfigured,
+    initiateSubscriptionStkPush: mpesaController.initiateSubscriptionStkPush,
+  };
+  let createdPurchase;
+  let pushRequest;
+  let purchaseSaved = false;
+  PlatformPricing.findOne = () => ({
+    lean: async () => ({ isActive: true, institutionMonthlyPrice: 1200 }),
+  });
+  Staff.findOne = () => ({ select: async () => null });
+  School.findOne = () => ({ select: async () => null });
+  require('../models/PlatformPurchase').findOne = () => ({ select: async () => null });
+  require('../models/PlatformPurchase').create = async ([fields]) => {
+    createdPurchase = {
+      _id: 'purchase1234567890',
+      ...fields,
+      async save() { purchaseSaved = true; },
+    };
+    return [createdPurchase];
+  };
+  mpesaController.getDarajaReadiness = () => ({ ready: true, environment: 'sandbox', missingSettings: [] });
+  mpesaController.isDarajaConfigured = () => true;
+  mpesaController.initiateSubscriptionStkPush = async (data) => {
+    pushRequest = data;
+    return {
+      checkoutRequestId: 'ws_CO_123',
+      merchantRequestId: 'merchant_123',
+      message: 'STK prompt sent.',
+    };
+  };
+  t.after(() => {
+    PlatformPricing.findOne = originals.pricingFindOne;
+    mpesaController.getDarajaReadiness = originals.readiness;
+    Staff.findOne = originals.staffFindOne;
+    School.findOne = originals.schoolFindOne;
+    require('../models/PlatformPurchase').findOne = originals.purchaseFindOne;
+    require('../models/PlatformPurchase').create = originals.purchaseCreate;
+    mpesaController.isDarajaConfigured = originals.isDarajaConfigured;
+    mpesaController.initiateSubscriptionStkPush = originals.initiateSubscriptionStkPush;
+  });
+
+  const res = response();
+  await controller.createPublicPurchase({
+    body: {
+      tenantType: 'institution',
+      billingPeriod: 'monthly',
+      schoolName: 'Test Institution',
+      schoolCode: 'TEST01',
+      adminName: 'Admin User',
+      adminEmail: 'admin@example.org',
+      phone: '254712345678',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(createdPurchase.amount, 1200);
+  assert.equal(createdPurchase.status, 'payment_pending');
+  assert.equal(pushRequest.amount, 1200);
+  assert.equal(pushRequest.phone, '254712345678');
+  assert.equal(pushRequest.purchaseId, createdPurchase._id);
+  assert.match(pushRequest.callbackToken, /^[a-f0-9]{64}$/);
+  assert.equal(createdPurchase.checkoutRequestId, 'ws_CO_123');
+  assert.equal(purchaseSaved, true);
+  assert.equal(res.body.purchaseId, createdPurchase._id);
 });
 
 test('platform prices reject fractional or over-limit amounts before writing', async (t) => {
@@ -38,6 +189,7 @@ test('platform prices reject fractional or over-limit amounts before writing', a
 test('public donation checkout stores only token hashes and starts an M-Pesa prompt', async (t) => {
   const originals = {
     donationCreate: PlatformDonation.create,
+    readiness: mpesaController.getDarajaReadiness,
     isDarajaConfigured: mpesaController.isDarajaConfigured,
     initiateDonationStkPush: mpesaController.initiateDonationStkPush,
   };
@@ -51,6 +203,7 @@ test('public donation checkout stores only token hashes and starts an M-Pesa pro
     };
     return [createdDonation];
   };
+  mpesaController.getDarajaReadiness = () => ({ ready: true, environment: 'sandbox', missingSettings: [] });
   mpesaController.isDarajaConfigured = () => true;
   mpesaController.initiateDonationStkPush = async (data) => {
     pushRequest = data;
@@ -62,6 +215,7 @@ test('public donation checkout stores only token hashes and starts an M-Pesa pro
   };
   t.after(() => {
     PlatformDonation.create = originals.donationCreate;
+    mpesaController.getDarajaReadiness = originals.readiness;
     mpesaController.isDarajaConfigured = originals.isDarajaConfigured;
     mpesaController.initiateDonationStkPush = originals.initiateDonationStkPush;
   });
@@ -118,6 +272,65 @@ test('public donation status returns the confirmed M-Pesa receipt to the token h
   assert.equal(res.body.status, 'confirmed');
   assert.equal(res.body.receipt, 'DON1234567');
   assert.equal(res.body.amountReceived, 1500);
+});
+
+test('platform finance returns the requested transaction and donation-review pages with total counts', async (t) => {
+  const originals = {
+    accountFindById: PlatformFinanceAccount.findById,
+    transactionFind: PlatformTransaction.find,
+    transactionCount: PlatformTransaction.countDocuments,
+    withdrawalFind: PlatformWithdrawal.find,
+    purchaseAggregate: require('../models/PlatformPurchase').aggregate,
+    donationFind: PlatformDonation.find,
+    donationCount: PlatformDonation.countDocuments,
+  };
+  let transactionSkip;
+  let transactionLimit;
+  let donationSkip;
+  let donationLimit;
+  PlatformFinanceAccount.findById = () => ({ lean: async () => ({ currency: 'KES', totalReceived: 5000 }) });
+  PlatformTransaction.find = () => ({
+    sort() { return this; },
+    skip(value) { transactionSkip = value; return this; },
+    limit(value) { transactionLimit = value; return this; },
+    lean: async () => [{ idempotencyKey: 'purchase:1', reference: 'MPESA123', amount: 5000 }],
+  });
+  PlatformTransaction.countDocuments = async () => 101;
+  PlatformWithdrawal.find = () => ({ sort() { return this; }, lean: async () => [] });
+  require('../models/PlatformPurchase').aggregate = async () => [];
+  PlatformDonation.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    skip(value) { donationSkip = value; return this; },
+    limit(value) { donationLimit = value; return this; },
+    lean: async () => [{ mpesaReceiptNumber: 'DONATION123' }],
+  });
+  PlatformDonation.countDocuments = async () => 30;
+  t.after(() => {
+    PlatformFinanceAccount.findById = originals.accountFindById;
+    PlatformTransaction.find = originals.transactionFind;
+    PlatformTransaction.countDocuments = originals.transactionCount;
+    PlatformWithdrawal.find = originals.withdrawalFind;
+    require('../models/PlatformPurchase').aggregate = originals.purchaseAggregate;
+    PlatformDonation.find = originals.donationFind;
+    PlatformDonation.countDocuments = originals.donationCount;
+  });
+
+  const res = response();
+  await controller.getFinanceOverview({
+    query: { page: '3', limit: '10', donationReviewPage: '2' },
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(transactionSkip, 20);
+  assert.equal(transactionLimit, 10);
+  assert.equal(donationSkip, 25);
+  assert.equal(donationLimit, 25);
+  assert.equal(res.body.transactionCount, 101);
+  assert.equal(res.body.transactionPage, 3);
+  assert.equal(res.body.donationReviewCount, 30);
+  assert.equal(res.body.transactions[0].reference, 'MPESA123');
+  assert.equal(res.body.donationsRequiringReview[0].mpesaReceiptNumber, 'DONATION123');
 });
 
 test('license periods calculate monthly, yearly, and lifetime expirations correctly', () => {

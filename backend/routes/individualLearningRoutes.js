@@ -29,15 +29,34 @@ const lessonCompletionLimiter = rateLimit({
   skip: skipLimitsInTests,
   message: { message: 'Too many lesson completion attempts. Try again in 15 minutes.' },
 });
+const assignmentSubmissionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skip: skipLimitsInTests,
+  message: { message: 'Too many task submissions. Try again in 15 minutes.' },
+});
+const courseAssistantLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skip: skipLimitsInTests,
+  message: { message: 'Course assistant rate limit reached. Please wait a minute.' },
+});
 
 router.get('/certificates/verify/:code', verificationLimiter, controller.verifyCertificate);
 router.use(protect, authorize('individual'));
 router.get('/courses', controller.listCourses);
 router.post('/courses/:courseId/enroll', controller.enroll);
+router.post('/courses/:courseId/activity/visit', controller.recordCourseVisit);
+router.get('/courses/:courseId/leaderboard', controller.getCourseLeaderboard);
+router.post('/courses/:courseId/assistant', courseAssistantLimiter, controller.askCourseAssistant);
 router.get('/courses/:courseId', controller.getCourse);
 router.post('/courses/:courseId/lessons/:lessonId/complete', lessonCompletionLimiter, controller.completeLesson);
 router.get('/courses/:courseId/lessons/:lessonId/file', controller.downloadLesson);
-router.post('/courses/:courseId/assignments/:assignmentId/submit', controller.submitAssignment);
+router.post('/courses/:courseId/assignments/:assignmentId/submit', assignmentSubmissionLimiter, controller.submitAssignment);
 router.post('/courses/:courseId/certificate-payment', paymentLimiter, controller.startCertificatePayment);
 router.get('/certificate-payments/:paymentId/status', controller.getCertificatePaymentStatus);
 router.get('/certificates', controller.listCertificates);

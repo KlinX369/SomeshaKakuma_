@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock3,
   CreditCard,
+  Flag,
   GraduationCap,
   KeyRound,
   LayoutDashboard,
@@ -30,6 +31,7 @@ import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import PlatformBillingPanel from './PlatformBillingPanel';
 import PlatformCoursesPanel from './PlatformCoursesPanel';
+import PlatformFeedbackPanel from './PlatformFeedbackPanel';
 
 // Roles that the System Admin is allowed to assign
 const TENANT_ADMIN_ROLES = [
@@ -376,6 +378,9 @@ export default function SystemAdminDashboard() {
             <button className={tab === 'courses' ? 'nav active' : 'nav'} onClick={() => handleNav('courses')}>
               <GraduationCap size={17} /> Online Courses
             </button>
+            <button className={tab === 'feedback' ? 'nav active' : 'nav'} onClick={() => handleNav('feedback')}>
+              <Flag size={17} /> Feedback reports
+            </button>
             <button className={tab === 'licenses' ? 'nav active' : 'nav'} onClick={() => handleNav('licenses')}>
               <ShieldCheck size={17} /> Tenant Licenses
             </button>
@@ -423,6 +428,8 @@ export default function SystemAdminDashboard() {
                   ? 'Plans & Payments'
                   : tab === 'courses'
                   ? 'Online Courses'
+                  : tab === 'feedback'
+                  ? 'Feedback reports'
                   : tab === 'licenses'
                   ? 'Tenant Licenses'
                   : tab === 'finance'
@@ -436,6 +443,8 @@ export default function SystemAdminDashboard() {
                   ? 'Configure annual prices, reconcile payments, and approve administrator access.'
                   : tab === 'courses'
                   ? 'Publish independent learner courses, set certificate fees, grade assignments, and design certificates.'
+                  : tab === 'feedback'
+                  ? 'Review and follow up on problems, crashes, suggestions, and complaints from every dashboard.'
                   : tab === 'finance'
                   ? 'Review platform revenue, reserves, and recorded payouts.'
                   : 'Monitor identity, access, sessions and platform activity.'}
@@ -690,6 +699,7 @@ export default function SystemAdminDashboard() {
 
         {tab === 'billing' && <PlatformBillingPanel view="sales" />}
         {tab === 'courses' && <PlatformCoursesPanel />}
+        {tab === 'feedback' && <PlatformFeedbackPanel />}
         {tab === 'licenses' && <PlatformBillingPanel view="licenses" />}
         {tab === 'finance' && <PlatformBillingPanel view="finance" />}
 

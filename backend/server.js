@@ -49,6 +49,7 @@ const aiRoutes = require('./routes/aiRoutes');   // NEW (AI assistant)
 const communicationsRoutes = require('./routes/communicationsRoutes');
 const documentVerificationRoutes = require('./routes/documentVerificationRoutes');
 const individualLearningRoutes = require('./routes/individualLearningRoutes');
+const platformFeedbackRoutes = require('./routes/platformFeedbackRoutes');
 const ChatConversation = require('./models/ChatConversation');
 const { assertConversationAccess } = require('./services/classSubjectAccess');
 const { startPlatformLicenseReminderScheduler } = require('./services/platformLicenseReminderService');
@@ -239,6 +240,7 @@ app.use('/api/ai', aiRoutes);                    // NEW (AI assistant)
 app.use('/api/communications', communicationsRoutes);
 app.use('/api/document-verification', documentVerificationRoutes);
 app.use('/api/individual-learning', individualLearningRoutes);
+app.use('/api/platform-feedback', platformFeedbackRoutes);
 
 /* =========================================================
    GOOGLE OAUTH

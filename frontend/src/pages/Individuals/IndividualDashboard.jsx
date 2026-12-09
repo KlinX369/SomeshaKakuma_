@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, GraduationCap, LogOut, Menu, PlayCircle, Award, X } from 'lucide-react';
+import { BookOpen, CheckCircle2, GraduationCap, LogOut, Menu, PlayCircle, Award, X, Search, ArrowLeft, ArrowRight, FileText, Image, Video, ClipboardCheck, Trophy, Bot, LockKeyhole } from 'lucide-react';
 import QRCode from 'qrcode';
 import { secureFetch } from '../../auth/authApi';
+import IndividualCourseAssistant from './IndividualCourseAssistant';
+import IndividualCourseLeaderboard from './IndividualCourseLeaderboard';
 
 async function requestJson(path, options) {
   const response = await secureFetch(path, options);
@@ -57,8 +59,16 @@ export default function IndividualDashboard() {
   });
   const [section, setSection] = useState('catalog');
   const [courses, setCourses] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [courseSearch, setCourseSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [courseSort, setCourseSort] = useState('recommended');
   const [certificates, setCertificates] = useState([]);
   const [course, setCourse] = useState(null);
+  const [activeCourseTab, setActiveCourseTab] = useState('learn');
+  const [activeUnitId, setActiveUnitId] = useState('');
+  const [contentFilter, setContentFilter] = useState('all');
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState('');
   const [activeLessonId, setActiveLessonId] = useState('');
   const [lessonAnswer, setLessonAnswer] = useState('');
   const [fileAsset, setFileAsset] = useState({ lessonId: '', url: '' });
@@ -70,12 +80,17 @@ export default function IndividualDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const loadCatalog = useCallback(async () => {
-    const [catalog, issued] = await Promise.all([
-      requestJson('/api/individual-learning/courses'),
-      requestJson('/api/individual-learning/certificates'),
-    ]);
-    setCourses(catalog.courses || []);
-    setCertificates(issued.certificates || []);
+    setCatalogLoading(true);
+    try {
+      const [catalog, issued] = await Promise.all([
+        requestJson('/api/individual-learning/courses'),
+        requestJson('/api/individual-learning/certificates'),
+      ]);
+      setCourses(catalog.courses || []);
+      setCertificates(issued.certificates || []);
+    } finally {
+      setCatalogLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -89,17 +104,34 @@ export default function IndividualDashboard() {
     try {
       const data = await requestJson(`/api/individual-learning/courses/${encodeURIComponent(courseId)}`);
       setCourse(data);
-      setActiveLessonId(data.lessons?.[0]?.id || '');
+      const firstAvailableLesson = data.lessons?.find((lesson) => !lesson.unitLocked);
+      setActiveLessonId(firstAvailableLesson?.id || '');
+      setActiveUnitId(data.units?.[0]?.id || '');
+      setActiveCourseTab('learn');
+      setContentFilter('all');
+      setSelectedAssignmentId(data.assignments?.[0]?.id || '');
       setLessonAnswer('');
       setPayment(data.pendingPayment || null);
       setSection('course');
+      void requestJson(`/api/individual-learning/courses/${encodeURIComponent(courseId)}/activity/visit`, { method: 'POST' })
+        .catch((activityError) => setError(activityError.message));
     } catch (courseError) {
       setError(courseError.message);
     }
   };
 
   const refreshCourse = async () => {
-    if (course?.course?.id) await openCourse(course.course.id);
+    if (course?.course?.id) {
+      const currentCourse = await requestJson(`/api/individual-learning/courses/${encodeURIComponent(course.course.id)}`);
+      setCourse(currentCourse);
+      setPayment(currentCourse.pendingPayment || null);
+      if (!currentCourse.lessons?.some((lesson) => lesson.id === activeLessonId)) {
+        setActiveLessonId(currentCourse.lessons?.find((lesson) => !lesson.unitLocked)?.id || '');
+      }
+      if (!currentCourse.units?.some((unit) => unit.id === activeUnitId)) {
+        setActiveUnitId(currentCourse.units?.[0]?.id || '');
+      }
+    }
     await loadCatalog();
   };
 
@@ -107,6 +139,54 @@ export default function IndividualDashboard() {
     () => course?.lessons?.find((lesson) => lesson.id === activeLessonId) || null,
     [course, activeLessonId]
   );
+  const activeUnit = useMemo(
+    () => course?.units?.find((unit) => unit.id === activeUnitId) || course?.units?.[0] || null,
+    [course, activeUnitId]
+  );
+  const unitLessons = useMemo(
+    () => course?.lessons?.filter((lesson) => lesson.chapterKey === activeUnit?.id) || [],
+    [course, activeUnit]
+  );
+  const unitAssignments = useMemo(
+    () => course?.assignments?.filter((assignment) => assignment.chapterKey === activeUnit?.id) || [],
+    [course, activeUnit]
+  );
+  const visibleUnitItems = useMemo(() => {
+    if (contentFilter === 'tasks') return unitAssignments;
+    return unitLessons.filter((lesson) => contentFilter === 'all' || lesson.kind === contentFilter);
+  }, [unitLessons, unitAssignments, contentFilter]);
+  const subtopicGroups = useMemo(() => {
+    const groups = new Map();
+    visibleUnitItems.forEach((item) => {
+      const title = item.subtopicTitle || (contentFilter === 'tasks' ? 'Course tasks' : 'Core lesson materials');
+      if (!groups.has(title)) groups.set(title, []);
+      groups.get(title).push(item);
+    });
+    return [...groups.entries()];
+  }, [visibleUnitItems, contentFilter]);
+  const selectedAssignment = course?.assignments?.find((assignment) => assignment.id === selectedAssignmentId) || null;
+  const availableLessons = course?.lessons?.filter((lesson) => (
+    !lesson.unitLocked && (contentFilter === 'all' || lesson.kind === contentFilter)
+  )) || [];
+  const visibleCourses = useMemo(() => {
+    const query = courseSearch.trim().toLowerCase();
+    const filtered = courses.filter((item) => {
+      const enrolled = Boolean(item.enrollmentId);
+      if (section === 'my-courses' && !enrolled) return false;
+      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      return !query || [item.title, item.description, item.category, item.level]
+        .some((value) => String(value || '').toLowerCase().includes(query));
+    });
+    if (courseSort === 'name') return filtered.slice().sort((a, b) => a.title.localeCompare(b.title));
+    if (courseSort === 'progress') return filtered.slice().sort((a, b) => Number(b.progressPercent) - Number(a.progressPercent));
+    return filtered;
+  }, [courses, section, categoryFilter, courseSearch, courseSort]);
+  const courseCategories = useMemo(
+    () => [...new Set(courses.map((item) => item.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [courses]
+  );
+  const enrolledCourses = courses.filter((item) => item.enrollmentId);
+  const completedCourses = enrolledCourses.filter((item) => item.progressPercent === 100).length;
   const fileUrl = fileAsset.lessonId === selectedLesson?.id ? fileAsset.url : '';
 
   useEffect(() => {
@@ -185,7 +265,7 @@ export default function IndividualDashboard() {
     setBusy(true);
     setError('');
     try {
-      await requestJson(
+      const result = await requestJson(
         `/api/individual-learning/courses/${encodeURIComponent(course.course.id)}/lessons/${encodeURIComponent(selectedLesson.id)}/complete`,
         {
           method: 'POST',
@@ -195,7 +275,7 @@ export default function IndividualDashboard() {
       );
       await refreshCourse();
       setLessonAnswer('');
-      setNotice('Lesson marked complete.');
+      setNotice(result.xpAwarded ? `Lesson complete. You earned ${result.xpAwarded} XP.` : 'Lesson marked complete.');
     } catch (progressError) {
       setError(progressError.message);
     } finally {
@@ -208,7 +288,7 @@ export default function IndividualDashboard() {
     setBusy(true);
     setError('');
     try {
-      await requestJson(
+      const result = await requestJson(
         `/api/individual-learning/courses/${encodeURIComponent(course.course.id)}/assignments/${encodeURIComponent(assignmentId)}/submit`,
         {
           method: 'POST',
@@ -217,7 +297,7 @@ export default function IndividualDashboard() {
         }
       );
       await refreshCourse();
-      setNotice('Assignment submitted for grading.');
+      setNotice(result.message || 'Task submitted and graded.');
     } catch (submissionError) {
       setError(submissionError.message);
     } finally {
@@ -296,47 +376,138 @@ export default function IndividualDashboard() {
               <div><span className="individual-tag">{course.course.category || course.course.level}</span><h2>{course.course.title}</h2><p>{course.course.description}</p></div>
               <div className="individual-progress"><strong>{course.course.progressPercent}%</strong><span>course completion</span><div><i style={{ width: `${course.course.progressPercent}%` }} /></div></div>
             </div>
-            <div className="individual-learning-grid">
-              <aside className="individual-content-list">
-                <h3>Course content</h3>
-                {course.lessons.map((lesson, index) => (
-                  <button key={lesson.id} className={activeLessonId === lesson.id ? 'selected' : ''} onClick={() => { setActiveLessonId(lesson.id); setLessonAnswer(''); }}>
-                    <span>{lesson.completed ? <CheckCircle2 size={17} /> : <PlayCircle size={17} />}</span>
-                    <span>{index + 1}. {lesson.title}<small>{lesson.kind.toUpperCase()}</small></span>
-                  </button>
-                ))}
-                {!course.lessons.length && <p>No published lessons are available.</p>}
-              </aside>
-              <div className="individual-lesson-panel">
-                {selectedLesson ? (
-                  <>
-                    <div className="individual-lesson-title"><span>LESSON</span><h3>{selectedLesson.title}</h3><p>{selectedLesson.description}</p></div>
-                    {selectedLesson.kind === 'text' && <article className="individual-text-content">{selectedLesson.content}</article>}
-                    {selectedLesson.kind === 'link' && <a className="individual-button" href={selectedLesson.externalUrl} target="_blank" rel="noreferrer">Open lesson resource</a>}
-                    {selectedLesson.kind === 'pdf' && (fileUrl ? <iframe className="individual-pdf" title={selectedLesson.title} src={fileUrl} /> : <p>Loading PDF…</p>)}
-                    {selectedLesson.kind === 'video' && (fileUrl ? <video className="individual-video" controls src={fileUrl} /> : <p>Loading video…</p>)}
-                    {selectedLesson.completionQuestion ? (
-                      <div className="individual-completion-check">
-                        <label>{selectedLesson.completionQuestion}
-                          <input value={lessonAnswer} onChange={(event) => setLessonAnswer(event.target.value)} maxLength={200} disabled={selectedLesson.completed} />
-                        </label>
-                        <button className="individual-button" onClick={completeLesson} disabled={busy || selectedLesson.completed || !lessonAnswer.trim()}>
-                          {selectedLesson.completed ? 'Lesson completed' : 'Check answer and complete lesson'}
+            <nav className="individual-course-tabs" aria-label="Course sections">
+              <button className={activeCourseTab === 'learn' ? 'active' : ''} onClick={() => setActiveCourseTab('learn')}><BookOpen size={16} /> Course path</button>
+              <button className={activeCourseTab === 'leaderboard' ? 'active' : ''} onClick={() => setActiveCourseTab('leaderboard')}><Trophy size={16} /> XP & leaderboard</button>
+              <button className={activeCourseTab === 'assistant' ? 'active' : ''} onClick={() => setActiveCourseTab('assistant')}><Bot size={16} /> Course assistant</button>
+            </nav>
+            {activeCourseTab === 'learn' && (
+              <>
+                <div className="individual-learning-grid">
+                  <aside className="individual-content-list">
+                    <div className="individual-content-heading"><h3>Course path</h3><span>{course.units?.length || 0} units</span></div>
+                    <div className="individual-material-filters" role="group" aria-label="Filter course content">
+                      {[['all', 'All'], ['pdf', 'PDF'], ['image', 'Images'], ['video', 'Videos'], ['tasks', 'Tasks']].map(([value, label]) => (
+                        <button type="button" key={value} className={contentFilter === value ? 'active' : ''} onClick={() => {
+                          setContentFilter(value);
+                          if (value === 'tasks') setSelectedAssignmentId(unitAssignments[0]?.id || '');
+                          else {
+                            const nextLesson = unitLessons.find((lesson) => value === 'all' || lesson.kind === value);
+                            setActiveLessonId(nextLesson?.id || '');
+                          }
+                        }}>{label}</button>
+                      ))}
+                    </div>
+                    {(course.units || []).map((unit, unitIndex) => (
+                      <div className={`individual-unit ${unit.locked ? 'locked' : ''}`} key={unit.id}>
+                        <button
+                          type="button"
+                          className={`individual-unit-button ${activeUnit?.id === unit.id ? 'selected' : ''}`}
+                          disabled={unit.locked}
+                          onClick={() => {
+                            setActiveUnitId(unit.id);
+                            if (contentFilter === 'tasks') {
+                              setSelectedAssignmentId(course.assignments.find((assignment) => assignment.chapterKey === unit.id)?.id || '');
+                            } else {
+                              const first = course.lessons.find((lesson) => lesson.chapterKey === unit.id && (contentFilter === 'all' || lesson.kind === contentFilter));
+                              setActiveLessonId(first?.id || '');
+                            }
+                          }}
+                        >
+                          <span>{unit.locked ? <LockKeyhole size={16} /> : unit.completed ? <CheckCircle2 size={16} /> : <PlayCircle size={16} />}</span>
+                          <span><b>Unit {unitIndex + 1}: {unit.title}</b><small>{unit.locked ? 'Complete the previous unit to unlock' : `${unit.progressPercent}% complete · ${unit.lessonCount} lessons · ${unit.taskCount} tasks`}</small></span>
                         </button>
+                        {activeUnit?.id === unit.id && !unit.locked && (
+                          <div className="individual-unit-items">
+                            {subtopicGroups.map(([subtopic, items]) => (
+                              <section className="individual-subtopic" key={subtopic}>
+                                <h4>{subtopic}</h4>
+                                {items.map((item, index) => contentFilter === 'tasks' ? (
+                                  <button type="button" className={`individual-outline-item ${selectedAssignmentId === item.id ? 'selected' : ''}`} key={item.id} onClick={() => setSelectedAssignmentId(item.id)}>
+                                    <ClipboardCheck size={15} /><span>{item.title}<small>{item.submission?.passed ? `Passed · ${item.submission.score}/${item.maxScore}` : item.submission?.status === 'review' ? 'Waiting for instructor review' : `${item.isRequired ? 'Required' : 'Optional'} · ${item.maxScore} points`}</small></span>
+                                  </button>
+                                ) : (
+                                  <button type="button" className={`individual-outline-item ${activeLessonId === item.id ? 'selected' : ''}`} key={item.id} onClick={() => { setActiveLessonId(item.id); setLessonAnswer(''); }}>
+                                    {item.kind === 'pdf' ? <FileText size={15} /> : item.kind === 'image' ? <Image size={15} /> : item.kind === 'video' ? <Video size={15} /> : <BookOpen size={15} />}
+                                    <span>{index + 1}. {item.title}<small>{item.completed ? 'Completed' : item.kind.toUpperCase()}</small></span>
+                                    {item.completed && <CheckCircle2 size={14} />}
+                                  </button>
+                                ))}
+                              </section>
+                            ))}
+                            {!subtopicGroups.length && <p className="individual-unit-empty">No {contentFilter === 'tasks' ? 'tasks' : `${contentFilter} materials`} in this unit.</p>}
+                          </div>
+                        )}
                       </div>
-                    ) : (
-                      <p className="individual-check-pending">The administrator must configure a completion check for this lesson before progress can be recorded.</p>
-                    )}
-                  </>
-                ) : <p>Select a lesson to start learning.</p>}
-              </div>
-            </div>
-            <section className="individual-assignments">
-              <h3>Assignments</h3>
-              {course.assignments.map((assignment) => <AssignmentCard key={assignment.id} assignment={assignment} busy={busy} onSubmit={submitAssignment} />)}
-              {!course.assignments.length && <p>This course has no assignments.</p>}
-            </section>
-            <section className="individual-certificate-checkout">
+                    ))}
+                    {!course.lessons.length && <p>No published lessons are available.</p>}
+                  </aside>
+                  <div className="individual-lesson-panel">
+                    {contentFilter === 'tasks' ? (
+                      selectedAssignment
+                        ? <AssignmentCard key={selectedAssignment.id} assignment={selectedAssignment} busy={busy} onSubmit={submitAssignment} />
+                        : <p>Select a task to begin.</p>
+                    ) : selectedLesson ? (
+                      <>
+                        <div className="individual-lesson-title"><span>{selectedLesson.chapterTitle}{selectedLesson.subtopicTitle ? ` · ${selectedLesson.subtopicTitle}` : ''}</span><h3>{selectedLesson.title}</h3><p>{selectedLesson.description}</p></div>
+                        {selectedLesson.kind === 'text' && <article className="individual-text-content">{selectedLesson.content}</article>}
+                        {selectedLesson.kind === 'link' && <a className="individual-button" href={selectedLesson.externalUrl} target="_blank" rel="noreferrer">Open lesson resource</a>}
+                        {selectedLesson.kind === 'pdf' && (fileUrl ? <iframe className="individual-pdf" title={selectedLesson.title} src={fileUrl} /> : <p>Loading PDF…</p>)}
+                        {selectedLesson.kind === 'image' && (fileUrl ? <img className="individual-image" src={fileUrl} alt={selectedLesson.description || selectedLesson.title} /> : <p>Loading image…</p>)}
+                        {selectedLesson.kind === 'video' && (fileUrl ? <video className="individual-video" controls src={fileUrl} /> : <p>Loading video…</p>)}
+                        {selectedLesson.completionQuestion ? (
+                          <div className="individual-completion-check">
+                            <label>{selectedLesson.completionQuestion}
+                              <input value={lessonAnswer} onChange={(event) => setLessonAnswer(event.target.value)} maxLength={200} disabled={selectedLesson.completed} />
+                            </label>
+                            <button className="individual-button" onClick={completeLesson} disabled={busy || selectedLesson.completed || !lessonAnswer.trim()}>
+                              {selectedLesson.completed ? 'Lesson completed' : 'Check answer and complete lesson'}
+                            </button>
+                          </div>
+                        ) : <p className="individual-check-pending">A completion check must be configured for this lesson before progress can be recorded.</p>}
+                        <div className="individual-lesson-navigation">
+                          <button
+                            type="button"
+                            className="individual-button secondary"
+                            disabled={availableLessons.findIndex((lesson) => lesson.id === selectedLesson.id) <= 0}
+                            onClick={() => {
+                              const index = availableLessons.findIndex((lesson) => lesson.id === selectedLesson.id);
+                              const nextLesson = availableLessons[index - 1];
+                              if (nextLesson) { setActiveLessonId(nextLesson.id); setActiveUnitId(nextLesson.chapterKey); setLessonAnswer(''); }
+                            }}
+                          ><ArrowLeft size={15} /> Previous</button>
+                          <span>{availableLessons.findIndex((lesson) => lesson.id === selectedLesson.id) + 1} of {availableLessons.length} unlocked lessons</span>
+                          <button
+                            type="button"
+                            className="individual-button secondary"
+                            disabled={availableLessons.findIndex((lesson) => lesson.id === selectedLesson.id) >= availableLessons.length - 1}
+                            onClick={() => {
+                              const index = availableLessons.findIndex((lesson) => lesson.id === selectedLesson.id);
+                              const nextLesson = availableLessons[index + 1];
+                              if (nextLesson) { setActiveLessonId(nextLesson.id); setActiveUnitId(nextLesson.chapterKey); setLessonAnswer(''); }
+                            }}
+                          >Next <ArrowRight size={15} /></button>
+                        </div>
+                      </>
+                    ) : <p>Select a unit material to start learning.</p>}
+                  </div>
+                </div>
+                {contentFilter !== 'tasks' && (
+                  <section className="individual-assignments">
+                    <h3>Unit tasks</h3>
+                    {(course.units || []).filter((unit) => !unit.locked).map((unit, index) => {
+                      const tasks = course.assignments.filter((assignment) => assignment.chapterKey === unit.id);
+                      return tasks.length ? (
+                        <div className="individual-unit-tasks" key={unit.id}>
+                          <h4>Unit {index + 1}: {unit.title}</h4>
+                          {tasks.map((assignment) => <AssignmentCard key={assignment.id} assignment={assignment} busy={busy} onSubmit={submitAssignment} />)}
+                        </div>
+                      ) : null;
+                    })}
+                    {!course.assignments.length && <p>This course has no tasks.</p>}
+                  </section>
+                )}
+                <section className="individual-certificate-checkout">
               <div><span>COURSE CERTIFICATE</span><h3>Earn your certificate</h3><p>Complete every lesson and pass all required assignments. The certificate fee is paid securely through M-Pesa.</p></div>
               <form onSubmit={payForCertificate}>
                 <strong>KES {Number(course.course.certificateFee || 0).toLocaleString()}</strong>
@@ -347,32 +518,68 @@ export default function IndividualDashboard() {
                 {payment?.status === 'pending' && <small>Waiting for M-Pesa confirmation…</small>}
                 {payment?.certificate && <small>Certificate issued: {payment.certificate.verificationCode}</small>}
               </form>
-            </section>
-            {payment?.certificate && <CertificateCard certificate={payment.certificate} />}
+                </section>
+                {payment?.certificate && <CertificateCard certificate={payment.certificate} />}
+              </>
+            )}
+            {activeCourseTab === 'leaderboard' && <IndividualCourseLeaderboard courseId={course.course.id} />}
+            {activeCourseTab === 'assistant' && <IndividualCourseAssistant courseId={course.course.id} />}
           </section>
         )}
 
         {(section === 'catalog' || section === 'my-courses') && (
           <section className="individual-course-catalog">
             <div className="individual-section-head">
-              <div><h2>{section === 'catalog' ? 'Explore available courses' : 'Continue your learning'}</h2><p>Enroll in a course to access its lessons, materials, and assignments.</p></div>
-              <button onClick={() => loadCatalog().catch((loadError) => setError(loadError.message))}>Refresh</button>
+              <div><h2>{section === 'catalog' ? 'Explore available courses' : 'Continue your learning'}</h2><p>{section === 'catalog' ? 'Find a course that fits your goals and start learning at your own pace.' : 'Pick up where you left off and keep building your skills.'}</p></div>
+              <button onClick={() => loadCatalog().catch((loadError) => setError(loadError.message))} disabled={catalogLoading}>Refresh</button>
+            </div>
+            {section === 'my-courses' && (
+              <div className="individual-learning-summary">
+                <article><strong>{enrolledCourses.length}</strong><span>Enrolled courses</span></article>
+                <article><strong>{completedCourses}</strong><span>Completed courses</span></article>
+                <article><strong>{certificates.length}</strong><span>Certificates earned</span></article>
+              </div>
+            )}
+            <div className="individual-course-filters">
+              <label className="individual-course-search"><Search size={17} /><input value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} placeholder="Search courses, topics, or levels" aria-label="Search courses" /></label>
+              <label className="individual-filter-label">Category
+                <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+                  <option value="all">All categories</option>
+                  {courseCategories.map((category) => <option value={category} key={category}>{category}</option>)}
+                </select>
+              </label>
+              <label className="individual-filter-label">Sort by
+                <select value={courseSort} onChange={(event) => setCourseSort(event.target.value)}>
+                  <option value="recommended">Recommended</option>
+                  {section === 'my-courses' && <option value="progress">Most progress</option>}
+                  <option value="name">Course name</option>
+                </select>
+              </label>
             </div>
             <div className="individual-course-grid">
-              {courses.filter((item) => section === 'catalog' || item.enrollmentId).map((item) => (
+              {visibleCourses.map((item) => (
                 <article className="individual-course-card" key={item.id}>
                   <span className="individual-tag">{item.category || item.level}</span>
+                  {item.progressPercent === 100 && <span className="individual-complete-tag"><CheckCircle2 size={13} /> Completed</span>}
                   <h3>{item.title}</h3><p>{item.description}</p>
                   <div className="individual-course-meta"><span>{item.lessonCount} lessons</span><span>{item.assignmentCount} assignments</span></div>
                   {item.enrollmentId && <div className="individual-card-progress"><span>{item.progressPercent}% complete</span><div><i style={{ width: `${item.progressPercent}%` }} /></div></div>}
                   {item.enrollmentId
-                    ? <button className="individual-button" onClick={() => openCourse(item.id)}>Continue course</button>
+                    ? <button className="individual-button" onClick={() => openCourse(item.id)}>{item.progressPercent === 100 ? 'Review course' : item.progressPercent > 0 ? 'Continue course' : 'Start learning'}</button>
                     : <button className="individual-button" onClick={() => enroll(item.id)} disabled={busy}>Enroll for free</button>}
                 </article>
               ))}
             </div>
-            {courses.length === 0 && <div className="individual-empty">No courses are published yet. Please check back soon.</div>}
-            {section === 'my-courses' && courses.length > 0 && !courses.some((item) => item.enrollmentId) && <div className="individual-empty">You have not enrolled in a course yet.</div>}
+            {catalogLoading && <div className="individual-empty" role="status">Loading your courses…</div>}
+            {!catalogLoading && visibleCourses.length === 0 && (
+              <div className="individual-empty">
+                {section === 'my-courses' && !enrolledCourses.length
+                  ? <>You have not enrolled in a course yet. <button className="individual-inline-link" onClick={() => setSection('catalog')}>Explore the course catalog</button></>
+                  : courses.length === 0
+                    ? 'No courses are published yet. Please check back soon.'
+                    : 'No courses match your search. Try another keyword or category.'}
+              </div>
+            )}
           </section>
         )}
 
@@ -392,16 +599,18 @@ export default function IndividualDashboard() {
 function AssignmentCard({ assignment, busy, onSubmit }) {
   const [answer, setAnswer] = useState(assignment.submission?.answer || '');
   const passed = assignment.submission?.passed;
+  const awaitingReview = assignment.submission?.status === 'review';
   return (
     <article className="individual-assignment">
       <div><b>{assignment.title}</b><span>{assignment.isRequired ? 'Required' : 'Optional'} · Pass mark {assignment.passMark}/{assignment.maxScore}</span><p>{assignment.instructions}</p></div>
       {assignment.submission?.status === 'graded' && (
         <p className={passed ? 'assignment-result passed' : 'assignment-result'}>
-          Score: {assignment.submission.score}/{assignment.maxScore}. {assignment.submission.feedback || (passed ? 'Passed.' : 'You may submit a new attempt.')}
+          Score: {assignment.submission.score}/{assignment.maxScore}. {assignment.submission.gradingMethod === 'ai' ? 'Instant AI marking. ' : ''}{assignment.submission.feedback || (passed ? 'Passed.' : 'You may submit a new attempt.')}
         </p>
       )}
       {assignment.submission?.status === 'submitted' && <p className="assignment-result">Submitted for grading.</p>}
-      {!passed && assignment.submission?.status !== 'submitted' && (
+      {awaitingReview && <p className="assignment-result">Your submission is saved and waiting for an administrator to review it.</p>}
+      {!passed && assignment.submission?.status !== 'submitted' && !awaitingReview && (
         <form onSubmit={(event) => { event.preventDefault(); onSubmit(assignment.id, answer); }}>
           <textarea value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={20000} required placeholder="Write your assignment response" />
           <button className="individual-button" disabled={busy}>Submit for grading</button>
@@ -418,13 +627,32 @@ const styles = `
 .individual-sidebar nav{display:grid;gap:7px}.individual-sidebar nav button,.individual-account button{border:0;border-radius:10px;background:transparent;color:#d5e6db;padding:12px;display:flex;align-items:center;gap:11px;text-align:left;cursor:pointer;font:inherit}.individual-sidebar nav button.active,.individual-sidebar nav button:hover{background:#ffffff18;color:#fff}
 .individual-account{display:grid;gap:6px;border-top:1px solid #ffffff24;padding:20px 8px 0}.individual-account>span{font-weight:750}.individual-account small{color:#bdd2c3;overflow-wrap:anywhere}.individual-account button{padding-left:0;margin-top:8px}
 .individual-main{min-width:0;flex:1;padding:0 34px 48px}.individual-header{min-height:100px;border-bottom:1px solid #e1e9e3;display:flex;align-items:center;gap:14px}.individual-header small,.individual-lesson-title>span,.individual-certificate-checkout>div>span{font-size:10px;letter-spacing:.13em;color:#62806b;font-weight:800}.individual-header h1{font-size:24px;margin:4px 0 0}.individual-greeting{margin-left:auto;color:#66776a;font-size:13px}.individual-menu{display:none;border:0;background:none;color:inherit}.individual-alert{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:20px 0;padding:13px 15px;border-radius:10px;background:#e8f4eb;color:#1c603b}.individual-alert.error{background:#fff1ed;color:#9e3320}.individual-alert button{border:0;background:none;color:inherit;cursor:pointer}
-.individual-section-head{display:flex;justify-content:space-between;align-items:center;margin:26px 0 18px}.individual-section-head h2{margin:0 0 6px;font-size:22px}.individual-section-head p,.individual-course-heading p{color:#6b786d;margin:0}.individual-section-head>button,.individual-back{border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:9px 13px;color:#315b40;cursor:pointer}
+.individual-section-head{display:flex;justify-content:space-between;align-items:center;margin:26px 0 18px}.individual-section-head h2{margin:0 0 6px;font-size:22px}.individual-section-head p,.individual-course-heading p{color:#6b786d;margin:0}.individual-section-head>button,.individual-back{border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:9px 13px;color:#315b40;cursor:pointer}.individual-section-head>button:disabled{opacity:.55;cursor:wait}
+.individual-learning-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0}.individual-learning-summary article{display:grid;gap:4px;padding:17px 19px;border:1px solid #e1e9e3;border-radius:12px;background:#fff}.individual-learning-summary strong{font-size:23px;color:#226840}.individual-learning-summary span{font-size:12px;color:#758078}
+.individual-course-filters{display:flex;align-items:end;gap:12px;margin:18px 0}.individual-course-search{display:flex;align-items:center;gap:8px;flex:1;min-width:170px;border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:0 11px;color:#728076}.individual-course-search input{width:100%;border:0;outline:0;background:transparent;padding:11px 0;font:inherit;font-size:13px;color:#24362a}.individual-filter-label{display:grid;gap:5px;color:#708074;font-size:10px;font-weight:750}.individual-filter-label select{min-width:145px;border:1px solid #d6e0d8;border-radius:9px;background:#fff;padding:10px;color:#315b40;font:inherit;font-size:12px}
+.individual-course-card{position:relative}.individual-complete-tag{display:inline-flex;align-items:center;gap:4px;color:#287343;font-size:10px;font-weight:750;margin:10px 0 -7px}
+.individual-inline-link{border:0;background:none;color:#17653e;text-decoration:underline;font:inherit;cursor:pointer}
 .individual-course-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}.individual-course-card{background:#fff;border:1px solid #e2e9e3;border-radius:15px;padding:20px;box-shadow:0 5px 18px #183a2110;display:flex;flex-direction:column;min-height:235px}.individual-tag{display:inline-flex;width:max-content;background:#eaf4ed;color:#347147;border-radius:99px;padding:5px 9px;font-size:11px;font-weight:700}.individual-course-card h3{margin:14px 0 7px;font-size:18px}.individual-course-card p{color:#6c786f;font-size:13px;line-height:1.55;flex:1}.individual-course-meta{display:flex;gap:12px;color:#748078;font-size:11px;margin:8px 0 14px}.individual-card-progress,.individual-progress>div{height:7px;border-radius:10px;background:#e9eee9;overflow:hidden}.individual-card-progress{margin:0 0 14px}.individual-card-progress span{display:block;font-size:11px;margin-bottom:7px;color:#586c5d}.individual-card-progress i,.individual-progress i{height:100%;display:block;background:#318452;border-radius:10px}
 .individual-button{display:inline-flex;justify-content:center;align-items:center;border:0;border-radius:9px;background:#17653e;color:#fff;padding:11px 15px;text-decoration:none;font:inherit;font-size:13px;font-weight:750;cursor:pointer}.individual-button:disabled{opacity:.55;cursor:not-allowed}.individual-button.secondary{border:1px solid #d4dfd6;color:#285d3b;background:#fff}.individual-empty{margin-top:24px;padding:36px 20px;text-align:center;border:1px dashed #cbd9ce;border-radius:14px;color:#708074;background:#fff}
 .individual-course-view{max-width:1120px;margin:22px auto}.individual-back{margin-bottom:20px}.individual-course-heading{display:flex;justify-content:space-between;gap:30px;align-items:center;background:#fff;padding:24px;border:1px solid #e1e9e3;border-radius:16px}.individual-course-heading h2{font-size:28px;margin:10px 0}.individual-progress{min-width:190px;display:grid;gap:5px;text-align:right}.individual-progress strong{font-size:27px;color:#24683e}.individual-progress span{font-size:11px;color:#6b786d}.individual-progress>div{margin-top:6px}.individual-learning-grid{display:grid;grid-template-columns:280px 1fr;gap:18px;margin-top:18px}.individual-content-list,.individual-lesson-panel,.individual-assignments,.individual-certificate-checkout{background:#fff;border:1px solid #e2e9e3;border-radius:15px;padding:20px}.individual-content-list h3,.individual-assignments h3{margin:0 0 14px}.individual-content-list>button{width:100%;display:flex;gap:10px;text-align:left;border:0;border-radius:9px;background:transparent;padding:11px 8px;color:#46564a;cursor:pointer}.individual-content-list>button.selected{background:#edf5ef;color:#1d6b3b}.individual-content-list>button>span:first-child{padding-top:2px}.individual-content-list>button small{display:block;color:#8b968d;font-size:9px;margin-top:3px}.individual-lesson-panel{min-height:320px}.individual-lesson-title h3{font-size:21px;margin:6px 0}.individual-lesson-title p{color:#718075}.individual-text-content{white-space:pre-wrap;line-height:1.7;color:#36453a;padding:15px;background:#f8faf8;border-radius:10px;margin:15px 0}.individual-pdf,.individual-video{width:100%;height:440px;border:1px solid #e1e7e2;border-radius:10px;margin:12px 0}.individual-video{height:auto;max-height:520px;background:#101813}.individual-assignments{margin-top:18px}.individual-assignment{border-top:1px solid #edf0ed;padding:16px 0}.individual-assignment>div>span{display:block;color:#748078;font-size:11px;margin:5px 0}.individual-assignment p{color:#6c786f;font-size:13px;white-space:pre-wrap}.individual-assignment textarea{width:100%;min-height:110px;box-sizing:border-box;padding:12px;border:1px solid #d9e2db;border-radius:9px;font:inherit}.individual-assignment form{display:grid;gap:10px}.assignment-result.passed{color:#217642;font-weight:700}
 .individual-certificate-checkout{display:flex;align-items:center;justify-content:space-between;gap:25px;margin-top:18px;background:#f0f7f1}.individual-certificate-checkout h3{margin:6px 0}.individual-certificate-checkout p{max-width:580px;color:#6e7c71;font-size:13px}.individual-certificate-checkout form{display:grid;min-width:210px;gap:8px}.individual-certificate-checkout form strong{font-size:21px}.individual-certificate-checkout input{border:1px solid #d3dfd5;border-radius:8px;padding:10px;font:inherit}.individual-certificate-checkout small{color:#56745e}
 .individual-certificate-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px}.individual-certificate{position:relative;background:#fff;border:8px double var(--certificate-accent);padding:30px;text-align:center;min-height:300px;box-sizing:border-box;color:#23372a}.certificate-top{display:flex;justify-content:center;align-items:center;gap:9px;color:#68806c;font-size:9px;letter-spacing:.16em;font-weight:800}.certificate-top img{max-width:65px;max-height:48px;object-fit:contain}.individual-certificate h2{color:var(--certificate-primary);font-family:Georgia,serif;font-size:25px;margin:22px 0 10px}.individual-certificate>p{color:#6c786f;line-height:1.6}.individual-certificate>strong{display:block;font-family:Georgia,serif;font-size:24px;margin:10px}.individual-certificate h3{font-family:Georgia,serif;color:var(--certificate-primary)}.certificate-bottom{display:flex;justify-content:space-between;align-items:end;text-align:left;margin-top:20px}.certificate-bottom>div{display:grid;gap:5px}.certificate-bottom span,.certificate-bottom small{font-size:10px;color:#708074}.certificate-bottom code{font-size:13px;color:var(--certificate-primary);font-weight:800}.certificate-qr{width:70px;height:70px}.print-button{margin-top:16px}
 .individual-backdrop{display:none}
-@media(max-width:850px){.individual-sidebar{position:fixed;z-index:10;left:-270px;top:0;transition:left .2s}.individual-sidebar.open{left:0}.individual-backdrop{display:block;position:fixed;inset:0;background:#08150eb0;border:0;z-index:9}.individual-menu{display:block}.individual-main{padding:0 18px 36px}.individual-course-heading{align-items:flex-start;flex-direction:column}.individual-progress{width:100%;text-align:left}.individual-learning-grid{grid-template-columns:1fr}.individual-content-list{max-height:300px;overflow:auto}.individual-certificate-checkout{align-items:flex-start;flex-direction:column}.individual-certificate-grid{grid-template-columns:1fr}}
+.individual-lesson-navigation{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:22px;padding-top:16px;border-top:1px solid #edf0ed}.individual-lesson-navigation .individual-button{gap:6px}.individual-lesson-navigation>span{color:#708074;font-size:11px}
+.individual-image{display:block;max-width:100%;max-height:620px;object-fit:contain;margin:16px auto;border:1px solid #e1e7e2;border-radius:10px}
+.individual-course-tabs{display:flex;gap:8px;margin:18px 0 4px;padding-bottom:10px;border-bottom:1px solid #e1e9e3;overflow:auto}
+.individual-course-tabs button{display:inline-flex;align-items:center;gap:7px;flex-shrink:0;border:1px solid #dfe8e1;border-radius:9px;background:#fff;padding:10px 13px;color:#516257;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.individual-course-tabs button.active{border-color:#9fc6a8;background:#edf6ef;color:#1c673a}
+.individual-content-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.individual-content-heading h3{margin:0}.individual-content-heading>span{font-size:10px;color:#748078}
+.individual-material-filters{display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}.individual-material-filters button{border:1px solid #e0e8e1;border-radius:7px;background:#fff;padding:6px 8px;color:#58685d;font:inherit;font-size:10px;cursor:pointer}.individual-material-filters button.active{background:#e9f4eb;border-color:#a6cbae;color:#21653a;font-weight:750}
+.individual-unit{border-top:1px solid #edf0ed;padding:8px 0}.individual-unit-button{width:100%;display:flex;align-items:flex-start;gap:9px;text-align:left;border:0;border-radius:8px;background:transparent;padding:9px 5px;color:#405047;font:inherit;cursor:pointer}.individual-unit-button.selected,.individual-unit-button:hover{background:#f0f6f1}.individual-unit-button>span:first-child{padding-top:2px;color:#428052}.individual-unit-button b,.individual-unit-button small{display:block}.individual-unit-button b{font-size:12px}.individual-unit-button small{margin-top:4px;color:#7a877d;font-size:10px}.individual-unit.locked .individual-unit-button{color:#96a097;cursor:not-allowed}.individual-unit.locked .individual-unit-button>span:first-child{color:#9aa39c}
+.individual-unit-items{padding-left:12px}.individual-subtopic{margin:5px 0 10px}.individual-subtopic h4,.individual-unit-tasks h4{margin:8px 0 5px;color:#7b887e;font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+.individual-outline-item{width:100%;display:flex;align-items:flex-start;gap:8px;text-align:left;border:0;border-radius:7px;background:transparent;padding:8px;color:#516157;font:inherit;font-size:11px;cursor:pointer}.individual-outline-item:hover,.individual-outline-item.selected{background:#eaf4ec;color:#1e6c3a}.individual-outline-item>span{flex:1;min-width:0}.individual-outline-item small{display:block;margin-top:4px;color:#849087;font-size:9px}.individual-unit-empty{color:#7b887e;font-size:11px}
+.individual-assignments{margin-top:18px}.individual-unit-tasks{margin:8px 0 18px}.individual-unit-tasks h4{font-size:12px;text-transform:none;letter-spacing:0;color:#526357}.individual-assignment{scroll-margin-top:24px}
+.individual-course-assistant,.individual-leaderboard{margin:20px auto;background:#fff;border:1px solid #e2e9e3;border-radius:15px;padding:22px}.individual-course-assistant>header,.leaderboard-heading{display:flex;align-items:flex-start;gap:12px}.individual-assistant-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:#edf5ef;color:#21653a}.individual-course-assistant>header>div:last-child{flex:1}.individual-course-assistant>header span,.leaderboard-winner small{font-size:9px;letter-spacing:.13em;color:#698072;font-weight:800}.individual-course-assistant h2,.leaderboard-heading h2{margin:4px 0;font-size:20px}.individual-course-assistant>header p,.leaderboard-heading p{margin:0;color:#748078;font-size:12px}.individual-assistant-notice{display:flex;align-items:center;gap:7px;padding:10px 12px;border-radius:9px;background:#f1f7f2;color:#647368;font-size:11px}.individual-assistant-messages{display:grid;gap:12px;max-height:460px;overflow:auto;margin:15px 0}.individual-assistant-empty{display:grid;justify-items:center;gap:8px;padding:34px 15px;color:#6b7b70;text-align:center}.individual-assistant-empty svg{color:#35804d}.individual-assistant-empty span{font-size:12px}.individual-assistant-message{display:flex;gap:9px;padding:12px;border:1px solid #e8eee9;border-radius:10px}.individual-assistant-avatar{display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:50%;background:#eef5ef;color:#36774a}.individual-assistant-message.user .individual-assistant-avatar{background:#eef2f8;color:#4b658d}.individual-assistant-message>div{min-width:0}.individual-assistant-message b{font-size:11px}.individual-assistant-message p{white-space:pre-wrap;line-height:1.55;color:#425147;font-size:12px}.individual-assistant-message small{color:#718077;font-size:10px}.individual-assistant-pending,.individual-assistant-error{font-size:12px;color:#69796e}.individual-assistant-error{color:#a03923}.individual-assistant-form{display:grid;grid-template-columns:1fr auto;gap:9px}.individual-assistant-form textarea{min-height:55px;resize:vertical;border:1px solid #d7e1d9;border-radius:9px;padding:11px;font:inherit;font-size:12px}.individual-assistant-form .individual-button{align-self:end;gap:6px}
+.leaderboard-heading{justify-content:space-between;align-items:center}.leaderboard-heading>div{flex:1}.leaderboard-heading .individual-button{gap:6px}.leaderboard-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;margin:18px 0}.leaderboard-stats article{display:grid;gap:6px;padding:15px;border:1px solid #e1e9e3;border-radius:11px;background:#f8faf8}.leaderboard-stats article>span{display:flex;align-items:center;gap:6px;color:#627368;font-size:10px;font-weight:750}.leaderboard-stats article>span svg{color:#36804c}.leaderboard-stats strong{font-size:22px;color:#1d6039}.leaderboard-stats small{color:#718077;font-size:10px;line-height:1.4}.leaderboard-winner{position:relative;display:flex;align-items:center;gap:14px;overflow:hidden;padding:18px;margin:10px 0 16px;border:1px solid #ead9a9;border-radius:12px;background:linear-gradient(110deg,#fff8e4,#fffdf5 70%);color:#ab7b16;animation:championReveal .55s ease-out both}.leaderboard-winner>svg{flex:none;animation:trophyLift 1.6s ease-in-out infinite}.leaderboard-winner>div{display:grid;gap:3px}.leaderboard-winner strong{color:#624915;font-size:17px}.leaderboard-winner>div>span{color:#7c6a45;font-size:10px}.winner-sparkle{position:absolute;color:#d09d32;animation:sparkleFloat 2s ease-in-out infinite}.sparkle-one{right:33px;top:7px}.sparkle-two{right:67px;bottom:8px;animation-delay:.7s}.winner-confetti{margin-left:auto;color:#cf9d32;font-size:17px;animation:sparkleFloat 2.4s ease-in-out infinite}.leaderboard-table-wrap{overflow:auto;border:1px solid #e4ebe5;border-radius:10px}.leaderboard-table{width:100%;border-collapse:collapse;min-width:500px}.leaderboard-table th,.leaderboard-table td{padding:12px 14px;text-align:left;border-bottom:1px solid #edf0ed;font-size:11px}.leaderboard-table th{background:#f7faf7;color:#78857b;font-size:9px;text-transform:uppercase;letter-spacing:.06em}.leaderboard-table td{color:#4b5c50}.leaderboard-table tbody tr:last-child td{border-bottom:0}.leaderboard-table .current-learner{background:#edf6ef}.leaderboard-table .current-learner td{color:#1f6039;font-weight:700}.leaderboard-medal{display:inline-flex;align-items:center;gap:4px;font-weight:750}.leaderboard-medal.rank-1{color:#bd8c23}.leaderboard-medal.rank-2{color:#75838b}.leaderboard-medal.rank-3{color:#a66b42}.leaderboard-you{margin-left:7px;border-radius:99px;background:#d8ecdc;padding:3px 6px;font-size:9px}.leaderboard-empty{padding:20px;text-align:center;color:#718077;font-size:12px}.leaderboard-error{color:#a03923;font-size:12px}.leaderboard-updated{text-align:right;color:#7b877e;font-size:10px}
+@keyframes trophyLift{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-5px) rotate(4deg)}}@keyframes sparkleFloat{0%,100%{transform:translateY(0) scale(.8);opacity:.55}50%{transform:translateY(-5px) scale(1.1);opacity:1}}@keyframes championReveal{from{transform:translateY(8px);opacity:0}to{transform:translateY(0);opacity:1}}
+@media(prefers-reduced-motion:reduce){.leaderboard-winner,.leaderboard-winner>svg,.winner-sparkle,.winner-confetti{animation:none}}
+@media(max-width:850px){.individual-sidebar{position:fixed;z-index:10;left:-270px;top:0;transition:left .2s}.individual-sidebar.open{left:0}.individual-backdrop{display:block;position:fixed;inset:0;background:#08150eb0;border:0;z-index:9}.individual-menu{display:block}.individual-main{padding:0 18px 36px}.individual-course-heading{align-items:flex-start;flex-direction:column}.individual-progress{width:100%;text-align:left}.individual-learning-grid{grid-template-columns:1fr}.individual-content-list{max-height:300px;overflow:auto}.individual-certificate-checkout{align-items:flex-start;flex-direction:column}.individual-certificate-grid{grid-template-columns:1fr}.individual-course-filters{align-items:stretch;flex-direction:column}.individual-learning-summary{grid-template-columns:1fr}.individual-filter-label select{width:100%}.leaderboard-stats{grid-template-columns:1fr}.individual-assistant-form{grid-template-columns:1fr}.individual-assistant-form .individual-button{justify-self:end}.leaderboard-heading{align-items:flex-start}.leaderboard-heading .individual-button{padding:8px}.individual-course-tabs{margin-right:-4px}.individual-lesson-navigation>span{display:none}}
 @media print{.individual-sidebar,.individual-header,.individual-alert,.individual-course-catalog,.individual-menu,.individual-back,.individual-assignments,.individual-certificate-checkout,.print-button{display:none!important}.individual-page{background:#fff}.individual-main{padding:0}.individual-certificate{page-break-inside:avoid;box-shadow:none}}
 `;

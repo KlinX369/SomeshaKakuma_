@@ -44,8 +44,8 @@ test('individual course completion requires every lesson and every required pass
 
   PlatformCourse.findById = () => ({ session() { return this; }, lean: async () => ({ _id: 'course-one' }) });
   PlatformCourseLesson.find = () => listQuery([
-    { _id: 'lesson-one' },
-    { _id: 'lesson-two' },
+    { _id: 'lesson-one', completionQuestion: 'Name the first topic.' },
+    { _id: 'lesson-two', completionQuestion: 'Name the second topic.' },
   ]);
   PlatformCourseAssignment.find = () => listQuery([
     { _id: 'required-one', isRequired: true, passMark: 80 },

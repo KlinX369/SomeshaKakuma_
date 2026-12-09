@@ -19,7 +19,6 @@ import VirtualLabsTab from './VirtualLabsTab';
 import FeesTab from '../../payments/FeesTab';
 import Announcement from './Announcement';
 import CommunicationsWorkspace from '../../components/CommunicationsWorkspace';
-import CourseAssistantTab from './CourseAssistantTab';
 import StudentLibraryTab from './StudentLibraryTab';
 
 const dateText = (value) => value ? new Date(value).toLocaleString() : 'Never';
@@ -388,7 +387,6 @@ export default function StudentDashboard() {
             <Nav active={tab === 'calendar'} onClick={() => handleNav('calendar')} icon={<CalendarDays size={17}/>} text="Calendar"/>
             <Nav active={tab === 'fees'} onClick={() => handleNav('fees')} icon={<CreditCard size={17}/>} text="Fees & Payment"/>
             <Nav active={tab === 'ai-assistant'} onClick={() => handleNav('ai-assistant')} icon={<Bot size={17}/>} text="AI Assistant"/>
-            <Nav active={tab === 'course-ai'} onClick={() => handleNav('course-ai')} icon={<Bot size={17}/>} text="Course Q&A"/>
             <Nav active={tab === 'profile'} onClick={() => handleNav('profile')} icon={<UserRound size={17}/>} text="Profile"/>
           </nav>
         </div>
@@ -423,7 +421,6 @@ export default function StudentDashboard() {
                  : tab === 'calendar' ? 'Calendar'
                  : tab === 'fees' ? 'Fees & Payment'
                  : tab === 'ai-assistant' ? 'AI Assistant'
-                 : tab === 'course-ai' ? 'Course Q&A'
                  : 'My Profile'}
               </h1>
               <p>Learning, academic work and account security in one place.</p>
@@ -734,10 +731,6 @@ export default function StudentDashboard() {
 
         {tab === 'ai-assistant' && (
           <AIAssistantTab />
-        )}
-
-        {tab === 'course-ai' && (
-          <CourseAssistantTab />
         )}
 
         {tab === 'communications' && (

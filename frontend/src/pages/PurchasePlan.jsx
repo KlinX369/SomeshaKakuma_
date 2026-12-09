@@ -94,6 +94,8 @@ export default function PurchasePlan() {
   const darajaPriceAvailable = Number.isSafeInteger(price) && price >= 1 && price <= 150000;
   const tenantName = tenantType === 'institution' ? 'Institution' : 'Organization';
   const periodLabel = billingPeriod === 'yearly' ? 'Yearly' : billingPeriod === 'monthly' ? 'Monthly' : 'Lifetime';
+  const paymentConfirmed = purchaseStatus?.paymentStatus === 'success'
+    || ['pending_approval', 'approved'].includes(purchaseStatus?.status);
 
   const updateForm = (event) => {
     const { name, value } = event.target;
@@ -169,7 +171,17 @@ export default function PurchasePlan() {
                 <option value="lifetime">Lifetime</option>
               </select>
               {pricing && !pricing.checkoutAvailable && (
-                <div className="purchase-alert" role="status">{pricing.checkoutUnavailableReason || 'Online checkout is unavailable. Contact the platform administrator before submitting payment details.'}</div>
+                <div className="purchase-alert" role="status">
+                  {pricing.checkoutBlockers?.length
+                    ? pricing.checkoutBlockers.join(' ')
+                    : pricing.checkoutUnavailableReason || 'Online checkout is unavailable. Contact the platform administrator before submitting payment details.'}
+                </div>
+              )}
+              {pricing?.checkoutAvailable && pricing.paymentEnvironment === 'sandbox' && (
+                <div className="purchase-alert" role="status">Daraja sandbox is active. This can test the STK flow but will not charge a real M-Pesa account.</div>
+              )}
+              {pricing && (!Number.isSafeInteger(price) || price < 1) && (
+                <div className="purchase-alert" role="status">This license period has no valid price configured. Contact the System Administrator.</div>
               )}
               {Number.isSafeInteger(price) && price > 150000 && (
                 <div className="purchase-alert" role="status">This plan exceeds the M-Pesa checkout limit. Contact the platform administrator for a verified bank payment.</div>
@@ -204,7 +216,7 @@ export default function PurchasePlan() {
           ) : (
             <div className="purchase-progress" aria-live="polite">
               <div className="purchase-progress-icon">
-                {purchaseStatus?.status === 'approved' ? <CheckCircle2 size={25} /> : <LoaderCircle className="purchase-spin" size={25} />}
+                {paymentConfirmed ? <CheckCircle2 size={25} /> : <LoaderCircle className="purchase-spin" size={25} />}
               </div>
               <h2>
                 {purchaseStatus?.status === 'approved'
@@ -229,7 +241,7 @@ export default function PurchasePlan() {
                   : purchaseStatus?.status === 'pending_approval'
                   ? 'The M-Pesa receipt is confirmed. A system administrator will approve the workspace and email a one-time password setup link.'
                   : purchaseStatus?.paymentStatus === 'success'
-                  ? 'Daraja reported a successful payment. A system administrator will verify the provider receipt before creating access.'
+                  ? 'Your payment is confirmed. The purchase is in the System Admin approval queue; an administrator will approve the workspace and email a one-time password setup link.'
                   : 'Approve the M-Pesa prompt to continue. This page will update when Daraja confirms the payment.'}
               </p>
               <div className="purchase-reference">

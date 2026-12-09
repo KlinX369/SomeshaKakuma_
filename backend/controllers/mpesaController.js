@@ -12,10 +12,54 @@ const { creditSubscriptionPayment, creditPlatformDonation } = require('../servic
 const { processCourseCertificateCallback } = require('../services/platformCoursePaymentService');
 
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const MPESA_ENVIRONMENTS = ['sandbox', 'production'];
 
-const BASE = process.env.MPESA_ENV === 'production'
-  ? 'https://api.safaricom.co.ke'
-  : 'https://sandbox.safaricom.co.ke';
+function getMpesaEnvironment() {
+  return String(process.env.MPESA_ENV || 'sandbox').trim().toLowerCase();
+}
+
+function getDarajaReadiness() {
+  const environment = getMpesaEnvironment();
+  const missingSettings = [
+    !String(process.env.MPESA_CONSUMER_KEY || '').trim() && 'MPESA_CONSUMER_KEY',
+    !String(process.env.MPESA_CONSUMER_SECRET || '').trim() && 'MPESA_CONSUMER_SECRET',
+    !String(process.env.MPESA_SHORTCODE || '').trim() && 'MPESA_SHORTCODE',
+    !String(process.env.MPESA_PASSKEY || '').trim() && 'MPESA_PASSKEY',
+    !isCallbackUrlConfigured() && 'MPESA_CALLBACK_URL (public HTTPS /api/mpesa/callback)',
+    !MPESA_ENVIRONMENTS.includes(environment) && 'MPESA_ENV (sandbox or production)',
+  ].filter(Boolean);
+
+  return {
+    ready: missingSettings.length === 0,
+    environment: MPESA_ENVIRONMENTS.includes(environment) ? environment : 'invalid',
+    missingSettings,
+  };
+}
+
+function darajaBaseUrl() {
+  return getMpesaEnvironment() === 'production'
+    ? 'https://api.safaricom.co.ke'
+    : 'https://sandbox.safaricom.co.ke';
+}
+
+function providerRequestError(operation, error) {
+  const status = Number(error.response?.status);
+  const timedOut = error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT';
+  const message = timedOut
+    ? `M-Pesa Daraja ${operation} timed out. Check backend network access and try again.`
+    : status && operation === 'OAuth token request'
+      ? `M-Pesa Daraja ${operation} failed with HTTP ${status}. Check the Daraja app credentials and environment.`
+      : status
+        ? `M-Pesa Daraja ${operation} failed with HTTP ${status}. Check the shortcode, passkey, phone, amount, and callback configuration.`
+        : `M-Pesa Daraja ${operation} could not be reached. Check backend network access and try again.`;
+  console.error(`[MPESA ${operation.toUpperCase()} ERROR]`, {
+    status: status || null,
+    code: error.code || '',
+  });
+  const wrapped = new Error(message, { cause: error });
+  wrapped.statusCode = status ? 502 : 503;
+  return wrapped;
+}
 
 const getTimestamp = () => {
   const parts = new Intl.DateTimeFormat('en-GB', {
@@ -33,14 +77,28 @@ const getTimestamp = () => {
 };
 
 const getToken = async () => {
-  const key = process.env.MPESA_CONSUMER_KEY;
-  const secret = process.env.MPESA_CONSUMER_SECRET;
-  if (!key || !secret) return null;
+  const key = String(process.env.MPESA_CONSUMER_KEY || '').trim();
+  const secret = String(process.env.MPESA_CONSUMER_SECRET || '').trim();
+  if (!key || !secret) {
+    const error = new Error('M-Pesa Daraja consumer credentials are not configured.');
+    error.statusCode = 503;
+    throw error;
+  }
   const auth = Buffer.from(`${key}:${secret}`).toString('base64');
-  const res = await axios.get(
-    `${BASE}/oauth/v1/generate?grant_type=client_credentials`,
-    { headers: { Authorization: `Basic ${auth}` } }
-  );
+  let res;
+  try {
+    res = await axios.get(
+      `${darajaBaseUrl()}/oauth/v1/generate?grant_type=client_credentials`,
+      { headers: { Authorization: `Basic ${auth}` }, timeout: 15000 }
+    );
+  } catch (error) {
+    throw providerRequestError('OAuth token request', error);
+  }
+  if (typeof res.data?.access_token !== 'string' || !res.data.access_token) {
+    const error = new Error('M-Pesa Daraja did not return an access token. Verify the app credentials and environment.');
+    error.statusCode = 502;
+    throw error;
+  }
   return res.data.access_token;
 };
 
@@ -71,17 +129,13 @@ function isCallbackUrlConfigured() {
   }
 }
 
-exports.isDarajaConfigured = () => Boolean(
-  process.env.MPESA_CONSUMER_KEY
-  && process.env.MPESA_CONSUMER_SECRET
-  && process.env.MPESA_SHORTCODE
-  && process.env.MPESA_PASSKEY
-  && isCallbackUrlConfigured()
-);
+exports.getDarajaReadiness = getDarajaReadiness;
+exports.isDarajaConfigured = () => getDarajaReadiness().ready;
 
 async function initiateStkPush({ phone, amount, accountReference, description, callbackToken, callbackType }) {
-  if (!exports.isDarajaConfigured()) {
-    const error = new Error('M-Pesa Daraja credentials and a public HTTPS callback URL are required for online checkout.');
+  const readiness = getDarajaReadiness();
+  if (!readiness.ready) {
+    const error = new Error(`M-Pesa checkout is not configured. Missing or invalid settings: ${readiness.missingSettings.join(', ')}.`);
     error.statusCode = 503;
     throw error;
   }
@@ -97,29 +151,35 @@ async function initiateStkPush({ phone, amount, accountReference, description, c
     throw error;
   }
 
-  const shortcode = process.env.MPESA_SHORTCODE;
+  const shortcode = String(process.env.MPESA_SHORTCODE || '').trim();
+  const passkey = String(process.env.MPESA_PASSKEY || '').trim();
   const timestamp = getTimestamp();
-  const password = Buffer.from(`${shortcode}${process.env.MPESA_PASSKEY}${timestamp}`).toString('base64');
+  const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
   const callback = getCallbackUrl();
   callback.searchParams.set('callbackToken', callbackToken);
   if (callbackType) callback.searchParams.set('paymentType', callbackType);
-  const response = await axios.post(
-    `${BASE}/mpesa/stkpush/v1/processrequest`,
-    {
-      BusinessShortCode: shortcode,
-      Password: password,
-      Timestamp: timestamp,
-      TransactionType: 'CustomerPayBillOnline',
-      Amount: amount,
-      PartyA: phone,
-      PartyB: shortcode,
-      PhoneNumber: phone,
-      CallBackURL: callback.toString(),
-      AccountReference: accountReference,
-      TransactionDesc: String(description).slice(0, 100),
-    },
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
+  let response;
+  try {
+    response = await axios.post(
+      `${darajaBaseUrl()}/mpesa/stkpush/v1/processrequest`,
+      {
+        BusinessShortCode: shortcode,
+        Password: password,
+        Timestamp: timestamp,
+        TransactionType: 'CustomerPayBillOnline',
+        Amount: amount,
+        PartyA: phone,
+        PartyB: shortcode,
+        PhoneNumber: phone,
+        CallBackURL: callback.toString(),
+        AccountReference: accountReference,
+        TransactionDesc: String(description).slice(0, 100),
+      },
+      { headers: { Authorization: `Bearer ${token}` }, timeout: 20000 }
+    );
+  } catch (error) {
+    throw providerRequestError('STK Push request', error);
+  }
   const data = response.data || {};
   if (String(data.ResponseCode) !== '0' || !data.CheckoutRequestID) {
     const error = new Error(data.ResponseDescription || 'M-Pesa did not accept the payment request.');
