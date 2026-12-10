@@ -101,11 +101,9 @@ function logStartupDiagnostics() {
   console.log(`  FRONTEND_URLS   : ${FRONTEND_URLS.join(', ')}`);
   console.log(`  BACKEND_URL     : ${BACKEND_URL}`);
   console.log('\n  --- Email (OTP dispatch) ---');
-  console.log(`    MAILJET_API_KEY     : ${present('MAILJET_API_KEY')}`);
-  console.log(`    MAILJET_API_SECRET  : ${present('MAILJET_API_SECRET')}`);
-  console.log(`    MAILJET_SENDER_EMAIL: ${present('MAILJET_SENDER_EMAIL')}`);
-  console.log(`    EMAIL_USER         : ${present('EMAIL_USER')}`);
-  console.log(`    EMAIL_APP_PASSWORD : ${present('EMAIL_APP_PASSWORD')}`);
+  console.log(`    BREVO_API_KEY     : ${present('BREVO_API_KEY')}`);
+  console.log(`    BREVO_SENDER_EMAIL: ${present('BREVO_SENDER_EMAIL')}`);
+  console.log(`    BREVO_SENDER_NAME : ${present('BREVO_SENDER_NAME')}`);
   console.log(`    SUPPORT_EMAIL      : ${present('SUPPORT_EMAIL')}`);
   console.log('\n  --- OAuth (Google only) ---');
   console.log(`    GOOGLE_CLIENT_ID     : ${present('GOOGLE_CLIENT_ID')}`);
