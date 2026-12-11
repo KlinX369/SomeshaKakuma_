@@ -83,7 +83,7 @@ exports.updateFinanceSettings = async (req, res) => {
           updatedBy: req.user._id,
         },
       },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
     return res.json(settings);
   } catch (error) {
@@ -214,7 +214,7 @@ exports.updatePayrollStatus = async (req, res) => {
     const record = await PayrollRecord.findOneAndUpdate(
       { _id: id, schoolId, status: expectedStatus },
       { $set: fields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!record) {
       const exists = await PayrollRecord.exists({ _id: id, schoolId });

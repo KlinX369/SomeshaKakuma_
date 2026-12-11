@@ -1,5 +1,6 @@
 const fs = require('fs');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const OpenAI = require('openai');
 const Staff = require('../models/Schema');
 const PlatformCourseEnrollment = require('../models/PlatformCourseEnrollment');
@@ -46,7 +47,13 @@ function getClientConfig() {
 
 function providerError(error) {
   const status = Number(error?.status || error?.response?.status);
-  const failure = status === 401 || status === 403
+  const providerCode = error?.code || error?.error?.code;
+  const providerMessage = `${error?.message || ''} ${error?.error?.message || ''}`.toLowerCase();
+  const creditsExhausted = ['credit_balance_exhausted', 'insufficient_quota'].includes(providerCode)
+    || /no credits remaining|credit balance exhausted/.test(providerMessage);
+  const failure = creditsExhausted
+    ? { statusCode: 503, code: 'AI_CREDITS_EXHAUSTED', message: 'The AI provider account has no remaining credits. Ask the platform administrator to add credits or configure another provider.' }
+    : status === 401 || status === 403
     ? { statusCode: 502, code: 'COURSE_ASSISTANT_AUTH_ERROR', message: 'The AI provider rejected the configured credentials. Check the backend API key and provider URL.' }
     : status === 429
       ? { statusCode: 429, code: 'COURSE_ASSISTANT_RATE_LIMITED', message: 'The AI provider rate limit was reached. Please try the course assistant again later.' }
@@ -59,15 +66,26 @@ function providerError(error) {
   return normalized;
 }
 
+function loadPublishedPdfLessons(pdfIds) {
+  return PlatformCourseLesson.find({
+    _id: mongoose.trusted({ $in: pdfIds }),
+    isPublished: true,
+  })
+    .select('courseId title filePath')
+    .select('+filePath')
+    .lean();
+}
+
 async function extractPdfText(filePath) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const document = await pdfjs.getDocument({
+  const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(await fs.promises.readFile(filePath)),
     isEvalSupported: false,
     useSystemFonts: true,
-  }).promise;
-  let text = '';
+  });
   try {
+    const document = await loadingTask.promise;
+    let text = '';
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
@@ -75,10 +93,10 @@ async function extractPdfText(filePath) {
       if (pageText) text += `\n[Page ${pageNumber}] ${pageText}`;
       if (text.length >= MAX_PDF_CHARACTERS) break;
     }
+    return text.slice(0, MAX_PDF_CHARACTERS);
   } finally {
-    await document.destroy();
+    await loadingTask.destroy();
   }
-  return text.slice(0, MAX_PDF_CHARACTERS);
 }
 
 async function getCachedPdfText(filePath) {
@@ -306,12 +324,7 @@ async function askIndividualLearnerQuestion(learnerId, message, history = []) {
   const pdfIds = unlockedLessons
     .filter(({ lesson }) => lesson.kind === 'pdf')
     .map(({ lesson }) => lesson._id);
-  const pdfFiles = pdfIds.length
-    ? await PlatformCourseLesson.find({ _id: { $in: pdfIds }, isPublished: true })
-      .select('courseId title filePath')
-      .select('+filePath')
-      .lean()
-    : [];
+  const pdfFiles = pdfIds.length ? await loadPublishedPdfLessons(pdfIds) : [];
   const pdfById = new Map(pdfFiles.map((lesson) => [String(lesson._id), lesson]));
   const sources = [];
   let remainingSourceCharacters = MAX_LEARNER_SOURCE_CHARACTERS;
@@ -485,5 +498,6 @@ module.exports = {
   splitRagChunks,
   cosineSimilarity,
   providerError,
+  loadPublishedPdfLessons,
   formatLearnerData,
 };

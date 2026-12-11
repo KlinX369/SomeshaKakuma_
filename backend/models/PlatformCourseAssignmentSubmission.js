@@ -18,5 +18,6 @@ const platformCourseAssignmentSubmissionSchema = new mongoose.Schema({
 
 platformCourseAssignmentSubmissionSchema.index({ assignmentId: 1, learnerId: 1 }, { unique: true });
 platformCourseAssignmentSubmissionSchema.index({ courseId: 1, status: 1, submittedAt: 1 });
+platformCourseAssignmentSubmissionSchema.index({ courseId: 1, learnerId: 1, submittedAt: -1 });
 
 module.exports = mongoose.model('PlatformCourseAssignmentSubmission', platformCourseAssignmentSubmissionSchema);

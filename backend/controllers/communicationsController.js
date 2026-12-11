@@ -107,7 +107,7 @@ async function ensureSpace(scope, createdBy) {
   return DiscussionSpace.findOneAndUpdate(
     scope,
     { $setOnInsert: { ...scope, createdBy } },
-    { new: true, upsert: true, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
   );
 }
 
@@ -330,7 +330,7 @@ exports.reactToPost = async (req, res) => {
       await DiscussionReaction.findOneAndUpdate(
         { postId: post._id, userId: req.user._id },
         { $set: { schoolId: req.user.schoolId, reaction } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
       );
     }
     const counts = await DiscussionReaction.aggregate([
@@ -400,7 +400,7 @@ exports.startConversation = async (req, res) => {
         instructorId,
       },
       { $setOnInsert: { schoolId: req.user.schoolId, classSubjectId, studentId: req.user._id, instructorId } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     ).populate('studentId instructorId', 'name photoUrl role').populate('classSubjectId');
     return res.status(201).json({ conversation });
   } catch (error) {
@@ -627,7 +627,7 @@ exports.setSafeguardingOfficer = async (req, res) => {
       schoolId: schoolIdOf(req.user),
       role: { $in: ['instructor', 'academic'] },
       isActive: true,
-    }, { $set: { safeguardingOfficer: req.body.enabled } }, { new: true })
+    }, { $set: { safeguardingOfficer: req.body.enabled } }, { returnDocument: 'after' })
       .select('_id name role safeguardingOfficer')
       .lean();
     if (!target) throw fail(404, 'Active instructor or academic staff member not found.');

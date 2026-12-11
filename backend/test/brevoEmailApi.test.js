@@ -7,6 +7,8 @@ const envKeys = [
   'BREVO_SENDER_EMAIL',
   'BREVO_SENDER_NAME',
   'SUPPORT_EMAIL',
+  'FRONTEND_URL',
+  'EMAIL_BRAND_LOGO_URL',
   'BREVO_SMTP_LOGIN',
   'BREVO_SMTP_KEY',
   'MAILJET_API_KEY',
@@ -31,6 +33,8 @@ test('Brevo API sends OTP, security, and PDF report emails', async (t) => {
   process.env.BREVO_SENDER_EMAIL = 'verified-sender@example.test';
   process.env.BREVO_SENDER_NAME = 'SomeshaKakuma Test';
   process.env.SUPPORT_EMAIL = 'support@example.test';
+  process.env.FRONTEND_URL = 'https://somesha.example.test';
+  delete process.env.EMAIL_BRAND_LOGO_URL;
   process.env.BREVO_SMTP_LOGIN = 'ignored-smtp-login@example.test';
   process.env.BREVO_SMTP_KEY = 'ignored-smtp-key';
   process.env.MAILJET_API_KEY = 'ignored-mailjet-key';
@@ -78,10 +82,12 @@ test('Brevo API sends OTP, security, and PDF report emails', async (t) => {
   assert.match(otp.subject, /password reset code/i);
   assert.match(otp.textContent, /123456/);
   assert.deepEqual(otp.replyTo, { email: 'support@example.test' });
+  assert.match(otp.htmlContent, /https:\/\/somesha\.example\.test\/web-app-manifest-512x512\.png/);
 
   const security = JSON.parse(requests[1].options.body);
   assert.deepEqual(security.to, [{ email: 'staff@example.test' }]);
   assert.match(security.htmlContent, /A new device signed in\./);
+  assert.match(security.htmlContent, /alt="SomeshaKakuma logo"/);
 
   const report = JSON.parse(requests[2].options.body);
   assert.deepEqual(report.sender, {
@@ -93,6 +99,7 @@ test('Brevo API sends OTP, security, and PDF report emails', async (t) => {
     content: pdfBuffer.toString('base64'),
   }]);
   assert.match(report.attachment[0].name, /\.pdf$/);
+  assert.match(report.htmlContent, /https:\/\/somesha\.example\.test\/web-app-manifest-512x512\.png/);
 });
 
 test('SMTP and legacy provider credentials cannot replace the Brevo API key', async (t) => {

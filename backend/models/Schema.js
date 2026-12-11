@@ -203,5 +203,7 @@ const staffSchema = new mongoose.Schema(
 );
 
 staffSchema.index({ schoolId: 1, role: 1 });
+staffSchema.index({ role: 1, isActive: 1 });
+staffSchema.index({ schoolId: 1, role: 1, isActive: 1 });
 
 module.exports = mongoose.model('Staff', staffSchema);

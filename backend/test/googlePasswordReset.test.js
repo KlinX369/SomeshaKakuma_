@@ -1,19 +1,23 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const assertSafeMongooseFilter = require('../test-support/assertSafeMongooseFilter');
 
 const originalNodeEnv = process.env.NODE_ENV;
 process.env.NODE_ENV = 'production';
 
-const emailService = require('../utils/sendEmail');
-const originalSendOTPEmail = emailService.sendOTPEmail;
-const originalSendSecurityEmail = emailService.sendSecurityEmail;
+const emailOutbox = require('../services/emailOutboxService');
+const originalEnqueueEmail = emailOutbox.enqueueEmail;
 let deliveredOtp;
-let failOtpDelivery = false;
-emailService.sendOTPEmail = async (_email, otp, purpose) => {
-  if (failOtpDelivery) throw new Error('test mail transport failure');
-  deliveredOtp = { otp, purpose };
+let failEmailQueue = false;
+emailOutbox.enqueueEmail = async ({ template, payload }) => {
+  if (failEmailQueue) throw new Error('test email queue failure');
+  if (template === 'password-reset' || template === 'authentication') {
+    deliveredOtp = {
+      otp: payload.otp,
+      purpose: template === 'password-reset' ? 'password-reset' : 'authentication',
+    };
+  }
 };
-emailService.sendSecurityEmail = async () => {};
 
 const Schema = require('../models/Schema');
 const authController = require('../controllers/authController');
@@ -52,8 +56,7 @@ test('Google-only accounts can receive a reset OTP and set a password', async (t
   t.after(() => {
     Schema.findOne = originalFindOne;
     Schema.updateOne = originalUpdateOne;
-    emailService.sendOTPEmail = originalSendOTPEmail;
-    emailService.sendSecurityEmail = originalSendSecurityEmail;
+    emailOutbox.enqueueEmail = originalEnqueueEmail;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
   });
@@ -88,9 +91,11 @@ test('Google-only accounts can receive a reset OTP and set a password', async (t
   assert.equal(resetResult.statusCode, 200);
   assert.equal(updates[1][1].$addToSet.authMethods, 'password');
   assert.ok(updates[1][1].$set.password);
+  const resetFilter = assertSafeMongooseFilter(updates[1][0]);
+  assert.ok(resetFilter.resetPasswordExpire.$gt instanceof Date);
 });
 
-test('a failed reset email clears its unusable OTP and resend cooldown', async (t) => {
+test('a failed reset email enqueue clears its unusable OTP and resend cooldown', async (t) => {
   const originalFindOne = Schema.findOne;
   const originalUpdateOne = Schema.updateOne;
   const user = {
@@ -100,13 +105,14 @@ test('a failed reset email clears its unusable OTP and resend cooldown', async (
     otpLastSentAt: null,
     save: async () => user,
   };
-  failOtpDelivery = true;
+  failEmailQueue = true;
   Schema.findOne = () => ({ select: async () => user });
   Schema.updateOne = async () => ({ matchedCount: 1 });
   t.after(() => {
     Schema.findOne = originalFindOne;
     Schema.updateOne = originalUpdateOne;
-    failOtpDelivery = false;
+    failEmailQueue = false;
+    emailOutbox.enqueueEmail = originalEnqueueEmail;
   });
 
   const res = response();

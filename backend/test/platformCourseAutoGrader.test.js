@@ -3,6 +3,7 @@ const test = require('node:test');
 const {
   distributeScore,
   gradeSubmission,
+  normalizeGradingProviderError,
   parseGradeResponse,
   splitSubmissionIntoChunks,
 } = require('../services/platformCourseAutoGrader');
@@ -62,4 +63,18 @@ test('reports missing AI configuration instead of returning a fabricated grade',
       else process.env[name] = original[name];
     });
   }
+});
+
+test('classifies exhausted AI credits while preserving the admin-review fallback message', () => {
+  const error = normalizeGradingProviderError({
+    status: 429,
+    code: 'credit_balance_exhausted',
+    message: 'You have no credits remaining.',
+  });
+
+  assert.equal(error.statusCode, 503);
+  assert.equal(error.code, 'COURSE_GRADING_CREDITS_EXHAUSTED');
+  assert.match(error.message, /administrator review/i);
+  const unrelated = new Error('Temporary provider outage.');
+  assert.equal(normalizeGradingProviderError(unrelated), unrelated);
 });

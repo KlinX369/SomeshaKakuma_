@@ -1,8 +1,15 @@
+const mongoose = require('mongoose');
 const PlatformCourseActivity = require('../models/PlatformCourseActivity');
+const PlatformCourseActiveTime = require('../models/PlatformCourseActiveTime');
 const PlatformCourseEnrollment = require('../models/PlatformCourseEnrollment');
 const Staff = require('../models/Schema');
 
 const DEFAULT_CHAPTER_TITLE = 'Course introduction';
+const HEARTBEAT_MAX_INTERVAL_SECONDS = 60;
+const HEARTBEAT_MIN_INTERVAL_MS = 10 * 1000;
+const MAX_ACTIVE_SECONDS_PER_DAY = 8 * 60 * 60;
+const MAX_HEARTBEATS_PER_SESSION = 600;
+const MAX_SESSIONS_PER_DAY = 20;
 
 function dateKeyInNairobi(value = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -82,7 +89,7 @@ async function upsertActivity({ courseId, learnerId, eventType, eventKey, dateKe
     return await PlatformCourseActivity.findOneAndUpdate(
       { courseId, learnerId, eventKey },
       { $setOnInsert: { courseId, learnerId, eventType, eventKey, dateKey, xpEarned } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   } catch (error) {
     if (error.code === 11000) return null;
@@ -99,6 +106,184 @@ async function recordCourseVisit(courseId, learnerId, now = new Date()) {
     eventKey: `visit:${dateKey}`,
     dateKey,
   });
+}
+
+async function recordCourseHeartbeat({
+  courseId,
+  learnerId,
+  sessionId,
+  heartbeatId,
+  active,
+  now = new Date(),
+}) {
+  const validIdentifier = (value) => (
+    typeof value === 'string'
+    && value.length >= 1
+    && value.length <= 80
+    && /^[A-Za-z0-9._:-]+$/.test(value)
+  );
+  if (!validIdentifier(sessionId) || !validIdentifier(heartbeatId)) {
+    const error = new Error('Provide valid sessionId and heartbeatId values.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const dateKey = dateKeyInNairobi(now);
+  const filter = { courseId, learnerId, dateKey };
+  await PlatformCourseActiveTime.findOneAndUpdate(
+    filter,
+    { $setOnInsert: { ...filter, activeSeconds: 0, sessions: [] } },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+  );
+
+  const findCurrent = async () => {
+    const current = await PlatformCourseActiveTime.findOne(filter).lean();
+    return {
+      document: current,
+      session: current?.sessions?.find((item) => item.sessionId === sessionId),
+    };
+  };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { document, session } = await findCurrent();
+    if (session?.heartbeatIds.includes(heartbeatId)) {
+      return { accepted: false, activeSeconds: session.activeSeconds || 0 };
+    }
+    if (session && session.heartbeatIds.length >= MAX_HEARTBEATS_PER_SESSION) {
+      return { accepted: false, activeSeconds: session.activeSeconds || 0 };
+    }
+
+    if (active !== true) {
+      if (!session) {
+        if (document.sessions.length >= MAX_SESSIONS_PER_DAY) {
+          return { accepted: false, activeSeconds: 0 };
+        }
+        const closedSession = await PlatformCourseActiveTime.findOneAndUpdate(
+          {
+            ...filter,
+            sessions: { $not: { $elemMatch: { sessionId } } },
+          },
+          {
+            $push: {
+              sessions: {
+                sessionId,
+                activeSeconds: 0,
+                lastHeartbeatAt: null,
+                heartbeatIds: [heartbeatId],
+              },
+            },
+          },
+          { returnDocument: 'after' }
+        );
+        if (closedSession) return { accepted: true, activeSeconds: 0 };
+        continue;
+      }
+      const updated = await PlatformCourseActiveTime.findOneAndUpdate(
+        {
+          ...filter,
+          sessions: {
+            $elemMatch: {
+              sessionId,
+              lastHeartbeatAt: session.lastHeartbeatAt,
+              heartbeatIds: { $ne: heartbeatId },
+            },
+          },
+        },
+        {
+          $set: { 'sessions.$.lastHeartbeatAt': null },
+          $addToSet: { 'sessions.$.heartbeatIds': heartbeatId },
+        },
+        { returnDocument: 'after' }
+      );
+      if (updated) return { accepted: true, activeSeconds: session.activeSeconds || 0 };
+      continue;
+    }
+
+    if (!session) {
+      if (document.sessions.length >= MAX_SESSIONS_PER_DAY) {
+        return { accepted: false, activeSeconds: 0 };
+      }
+      const createdSession = await PlatformCourseActiveTime.findOneAndUpdate(
+        {
+          ...filter,
+          sessions: { $not: { $elemMatch: { sessionId } } },
+        },
+        {
+          $push: {
+            sessions: {
+              sessionId,
+              activeSeconds: 0,
+              lastHeartbeatAt: now,
+              heartbeatIds: [heartbeatId],
+            },
+          },
+        },
+        { returnDocument: 'after' }
+      );
+      if (createdSession) return { accepted: true, activeSeconds: 0 };
+      continue;
+    }
+
+    const previousAt = session.lastHeartbeatAt ? new Date(session.lastHeartbeatAt) : null;
+    if (!previousAt) {
+      const started = await PlatformCourseActiveTime.findOneAndUpdate(
+        {
+          ...filter,
+          sessions: {
+            $elemMatch: {
+              sessionId,
+              lastHeartbeatAt: null,
+              heartbeatIds: { $ne: heartbeatId },
+            },
+          },
+        },
+        {
+          $set: { 'sessions.$.lastHeartbeatAt': now },
+          $addToSet: { 'sessions.$.heartbeatIds': heartbeatId },
+        },
+        { returnDocument: 'after' }
+      );
+      if (started) return { accepted: true, activeSeconds: session.activeSeconds || 0 };
+      continue;
+    }
+    const elapsedSeconds = previousAt
+      ? Math.floor((now.getTime() - previousAt.getTime()) / 1000)
+      : 0;
+    const shouldCredit = elapsedSeconds >= HEARTBEAT_MIN_INTERVAL_MS / 1000;
+    const creditSeconds = shouldCredit
+      ? Math.min(elapsedSeconds, HEARTBEAT_MAX_INTERVAL_SECONDS)
+      : 0;
+    const query = {
+      ...filter,
+      sessions: {
+        $elemMatch: {
+          sessionId,
+          lastHeartbeatAt: previousAt,
+          heartbeatIds: { $ne: heartbeatId },
+          ...(shouldCredit
+            ? { activeSeconds: { $lte: MAX_ACTIVE_SECONDS_PER_DAY - creditSeconds } }
+            : {}),
+        },
+      },
+      ...(creditSeconds
+        ? { activeSeconds: { $lte: MAX_ACTIVE_SECONDS_PER_DAY - creditSeconds } }
+        : {}),
+    };
+    const changes = { $addToSet: { 'sessions.$.heartbeatIds': heartbeatId } };
+    if (creditSeconds) {
+      changes.$inc = {
+        activeSeconds: creditSeconds,
+        'sessions.$.activeSeconds': creditSeconds,
+      };
+      changes.$set = { 'sessions.$.lastHeartbeatAt': now };
+    }
+    const updated = await PlatformCourseActiveTime.findOneAndUpdate(query, changes, { returnDocument: 'after' });
+    if (updated) {
+      const updatedSession = updated.sessions.find((item) => item.sessionId === sessionId);
+      return { accepted: Boolean(creditSeconds), activeSeconds: updatedSession.activeSeconds };
+    }
+  }
+  const { session } = await findCurrent();
+  return { accepted: false, activeSeconds: session?.activeSeconds || 0 };
 }
 
 async function awardLessonXp(courseId, learnerId, lessonId, now = new Date()) {
@@ -129,7 +314,7 @@ async function awardAssignmentXp(courseId, learnerId, assignment, submission, no
       $set: { eventType: 'assignment_graded', dateKey, xpEarned },
       $setOnInsert: { courseId, learnerId },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 }
 
@@ -193,7 +378,7 @@ async function getCourseLeaderboard(courseId, learnerId) {
     ...(current ? [String(current._id)] : []),
     ...(previousWeek[0] ? [String(previousWeek[0]._id)] : []),
   ]);
-  const users = await Staff.find({ _id: { $in: [...userIds] } }).select('name').lean();
+  const users = await Staff.find({ _id: mongoose.trusted({ $in: [...userIds] }) }).select('name').lean();
   const namesById = new Map(users.map((user) => [String(user._id), user.name || 'Learner']));
   const leaderboard = topRows.map((item, index) => ({
     learnerId: String(item._id),
@@ -256,6 +441,7 @@ module.exports = {
   getChapter,
   getCourseUnits,
   dateKeyInNairobi,
+  recordCourseHeartbeat,
   recordCourseVisit,
   awardLessonXp,
   awardAssignmentXp,

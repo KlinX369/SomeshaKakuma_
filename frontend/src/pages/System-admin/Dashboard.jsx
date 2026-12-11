@@ -179,12 +179,23 @@ export default function SystemAdminDashboard() {
 
   useEffect(() => {
     const t = window.setTimeout(() => { void load(); }, 0);
-    const r = setInterval(() => { void load(); }, 10000); // Poll every 10s
+    let refreshRunning = false;
+    const refresh = async () => {
+      if (refreshRunning || document.visibilityState !== 'visible') return;
+      refreshRunning = true;
+      try { await load(); } finally { refreshRunning = false; }
+    };
+    const r = setInterval(refresh, 60000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
     const c = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       clearTimeout(t);
       clearInterval(r);
       clearInterval(c);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 

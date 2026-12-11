@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const PlatformPricing = require('../models/PlatformPricing');
 const PlatformPurchase = require('../models/PlatformPurchase');
 const PlatformDonation = require('../models/PlatformDonation');
@@ -11,6 +11,7 @@ const PlatformLicense = require('../models/PlatformLicense');
 const School = require('../models/School');
 const Staff = require('../models/Schema');
 const mpesaController = require('./mpesaController');
+const { invalidateTenantAccessCache } = require('../middleware/authMiddleware');
 const {
   creditSubscriptionPayment,
   creditPlatformDonation,
@@ -308,7 +309,7 @@ exports.updatePricing = async (req, res) => {
         },
         $setOnInsert: { key: 'default' },
       },
-      { new: true, upsert: true, runValidators: true }
+      { returnDocument: 'after', upsert: true, runValidators: true }
     ).lean();
     return res.status(200).json({
       ...pricing,
@@ -729,7 +730,7 @@ exports.approvePurchase = async (req, res) => {
           },
           $setOnInsert: { createdBy: req.user._id },
         },
-        { new: true, upsert: true, runValidators: true, session }
+        { returnDocument: 'after', upsert: true, runValidators: true, session }
       );
       purchase.status = 'approved';
       purchase.approvedBy = req.user._id;
@@ -791,7 +792,7 @@ exports.resendInvitation = async (req, res) => {
     const admin = await Staff.findOneAndUpdate(
       { _id: adminId, isActive: false },
       { $set: { invitationTokenHash: hashToken(rawToken), invitationExpiresAt: expiresAt } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('name email');
     if (!admin) return res.status(409).json({ message: 'The administrator has already activated this account.' });
 
@@ -984,8 +985,9 @@ exports.freezeTenant = async (req, res) => {
           createdBy: req.user._id,
         },
       },
-      { new: true, upsert: true, runValidators: true }
+      { returnDocument: 'after', upsert: true, runValidators: true }
     );
+    invalidateTenantAccessCache(tenantType, tenantId);
     return res.status(200).json({
       message: 'Tenant access frozen. Existing records and uploaded data have been preserved.',
       license,
@@ -1102,6 +1104,7 @@ exports.renewTenantLicense = async (req, res) => {
       return { license, transaction };
     });
 
+    invalidateTenantAccessCache(tenantType, tenantId);
     return res.status(200).json({
       message: 'Payment reconciled. Tenant access is active and its license period has started or been extended.',
       license: result.license,

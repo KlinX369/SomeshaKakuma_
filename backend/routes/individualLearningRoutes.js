@@ -37,6 +37,14 @@ const assignmentSubmissionLimiter = rateLimit({
   skip: skipLimitsInTests,
   message: { message: 'Too many task submissions. Try again in 15 minutes.' },
 });
+const courseHeartbeatLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  skip: skipLimitsInTests,
+  message: { message: 'Too many course activity heartbeats. Try again in 15 minutes.' },
+});
 const courseAssistantLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 10,
@@ -57,9 +65,11 @@ const learningAssistantLimiter = rateLimit({
 router.get('/certificates/verify/:code', verificationLimiter, controller.verifyCertificate);
 router.use(protect, authorize('individual'));
 router.get('/courses', controller.listCourses);
+router.get('/grades', controller.listLearnerGrades);
 router.post('/assistant', learningAssistantLimiter, controller.askLearningAssistant);
 router.post('/courses/:courseId/enroll', controller.enroll);
 router.post('/courses/:courseId/activity/visit', controller.recordCourseVisit);
+router.post('/courses/:courseId/activity/heartbeat', courseHeartbeatLimiter, controller.recordCourseHeartbeat);
 router.get('/courses/:courseId/leaderboard', controller.getCourseLeaderboard);
 router.post('/courses/:courseId/assistant', courseAssistantLimiter, controller.askCourseAssistant);
 router.get('/courses/:courseId', controller.getCourse);

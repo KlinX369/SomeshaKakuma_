@@ -101,6 +101,28 @@ const avatarUpload = multer({
   },
 });
 
+const courseThumbnailUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => {
+      const dir = path.join(UPLOAD_ROOT, 'platform-course-thumbnails');
+      fs.mkdirSync(dir, { recursive: true });
+      callback(null, dir);
+    },
+    filename: (_req, file, callback) => {
+      const extension = path.extname(file.originalname || '').toLowerCase();
+      callback(null, `${Date.now()}-${crypto.randomBytes(12).toString('hex')}${extension}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const extension = path.extname(file.originalname || '').toLowerCase();
+    if (logoTypes.has(extension) && uploadTypes[extension] === file.mimetype) return callback(null, true);
+    const error = new Error('Use a PNG, JPEG, or WebP course thumbnail no larger than 5 MB.');
+    error.statusCode = 400;
+    return callback(error);
+  },
+});
+
 async function hasValidFileSignature(filePath, mimeType) {
   const handle = await fs.promises.open(filePath, 'r');
   const header = Buffer.alloc(16);
@@ -148,6 +170,7 @@ module.exports = {
   upload,
   imageUpload,
   avatarUpload,
+  courseThumbnailUpload,
   assignmentUpload,
   UPLOAD_ROOT,
   normalizeContext,

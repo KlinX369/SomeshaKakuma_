@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const PlatformLicense = require('../models/PlatformLicense');
 const PlatformLicenseReminder = require('../models/PlatformLicenseReminder');
 const School = require('../models/School');
@@ -47,15 +48,15 @@ async function claimReminder(license, recipient, reminderDate, daysRemaining, no
       {
         ...key,
         $or: [
-          { status: 'failed', lastAttemptAt: { $lt: new Date(now.getTime() - RETRY_AFTER_MS) } },
-          { status: 'sending', lastAttemptAt: { $lt: new Date(now.getTime() - RETRY_AFTER_MS) } },
+          { status: 'failed', lastAttemptAt: mongoose.trusted({ $lt: new Date(now.getTime() - RETRY_AFTER_MS) }) },
+          { status: 'sending', lastAttemptAt: mongoose.trusted({ $lt: new Date(now.getTime() - RETRY_AFTER_MS) }) },
         ],
       },
       {
         $set: { status: 'sending', daysRemaining, lastAttemptAt: now, lastError: '' },
         $inc: { attempts: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 }
@@ -76,8 +77,8 @@ async function runLicenseReminders(now = new Date()) {
   const [licenses, recipients] = await Promise.all([
     PlatformLicense.find({
       status: 'active',
-      billingPeriod: { $ne: 'lifetime' },
-      expiresAt: { $ne: null },
+      billingPeriod: mongoose.trusted({ $ne: 'lifetime' }),
+      expiresAt: mongoose.trusted({ $ne: null }),
     }).select('tenantType tenantId billingPeriod expiresAt').lean(),
     Staff.find({ role: 'system-admin', isActive: true })
       .select('name email')

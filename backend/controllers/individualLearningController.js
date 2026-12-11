@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const PlatformCourse = require('../models/PlatformCourse');
 const PlatformCourseLesson = require('../models/PlatformCourseLesson');
@@ -15,24 +16,34 @@ const { storeCourseFile, isCourseFilePath } = require('../services/platformCours
 const {
   decryptCode,
   getCourseProgress,
+  getCourseProgressMany,
   refreshEnrollmentCompletion,
   verifyCourseCertificate,
   verificationUrl,
 } = require('../services/platformCourseCertificateService');
 const { HASH_PATTERN } = require('../services/documentVerificationService');
+const {
+  answerMatchesLesson,
+  createLessonCompletionCheck,
+} = require('../services/platformCourseCompletionChecks');
 const { gradeSubmission: gradeCourseSubmission } = require('../services/platformCourseAutoGrader');
+const { recordGradeEvent } = require('../services/platformCourseGradeHistory');
 const {
   awardAssignmentXp,
   awardLessonXp,
   getChapter,
   getCourseLeaderboard,
   getCourseUnits,
+  recordCourseHeartbeat,
   recordCourseVisit,
 } = require('../services/platformCourseLearningService');
 const {
   askPlatformCourseQuestion,
   askIndividualLearnerQuestion,
 } = require('../services/platformCourseAssistantService');
+const { UPLOAD_ROOT, hasValidFileSignature } = require('../middleware/upload');
+
+const COURSE_THUMBNAIL_ROOT = path.join(UPLOAD_ROOT, 'platform-course-thumbnails');
 
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 const validId = (id) => mongoose.isValidObjectId(id);
@@ -46,35 +57,43 @@ function cleanText(value, maxLength) {
   return String(value || '').trim().slice(0, maxLength);
 }
 
-function normalizeLessonAnswer(value) {
-  return String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+async function removeCourseThumbnail(filePath) {
+  if (!filePath) return;
+  try {
+    await fs.promises.unlink(filePath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('[PLATFORM COURSE THUMBNAIL CLEANUP ERROR]', error);
+  }
 }
 
-function createLessonCompletionCheck(questionValue, answerValue) {
-  const question = cleanText(questionValue, 1000);
-  const answer = normalizeLessonAnswer(answerValue);
-  if (!question || answer.length < 8 || answer.length > 200) {
-    const error = new Error('Each lesson needs a completion question and an answer of 8 to 200 characters.');
+async function uploadedCourseThumbnailUrl(req, file) {
+  const expectedDirectory = path.resolve(COURSE_THUMBNAIL_ROOT);
+  if (path.resolve(path.dirname(file.path)) !== expectedDirectory) {
+    const error = new Error('The course thumbnail upload location is invalid.');
     error.statusCode = 400;
     throw error;
   }
-  const salt = crypto.randomBytes(16);
-  return {
-    completionQuestion: question,
-    completionAnswerSalt: salt.toString('hex'),
-    completionAnswerHash: crypto.scryptSync(answer, salt, 32).toString('hex'),
-  };
+  if (!await hasValidFileSignature(file.path, file.mimetype)) {
+    const error = new Error('The uploaded file is not a valid PNG, JPEG, or WebP image.');
+    error.statusCode = 400;
+    throw error;
+  }
+  return `${req.protocol}://${req.get('host')}/uploads/platform-course-thumbnails/${encodeURIComponent(file.filename)}`;
 }
 
-function answerMatchesLesson(answerValue, saltHex, hashHex) {
-  if (!/^[a-f0-9]{32}$/i.test(String(saltHex || '')) || !/^[a-f0-9]{64}$/i.test(String(hashHex || ''))) {
-    return false;
+function localCourseThumbnailPath(value, req) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== `${req.protocol}://${req.get('host')}`) return null;
+    const prefix = '/uploads/platform-course-thumbnails/';
+    if (!url.pathname.startsWith(prefix)) return null;
+    const filename = decodeURIComponent(url.pathname.slice(prefix.length));
+    if (!/^[a-zA-Z0-9._-]+$/.test(filename)) return null;
+    const filePath = path.resolve(COURSE_THUMBNAIL_ROOT, filename);
+    return path.dirname(filePath) === path.resolve(COURSE_THUMBNAIL_ROOT) ? filePath : null;
+  } catch (_error) {
+    return null;
   }
-  const answer = normalizeLessonAnswer(answerValue);
-  if (answer.length < 1 || answer.length > 200) return false;
-  const expected = Buffer.from(hashHex, 'hex');
-  const actual = crypto.scryptSync(answer, Buffer.from(saltHex, 'hex'), 32);
-  return crypto.timingSafeEqual(actual, expected);
 }
 
 function validHttpsUrl(value) {
@@ -129,6 +148,7 @@ function courseView(course, enrollment = null, progress = null) {
     code: course.code,
     title: course.title,
     description: course.description,
+    thumbnailUrl: course.thumbnailUrl || '',
     category: course.category,
     level: course.level,
     certificateFee: course.certificateFee,
@@ -160,6 +180,25 @@ async function findEnrolledProgress(courseId, learnerId) {
 async function validateCourseFields(body, current = {}) {
   const title = body.title === undefined ? current.title : cleanText(body.title, 200);
   const description = body.description === undefined ? current.description : cleanText(body.description, 5000);
+  if (body.thumbnailUrl !== undefined && typeof body.thumbnailUrl !== 'string') {
+    const error = new Error('Course thumbnail URL must be a string.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const rawThumbnailUrl = body.thumbnailUrl === undefined
+    ? (current.thumbnailUrl || '')
+    : body.thumbnailUrl.trim();
+  if (rawThumbnailUrl.length > 2048) {
+    const error = new Error('Course thumbnail URL must be 2,048 characters or fewer.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const thumbnailUrl = rawThumbnailUrl;
+  if (thumbnailUrl && !validHttpsUrl(thumbnailUrl)) {
+    const error = new Error('Course thumbnail must be a valid HTTPS image URL.');
+    error.statusCode = 400;
+    throw error;
+  }
   const category = body.category === undefined ? current.category : cleanText(body.category, 120);
   const level = body.level === undefined ? current.level : cleanText(body.level, 80);
   const fee = body.certificateFee === undefined ? current.certificateFee : Number(body.certificateFee);
@@ -178,7 +217,7 @@ async function validateCourseFields(body, current = {}) {
     error.statusCode = 400;
     throw error;
   }
-  return { title, description, category, level, certificateFee: fee };
+  return { title, description, thumbnailUrl, category, level, certificateFee: fee };
 }
 
 exports.listAdminCourses = async (_req, res) => {
@@ -187,7 +226,10 @@ exports.listAdminCourses = async (_req, res) => {
     const rows = await Promise.all(courses.map(async (course) => {
       const [lessons, assignments, enrollmentCount] = await Promise.all([
         PlatformCourseLesson.find({ courseId: course._id }).sort({ chapterOrderIndex: 1, orderIndex: 1 }).lean(),
-        PlatformCourseAssignment.find({ courseId: course._id }).sort({ chapterOrderIndex: 1, orderIndex: 1 }).lean(),
+        PlatformCourseAssignment.find({ courseId: course._id })
+          .select('+answerKey')
+          .sort({ chapterOrderIndex: 1, orderIndex: 1 })
+          .lean(),
         PlatformCourseEnrollment.countDocuments({ courseId: course._id }),
       ]);
       return {
@@ -206,8 +248,10 @@ exports.listAdminCourses = async (_req, res) => {
 };
 
 exports.createCourse = async (req, res) => {
+  let uploadedPath = req.file?.path;
   try {
     const fields = await validateCourseFields(req.body || {});
+    if (req.file) fields.thumbnailUrl = await uploadedCourseThumbnailUrl(req, req.file);
     const course = await PlatformCourse.create({
       ...fields,
       code: crypto.randomBytes(4).toString('hex').toUpperCase(),
@@ -215,16 +259,22 @@ exports.createCourse = async (req, res) => {
     });
     return res.status(201).json({ course });
   } catch (error) {
+    await removeCourseThumbnail(uploadedPath);
     return respondError(res, error, 'Unable to create the course.', '[PLATFORM COURSE CREATE ERROR]');
   }
 };
 
 exports.updateCourse = async (req, res) => {
+  let uploadedPath = req.file?.path;
   try {
     if (!validId(req.params.courseId)) return res.status(404).json({ message: 'Course not found.' });
     const course = await PlatformCourse.findById(req.params.courseId);
     if (!course) return res.status(404).json({ message: 'Course not found.' });
-    const fields = await validateCourseFields(req.body || {}, course);
+    const previousThumbnailUrl = course.thumbnailUrl || '';
+    const body = req.file
+      ? { ...(req.body || {}), thumbnailUrl: await uploadedCourseThumbnailUrl(req, req.file) }
+      : (req.body || {});
+    const fields = await validateCourseFields(body, course);
     const nextStatus = req.body.status || course.status;
     if (nextStatus === 'published') {
       const lessons = await PlatformCourseLesson.find({ courseId: course._id, isPublished: true })
@@ -240,8 +290,16 @@ exports.updateCourse = async (req, res) => {
       publishedAt: nextStatus === 'published' ? (course.publishedAt || new Date()) : course.publishedAt,
     });
     await course.save();
+    if (uploadedPath) {
+      const previousThumbnailPath = localCourseThumbnailPath(previousThumbnailUrl, req);
+      if (previousThumbnailPath && previousThumbnailPath !== path.resolve(uploadedPath)) {
+        await removeCourseThumbnail(previousThumbnailPath);
+      }
+      uploadedPath = null;
+    }
     return res.json({ course });
   } catch (error) {
+    await removeCourseThumbnail(uploadedPath);
     return respondError(res, error, 'Unable to update the course.', '[PLATFORM COURSE UPDATE ERROR]');
   }
 };
@@ -432,6 +490,7 @@ exports.createAssignment = async (req, res) => {
       title,
       instructions: cleanText(req.body?.instructions, 10000),
       gradingCriteria: cleanText(req.body?.gradingCriteria, 5000),
+      answerKey: cleanText(req.body?.answerKey, 10000),
       ...chapterFields(req.body || {}),
       isRequired: req.body?.isRequired !== false && req.body?.isRequired !== 'false',
       isPublished: req.body?.isPublished !== false && req.body?.isPublished !== 'false',
@@ -450,7 +509,7 @@ exports.updateAssignment = async (req, res) => {
     const assignment = await PlatformCourseAssignment.findOne({
       _id: req.params.assignmentId,
       courseId: req.params.courseId,
-    });
+    }).select('+answerKey');
     if (!assignment) return res.status(404).json({ message: 'Course assignment not found.' });
     const maxScore = req.body?.maxScore === undefined ? assignment.maxScore : Number(req.body.maxScore);
     const passMark = req.body?.passMark === undefined ? assignment.passMark : Number(req.body.passMark);
@@ -461,7 +520,7 @@ exports.updateAssignment = async (req, res) => {
     const gradeAboveMaximum = await PlatformCourseAssignmentSubmission.exists({
       assignmentId: assignment._id,
       status: 'graded',
-      score: { $gt: maxScore },
+      score: mongoose.trusted({ $gt: maxScore }),
     });
     if (gradeAboveMaximum) {
       return res.status(409).json({ message: 'Maximum score cannot be lower than an existing learner grade.' });
@@ -469,6 +528,7 @@ exports.updateAssignment = async (req, res) => {
     if (req.body?.title !== undefined) assignment.title = cleanText(req.body.title, 200);
     if (req.body?.instructions !== undefined) assignment.instructions = cleanText(req.body.instructions, 10000);
     if (req.body?.gradingCriteria !== undefined) assignment.gradingCriteria = cleanText(req.body.gradingCriteria, 5000);
+    if (req.body?.answerKey !== undefined) assignment.answerKey = cleanText(req.body.answerKey, 10000);
     if (req.body?.chapterTitle !== undefined || req.body?.chapterOrderIndex !== undefined ||
         req.body?.subtopicTitle !== undefined) {
       Object.assign(assignment, chapterFields(req.body || {}, assignment));
@@ -512,7 +572,7 @@ exports.listSubmissions = async (req, res) => {
     const [needsReview, graded] = await Promise.all([
       withDetails(PlatformCourseAssignmentSubmission.find({
         ...filter,
-        status: { $in: ['submitted', 'review'] },
+        status: mongoose.trusted({ $in: ['submitted', 'review'] }),
       }).sort({ submittedAt: 1 }).limit(500)),
       withDetails(PlatformCourseAssignmentSubmission.find({
         ...filter,
@@ -548,6 +608,13 @@ exports.gradeSubmission = async (req, res) => {
     submission.reviewedBy = req.user._id;
     submission.reviewedAt = new Date();
     await submission.save();
+    await recordGradeEvent({
+      courseId: submission.courseId,
+      learnerId: submission.learnerId,
+      assignment,
+      score,
+      gradedAt: submission.reviewedAt,
+    });
     await awardAssignmentXp(submission.courseId, submission.learnerId, assignment, submission);
     const progress = await getCourseProgress(submission.courseId, submission.learnerId);
     if (progress) await refreshEnrollmentCompletion(progress);
@@ -566,7 +633,7 @@ exports.getCertificateTemplate = async (_req, res) => {
     const template = await PlatformCertificateTemplate.findOneAndUpdate(
       { key: 'default' },
       { $setOnInsert: { key: 'default' } },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     ).lean();
     return res.json({ template });
   } catch (error) {
@@ -596,7 +663,7 @@ exports.updateCertificateTemplate = async (req, res) => {
           updatedBy: req.user._id,
         },
       },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
     return res.json({ template });
   } catch (error) {
@@ -604,16 +671,87 @@ exports.updateCertificateTemplate = async (req, res) => {
   }
 };
 
+exports.listLearnerGrades = async (req, res) => {
+  try {
+    const enrollments = await PlatformCourseEnrollment.find({ learnerId: req.user._id })
+      .select('courseId')
+      .lean();
+    if (!enrollments.length) return res.json({ courses: [] });
+
+    const courseIds = enrollments.map((enrollment) => enrollment.courseId);
+    const courses = await PlatformCourse.find({
+      _id: mongoose.trusted({ $in: courseIds }),
+      status: 'published',
+    })
+      .select('title description thumbnailUrl category level')
+      .sort({ title: 1 })
+      .lean();
+    const progressByCourse = await getCourseProgressMany(courses, req.user._id);
+    const gradebooks = courses.map((course) => {
+      const progress = progressByCourse.get(String(course._id));
+      if (!progress) return null;
+      const units = getCourseUnits(progress);
+      const unitsByKey = new Map(units.map((unit) => [unit.id, unit]));
+      return {
+        id: String(course._id),
+        title: course.title,
+        description: course.description,
+        thumbnailUrl: course.thumbnailUrl || '',
+        category: course.category,
+        level: course.level,
+        progressPercent: progress.percent,
+        units: units.map((unit) => ({
+          id: unit.id,
+          title: unit.title,
+          orderIndex: unit.orderIndex,
+          completed: unit.completed,
+          locked: unit.locked,
+          progressPercent: unit.progressPercent,
+        })),
+        assignments: progress.assignments.map((assignment) => {
+          const chapter = getChapter(assignment);
+          const unit = unitsByKey.get(chapter.key);
+          const locked = Boolean(unit?.locked);
+          const submission = progress.submissionsByAssignment.get(String(assignment._id));
+          return {
+            id: String(assignment._id),
+            title: assignment.title,
+            isRequired: assignment.isRequired,
+            maxScore: assignment.maxScore,
+            passMark: assignment.passMark,
+            orderIndex: assignment.orderIndex,
+            chapterKey: chapter.key,
+            subtopicTitle: assignment.subtopicTitle || '',
+            unitLocked: locked,
+            submission: submission && !locked ? {
+              status: submission.status,
+              score: submission.score,
+              feedback: submission.feedback,
+              reviewedAt: submission.reviewedAt,
+              gradingMethod: submission.gradingMethod,
+              passed: submission.status === 'graded'
+                && Number(submission.score) >= assignment.passMark,
+            } : null,
+          };
+        }),
+      };
+    }).filter(Boolean);
+
+    return res.json({ courses: gradebooks });
+  } catch (error) {
+    return respondError(res, error, 'Unable to load your grades.', '[INDIVIDUAL GRADES ERROR]');
+  }
+};
+
 exports.listCourses = async (req, res) => {
   try {
     const courses = await PlatformCourse.find({ status: 'published' }).sort({ category: 1, title: 1 }).lean();
-    const enrollments = await PlatformCourseEnrollment.find({ learnerId: req.user._id }).lean();
-    const enrollmentByCourse = new Map(enrollments.map((enrollment) => [String(enrollment.courseId), enrollment]));
-    const views = await Promise.all(courses.map(async (course) => {
-      const enrollment = enrollmentByCourse.get(String(course._id));
-      const progress = enrollment ? await getCourseProgress(course._id, req.user._id) : null;
+    const progressByCourse = await getCourseProgressMany(courses, req.user._id);
+    const views = courses.map((course) => {
+      const progress = progressByCourse.get(String(course._id)) || null;
+      const enrollment = progress?.enrollment || null;
       return courseView(course, enrollment, progress);
-    }));
+    });
     return res.json({ courses: views });
   } catch (error) {
     return respondError(res, error, 'Unable to load available courses.', '[INDIVIDUAL COURSE CATALOG ERROR]');
@@ -627,7 +765,7 @@ exports.enroll = async (req, res) => {
     const enrollment = await PlatformCourseEnrollment.findOneAndUpdate(
       { courseId: course._id, learnerId: req.user._id },
       { $setOnInsert: { courseId: course._id, learnerId: req.user._id, enrolledAt: new Date() } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     return res.status(201).json({ enrollment });
   } catch (error) {
@@ -652,6 +790,33 @@ exports.recordCourseVisit = async (req, res) => {
     return res.json({ recorded: true });
   } catch (error) {
     return respondError(res, error, 'Unable to record course activity.', '[INDIVIDUAL COURSE ACTIVITY ERROR]');
+  }
+};
+
+exports.recordCourseHeartbeat = async (req, res) => {
+  try {
+    if (typeof req.body?.active !== 'boolean') {
+      return res.status(400).json({ message: 'active must be a boolean.' });
+    }
+    const course = await findPublishedCourse(req.params.courseId);
+    if (!course) return res.status(404).json({ message: 'Published course not found.' });
+    const enrollment = await PlatformCourseEnrollment.exists({
+      courseId: course._id,
+      learnerId: req.user._id,
+    });
+    if (!enrollment) {
+      return res.status(403).json({ message: 'Enroll in this course before recording learning activity.' });
+    }
+    const result = await recordCourseHeartbeat({
+      courseId: course._id,
+      learnerId: req.user._id,
+      sessionId: req.body?.sessionId,
+      heartbeatId: req.body?.heartbeatId,
+      active: req.body.active,
+    });
+    return res.json(result);
+  } catch (error) {
+    return respondError(res, error, 'Unable to record course activity.', '[INDIVIDUAL COURSE HEARTBEAT ERROR]');
   }
 };
 
@@ -758,6 +923,7 @@ exports.getCourse = async (req, res) => {
           feedback: submission.feedback,
           answer: submission.answer,
           submittedAt: submission.submittedAt,
+          reviewedAt: submission.reviewedAt,
           gradingMethod: submission.gradingMethod,
           passed: submission.status === 'graded' && Number(submission.score) >= assignment.passMark,
         } : null,
@@ -767,7 +933,7 @@ exports.getCourse = async (req, res) => {
       courseId: course._id,
       learnerId: req.user._id,
       status: 'pending',
-      createdAt: { $gt: new Date(Date.now() - 10 * 60 * 1000) },
+      createdAt: mongoose.trusted({ $gt: new Date(Date.now() - 10 * 60 * 1000) }),
     }).sort({ createdAt: -1 }).select('_id').lean();
     return res.json({
       course: courseView(course, progress.enrollment, progress),
@@ -819,7 +985,7 @@ exports.completeLesson = async (req, res) => {
     const enrollment = await PlatformCourseEnrollment.findOneAndUpdate(
       { courseId: course._id, learnerId: req.user._id },
       { $addToSet: { completedLessonIds: lesson._id } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!enrollment) return res.status(403).json({ message: 'Enroll in this course before marking lessons complete.' });
     await recordCourseVisit(course._id, req.user._id);
@@ -845,7 +1011,7 @@ exports.submitAssignment = async (req, res) => {
       _id: req.params.assignmentId,
       courseId: course._id,
       isPublished: true,
-    });
+    }).select('+answerKey');
     if (!assignment) return res.status(404).json({ message: 'Course assignment not found.' });
     const unit = getCourseUnits(progress).find((item) => item.id === getChapter(assignment).key);
     if (unit?.locked) {
@@ -881,7 +1047,7 @@ exports.submitAssignment = async (req, res) => {
           reviewedAt: null,
         },
       },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
     let grade;
     try {
@@ -914,6 +1080,13 @@ exports.submitAssignment = async (req, res) => {
     submission.gradingChunkCount = grade.chunkCount;
     submission.reviewedAt = new Date();
     await submission.save();
+    await recordGradeEvent({
+      courseId: course._id,
+      learnerId: req.user._id,
+      assignment,
+      score: grade.score,
+      gradedAt: submission.reviewedAt,
+    });
     await awardAssignmentXp(course._id, req.user._id, assignment, submission);
     const updatedProgress = await getCourseProgress(course._id, req.user._id);
     await refreshEnrollmentCompletion(updatedProgress);
@@ -990,7 +1163,7 @@ exports.startCertificatePayment = async (req, res) => {
       courseId: course._id,
       learnerId: req.user._id,
       status: 'pending',
-      createdAt: { $gt: new Date(Date.now() - 10 * 60 * 1000) },
+      createdAt: mongoose.trusted({ $gt: new Date(Date.now() - 10 * 60 * 1000) }),
     }).sort({ createdAt: -1 }).select('_id').lean();
     if (pendingPayment) {
       return res.status(202).json({

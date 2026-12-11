@@ -76,13 +76,15 @@ export default function Login() {
 
   /* =======================================================
      OAUTH CALLBACK HANDLER
-     Backend redirects to /login?oauth=success&token=...&role=...
+     Backend redirects OAuth credentials in the URL fragment so they are not sent in HTTP requests.
      OR /login?error=google_not_configured
      ======================================================= */
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const fragmentParams = new URLSearchParams(window.location.hash.slice(1));
+    const queryParams = new URLSearchParams(window.location.search);
+    const params = fragmentParams.get('oauth') === 'success' ? fragmentParams : queryParams;
 
-    const err = params.get('error');
+    const err = queryParams.get('error');
     if (err) {
       alert(
         `Sign-in failed: ${err
@@ -99,6 +101,7 @@ export default function Login() {
       const oauthEmail = params.get('email');
       const name = params.get('name');
       const role = params.get('role');
+      window.history.replaceState({}, '', window.location.pathname);
 
       if (token && role) {
         localStorage.setItem('auth_token', token);

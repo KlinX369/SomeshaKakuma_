@@ -175,7 +175,7 @@ exports.revoke = async (req, res) => {
         revokedBy: req.user._id,
         revocationReason: reason,
       },
-    }, { new: true }).select('documentType status revokedAt');
+    }, { returnDocument: 'after' }).select('documentType status revokedAt');
     if (!document) return res.status(404).json({ message: 'Active document not found.' });
     return res.json({ document, message: 'Verification access has been revoked.' });
   } catch (error) {

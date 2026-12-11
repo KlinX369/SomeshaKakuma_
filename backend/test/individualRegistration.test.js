@@ -18,7 +18,10 @@ test('public registration creates a school-independent individual account with e
   const originalFindOne = Schema.findOne;
   const originalSave = Schema.prototype.save;
   let savedUser;
-  Schema.findOne = async () => null;
+  Schema.findOne = () => ({
+    select() { return this; },
+    lean: async () => null,
+  });
   Schema.prototype.save = async function save() {
     savedUser = this;
     return this;

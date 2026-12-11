@@ -181,7 +181,7 @@ exports.cancelMyRequest = async (req, res) => {
     const reservation = await Reservation.findOneAndUpdate(
       { _id: req.params.id, schoolId, userId: studentId, status: 'Pending' },
       { $set: { status: 'Cancelled', cancelledAt: new Date(), cancelReason: 'Cancelled by student' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!reservation) {
       return res.status(404).json({ message: 'Pending request not found in your account.' });

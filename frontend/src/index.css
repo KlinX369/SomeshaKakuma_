@@ -94,12 +94,17 @@ button {
 
 .auth-brand {
   align-items: center;
-  margin: 0 auto 8px;
+  margin: 0 auto 14px;
 }
 
 .auth-brand img {
-  width: 206px;
-  height: 58px;
+  box-sizing: border-box;
+  width: 68px;
+  height: 68px;
+  padding: 3px;
+  border: 1px solid #e4e9e5;
+  border-radius: 15px;
+  object-fit: contain;
 }
 
 .site-nav .sk-brand-lockup img,

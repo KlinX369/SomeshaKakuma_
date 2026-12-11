@@ -4,6 +4,8 @@ const brevoApiKey = String(process.env.BREVO_API_KEY || '').trim();
 const brevoSenderEmail = String(process.env.BREVO_SENDER_EMAIL || '').trim();
 const brevoSenderName = String(process.env.BREVO_SENDER_NAME || 'SomeshaKakuma').trim();
 const supportEmail = String(process.env.SUPPORT_EMAIL || '').trim();
+const emailLogoUrl = String(process.env.EMAIL_BRAND_LOGO_URL || '').trim();
+const frontendUrl = String(process.env.FRONTEND_URL || '').trim();
 const hasBrevoConfiguration = Boolean(brevoApiKey && brevoSenderEmail);
 
 function escapeHtml(value) {
@@ -13,6 +15,31 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function getBrandLogoUrl() {
+  try {
+    const url = emailLogoUrl
+      ? new URL(emailLogoUrl)
+      : frontendUrl
+        ? new URL('/web-app-manifest-512x512.png', frontendUrl)
+        : null;
+    if (!url || !['https:', 'http:'].includes(url.protocol)) return '';
+    if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') return '';
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+function emailBrandHeader({ color = '#0f172a', accent = '#2563eb' } = {}) {
+  const logoUrl = getBrandLogoUrl();
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;color:${color};font-family:Arial,Helvetica,sans-serif">
+    <tr>
+      ${logoUrl ? `<td style="padding-right:12px;vertical-align:middle"><img src="${escapeHtml(logoUrl)}" width="48" height="48" alt="SomeshaKakuma logo" style="display:block;width:48px;height:48px;border:0;border-radius:10px;object-fit:contain;background:#fff"></td>` : ''}
+      <td style="vertical-align:middle;font-size:20px;font-weight:800;letter-spacing:-.4px">Somesha<span style="color:${accent}">Kakuma</span></td>
+    </tr>
+  </table>`;
 }
 
 function assertEmailConfiguration() {
@@ -92,7 +119,7 @@ async function sendOTPEmail(email, otp, purpose = 'authentication') {
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:24px;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
   <main style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
-    <header style="padding:24px;border-bottom:1px solid #e2e8f0;font-size:22px;font-weight:800">Somesha<span style="color:#2563eb">Kakuma</span></header>
+    <header style="padding:20px 24px;border-bottom:1px solid #e2e8f0">${emailBrandHeader()}</header>
     <section style="padding:28px 24px">
       <p style="font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#64748b">${isPasswordReset ? 'Password reset' : 'Account security'}</p>
       <h1 style="font-size:24px;margin:8px 0 12px">${title}</h1>
@@ -134,6 +161,7 @@ async function sendSecurityEmail(email, subject, message) {
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
   <main style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px">
+    <header style="margin-bottom:24px">${emailBrandHeader()}</header>
     <div style="font-size:12px;font-weight:800;letter-spacing:.1em;color:#2563eb;margin-bottom:10px">SOMESHAKAKUMA SECURITY</div>
     <h2 style="margin:0 0 14px;font-size:22px">${escapeHtml(safeSubject)}</h2>
     <p style="margin:0;line-height:1.7;color:#475569">${htmlMessage}</p>
@@ -213,6 +241,7 @@ async function sendReportEmail(email, report) {
 <body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#14213d">
   <main style="max-width:680px;margin:0 auto;background:#fff;border:1px solid #dbe3ee;border-radius:14px;overflow:hidden">
     <header style="padding:22px 26px;background:#10254b;color:#fff">
+      ${emailBrandHeader({ color: '#fff', accent: '#e6bd65' })}
       <div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;opacity:.8">${escapeHtml(schoolName)}</div>
       <h1 style="font-size:22px;margin:8px 0 0">${escapeHtml(examTitle)}</h1>
     </header>

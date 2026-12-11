@@ -17,9 +17,16 @@ const platformCourseLessonSchema = new mongoose.Schema({
   chapterOrderIndex: { type: Number, default: 0, min: 0 },
   subtopicTitle: { type: String, default: '', trim: true, maxlength: 120 },
   orderIndex: { type: Number, default: 0, min: 0 },
+  sourceReferences: [{
+    sourceId: { type: String, required: true },
+    globalPage: { type: Number, required: true, min: 1 },
+    sourcePage: { type: Number, required: true, min: 1 },
+  }],
+  generationItemId: { type: String, select: false, unique: true, sparse: true },
   isPublished: { type: Boolean, default: true, index: true },
 }, { timestamps: true });
 
 platformCourseLessonSchema.index({ courseId: 1, orderIndex: 1 });
+platformCourseLessonSchema.index({ courseId: 1, isPublished: 1, chapterOrderIndex: 1, orderIndex: 1 });
 
 module.exports = mongoose.model('PlatformCourseLesson', platformCourseLessonSchema);

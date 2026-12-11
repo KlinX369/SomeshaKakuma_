@@ -289,7 +289,7 @@ async function bridgePaymentToTransaction(payment) {
           mpesaReceiptNumber: payment.mpesaReceiptNumber || '',
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   } catch (err) {
     console.error('[MPESA BRIDGE ERROR]', err.message);

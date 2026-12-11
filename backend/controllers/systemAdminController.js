@@ -4,7 +4,7 @@ const Class = require('../models/Class');                   // NEW
 const ClassStream = require('../models/ClassStream');       // NEW
 const ClassSubject = require('../models/ClassSubject');     // NEW
 const Enrollment = require('../models/Enrollment');         // NEW
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const { sendSecurityEmail } = require('../utils/sendEmail'); // <-- NEW IMPORT
 const { sendSMS } = require('../utils/sendSMS');             // NEW
@@ -320,7 +320,7 @@ exports.createStudent = async (req, res) => {
             status: 'complete',
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     } catch (enrollErr) {
       console.warn('[STUDENT ENROLLMENT WARN]', enrollErr.message);

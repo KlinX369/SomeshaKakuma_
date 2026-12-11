@@ -565,7 +565,7 @@ exports.saveAttendance = async (req, res) => {
         instructorId: req.user._id,
         records,
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     res.status(200).json({ message: 'Attendance saved.' });
@@ -1329,7 +1329,7 @@ exports.updateTopic = async (req, res) => {
         instructorId,
       },
       { $set: update },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!topic) {

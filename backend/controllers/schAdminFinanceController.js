@@ -173,7 +173,7 @@ exports.deleteFeeStructure = async (req, res) => {
     const s = await FeeStructure.findOneAndUpdate(
       { _id: req.params.id, schoolId, isActive: true },
       { $set: { isActive: false, updatedBy: req.user._id } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!s) return res.status(404).json({ message: 'Fee structure not found.' });
     res.status(200).json({ message: 'Fee structure deactivated.' });

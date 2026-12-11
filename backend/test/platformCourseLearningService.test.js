@@ -1,9 +1,15 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const mongoose = require('mongoose');
+const PlatformCourseActivity = require('../models/PlatformCourseActivity');
+const PlatformCourseEnrollment = require('../models/PlatformCourseEnrollment');
+const Staff = require('../models/Schema');
+const assertSafeMongooseFilter = require('../test-support/assertSafeMongooseFilter');
 const {
   dateKeyInNairobi,
   getChapter,
   getCourseUnits,
+  getCourseLeaderboard,
 } = require('../services/platformCourseLearningService');
 
 function makeProgress({ lessons = [], assignments = [], completedLessonIds = [], submissions = [] } = {}) {
@@ -54,4 +60,48 @@ test('chapters with the same title remain distinct when their configured order d
     getChapter({ chapterTitle: 'Review', chapterOrderIndex: 1 }).key,
     getChapter({ chapterTitle: 'Review', chapterOrderIndex: 2 }).key
   );
+});
+
+test('course leaderboard safely resolves enrolled learner names using an ObjectId $in filter', async (t) => {
+  const originals = {
+    aggregate: PlatformCourseActivity.aggregate,
+    activityFind: PlatformCourseActivity.find,
+    enrollmentFind: PlatformCourseEnrollment.find,
+    staffFind: Staff.find,
+  };
+  const learnerId = new mongoose.Types.ObjectId();
+  let aggregateCall = 0;
+  let observedStaffFilter;
+
+  PlatformCourseActivity.aggregate = async () => {
+    aggregateCall += 1;
+    return aggregateCall === 1 ? [{ _id: learnerId, xp: 20 }] : [];
+  };
+  PlatformCourseActivity.find = () => ({
+    select() { return this; },
+    lean: async () => [],
+  });
+  PlatformCourseEnrollment.find = () => ({
+    select() { return this; },
+    lean: async () => [{ learnerId }],
+  });
+  Staff.find = (filter) => {
+    observedStaffFilter = assertSafeMongooseFilter(filter);
+    return {
+      select() { return this; },
+      lean: async () => [{ _id: learnerId, name: 'Amina Learner' }],
+    };
+  };
+  t.after(() => {
+    PlatformCourseActivity.aggregate = originals.aggregate;
+    PlatformCourseActivity.find = originals.activityFind;
+    PlatformCourseEnrollment.find = originals.enrollmentFind;
+    Staff.find = originals.staffFind;
+  });
+
+  const leaderboard = await getCourseLeaderboard('course-id', learnerId);
+
+  assert.deepEqual(observedStaffFilter, { _id: { $in: [String(learnerId)] } });
+  assert.equal(leaderboard.leaderboard[0].name, 'Amina Learner');
+  assert.equal(leaderboard.leaderboard[0].isCurrentLearner, true);
 });

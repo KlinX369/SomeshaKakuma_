@@ -2,15 +2,15 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const originalNodeEnv = process.env.NODE_ENV;
-process.env.NODE_ENV = 'production';
-
-const emailService = require('../utils/sendEmail');
-const originalSendOTPEmail = emailService.sendOTPEmail;
-emailService.sendOTPEmail = async () => {
-  throw new Error('test mail transport failure');
-};
+process.env.NODE_ENV = 'test';
 
 const Schema = require('../models/Schema');
+const emailOutbox = require('../services/emailOutboxService');
+const originalEnqueueEmail = emailOutbox.enqueueEmail;
+let queuedEmail;
+emailOutbox.enqueueEmail = async (item) => {
+  queuedEmail = item;
+};
 const authController = require('../controllers/authController');
 
 function response() {
@@ -21,12 +21,15 @@ function response() {
   };
 }
 
-test('registration reports OTP delivery failure and clears undelivered code state', async (t) => {
+test('registration returns promptly when OTP email delivery is queued', async (t) => {
   const originalFindOne = Schema.findOne;
   const originalSave = Schema.prototype.save;
   let savedUser;
   let saveCount = 0;
-  Schema.findOne = async () => null;
+  Schema.findOne = () => ({
+    select() { return this; },
+    lean: async () => null,
+  });
   Schema.prototype.save = async function save() {
     savedUser = this;
     saveCount += 1;
@@ -36,7 +39,7 @@ test('registration reports OTP delivery failure and clears undelivered code stat
   t.after(() => {
     Schema.findOne = originalFindOne;
     Schema.prototype.save = originalSave;
-    emailService.sendOTPEmail = originalSendOTPEmail;
+    emailOutbox.enqueueEmail = originalEnqueueEmail;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
   });
@@ -49,13 +52,12 @@ test('registration reports OTP delivery failure and clears undelivered code stat
     },
   }, res);
 
-  assert.equal(res.statusCode, 503);
+  assert.equal(res.statusCode, 201);
   assert.equal(res.body.requiresOTP, true);
-  assert.equal(res.body.emailDeliveryFailed, true);
   assert.equal(savedUser.role, 'individual');
-  assert.equal(savedUser.otpHash, null);
-  assert.equal(savedUser.otpExpiry, null);
-  assert.equal(savedUser.otpPurpose, null);
-  assert.equal(savedUser.otpLastSentAt, null);
-  assert.equal(saveCount, 2);
+  assert.equal(savedUser.otpPurpose, 'authentication');
+  assert.equal(saveCount, 1);
+  assert.equal(queuedEmail.recipient, 'learner@example.org');
+  assert.equal(queuedEmail.template, 'authentication');
+  assert.match(queuedEmail.payload.otp, /^\d{6}$/);
 });

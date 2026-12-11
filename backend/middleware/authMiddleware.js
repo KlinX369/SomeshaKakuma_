@@ -9,6 +9,10 @@ const PlatformLicense = require('../models/PlatformLicense');
 const DEFAULT_IDLE_SESSION_TIMEOUT_MINUTES = 30;
 const SESSION_IDLE_TIMEOUT_OPTIONS = [10, 15, 30];
 const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
+const TENANT_ACCESS_CACHE_TTL_MS = 45 * 1000;
+const SCHOOL_TENANT_CACHE_TTL_MS = 5 * 60 * 1000;
+const tenantAccessCache = new Map();
+const schoolTenantCache = new Map();
 
 /* =========================================================
    RATE LIMITERS
@@ -165,16 +169,24 @@ exports.protect = async (req, res, next) => {
     return res.status(401).json({ message: 'Not authorized.' });
   }
 
+  let decoded;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    if (!decoded?.id) return res.status(401).json({ message: 'Not authorized.' });
-    if (!decoded.iat || Date.now() - decoded.iat * 1000 >= SESSION_MAX_AGE_SECONDS * 1000) {
-      return res.status(401).json({ message: 'Session reached its maximum lifetime. Please log in again.' });
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch (err) {
+    if (err.name === 'TokenExpiredError') {
+      return res.status(401).json({ message: 'Session expired.' });
     }
+    return res.status(401).json({ message: 'Invalid token.' });
+  }
+  if (!decoded?.id) return res.status(401).json({ message: 'Not authorized.' });
+  if (!decoded.iat || Date.now() - decoded.iat * 1000 >= SESSION_MAX_AGE_SECONDS * 1000) {
+    return res.status(401).json({ message: 'Session reached its maximum lifetime. Please log in again.' });
+  }
 
+  try {
     const currentUser = await Schema.findById(decoded.id).select(
-      '+sessionVersion +isActive +isVerified +passwordChangedAt'
-    );
+      '_id email name role department schoolId orgId avatar photoUrl bio phone location sessionIdleTimeoutMinutes lastSeenAt lastVisitAt firstSeenAt totalTimeSeconds sessionVersion isActive isVerified passwordChangedAt'
+    ).lean();
 
     if (!currentUser) return res.status(401).json({ message: 'Not authorized.' });
     if (!currentUser.isActive) return res.status(401).json({ message: 'Account deactivated.' });
@@ -199,8 +211,10 @@ exports.protect = async (req, res, next) => {
       : DEFAULT_IDLE_SESSION_TIMEOUT_MINUTES;
     if (currentUser.lastSeenAt &&
         Date.now() - new Date(currentUser.lastSeenAt).getTime() >= timeoutMinutes * 60 * 1000) {
-      currentUser.sessionVersion = Number(currentUser.sessionVersion || 0) + 1;
-      await currentUser.save();
+      await Schema.updateOne(
+        { _id: currentUser._id },
+        { $inc: { sessionVersion: 1 } }
+      );
       return res.status(401).json({ message: 'Session expired due to inactivity. Please log in again.' });
     }
 
@@ -221,10 +235,8 @@ exports.protect = async (req, res, next) => {
     req.user = currentUser;
     next();
   } catch (err) {
-    if (err.name === 'TokenExpiredError') {
-      return res.status(401).json({ message: 'Session expired.' });
-    }
-    return res.status(401).json({ message: 'Invalid token.' });
+    console.error('[AUTHENTICATION_DATABASE_ERROR]', err);
+    return res.status(503).json({ message: 'Authentication services are temporarily unavailable.' });
   }
 };
 
@@ -252,10 +264,20 @@ exports.hasTenantAccess = async (user) => {
     tenantType = 'organization';
     tenantId = user._id;
   } else if (user.schoolId) {
-    const school = await School.findById(user.schoolId).select('orgId').lean();
-    if (!school) return true;
-    tenantType = school.orgId ? 'organization' : 'institution';
-    tenantId = school.orgId || school._id;
+    const schoolKey = String(user.schoolId);
+    let schoolMapping = schoolTenantCache.get(schoolKey);
+    if (!schoolMapping || schoolMapping.expiresAt <= Date.now()) {
+      const school = await School.findById(user.schoolId).select('_id orgId').lean();
+      if (!school) return true;
+      schoolMapping = {
+        tenantType: school.orgId ? 'organization' : 'institution',
+        tenantId: school.orgId || school._id,
+        expiresAt: Date.now() + SCHOOL_TENANT_CACHE_TTL_MS,
+      };
+      schoolTenantCache.set(schoolKey, schoolMapping);
+    }
+    tenantType = schoolMapping.tenantType;
+    tenantId = schoolMapping.tenantId;
   } else if (user.orgId) {
     tenantType = 'organization';
     tenantId = user.orgId;
@@ -263,10 +285,24 @@ exports.hasTenantAccess = async (user) => {
     return true;
   }
 
+  const tenantKey = `${tenantType}:${String(tenantId)}`;
+  const cached = tenantAccessCache.get(tenantKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.allowed;
+
   const license = await PlatformLicense.findOne({ tenantType, tenantId })
     .select('status')
     .lean();
-  return !license || license.status !== 'frozen';
+  const allowed = !license || license.status !== 'frozen';
+  tenantAccessCache.set(tenantKey, { allowed, expiresAt: Date.now() + TENANT_ACCESS_CACHE_TTL_MS });
+  return allowed;
+};
+
+exports.invalidateTenantAccessCache = (tenantType, tenantId) => {
+  if (tenantType && tenantId) {
+    tenantAccessCache.delete(`${tenantType}:${String(tenantId)}`);
+  } else {
+    tenantAccessCache.clear();
+  }
 };
 
 exports.requireVerified = (req, res, next) => {

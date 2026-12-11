@@ -1,10 +1,11 @@
 // controllers/authController.js
 const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const Schema = require('../models/Schema');
 const TrustedDevice = require('../models/TrustedDevice');
-const { sendOTPEmail, sendSecurityEmail } = require('../utils/sendEmail');
+const { enqueueEmail } = require('../services/emailOutboxService');
 
 /* =========================================================
    CONSTANTS
@@ -113,12 +114,17 @@ function updateLoginMetadata(user) {
 async function trustCurrentDevice(req, res, user) {
   const token = generateOpaqueToken();
   const now = new Date();
-  const activeDevices = await TrustedDevice.find({ userId: user._id, expiresAt: { $gt: now } })
+  const activeDevices = await TrustedDevice.find({
+    userId: user._id,
+    expiresAt: mongoose.trusted({ $gt: now }),
+  })
     .sort({ lastUsedAt: -1 })
     .select('_id')
     .lean();
   const expiredIds = activeDevices.slice(9).map((device) => device._id);
-  if (expiredIds.length) await TrustedDevice.deleteMany({ _id: { $in: expiredIds } });
+  if (expiredIds.length) {
+    await TrustedDevice.deleteMany({ _id: mongoose.trusted({ $in: expiredIds }) });
+  }
 
   await TrustedDevice.create({
     userId: user._id,
@@ -136,7 +142,7 @@ async function findTrustedDevice(req, user) {
   return TrustedDevice.findOne({
     userId: user._id,
     tokenHash: hashToken(token),
-    expiresAt: { $gt: new Date() },
+    expiresAt: mongoose.trusted({ $gt: new Date() }),
   });
 }
 
@@ -158,9 +164,9 @@ async function reserveOtpHourlySlot(userId, now = new Date()) {
     {
       _id: userId,
       $or: [
-        { otpHourlyWindowStartedAt: { $exists: false } },
+        { otpHourlyWindowStartedAt: mongoose.trusted({ $exists: false }) },
         { otpHourlyWindowStartedAt: null },
-        { otpHourlyWindowStartedAt: { $lte: cutoff } },
+        { otpHourlyWindowStartedAt: mongoose.trusted({ $lte: cutoff }) },
       ],
     },
     { $set: { otpHourlyWindowStartedAt: now, otpHourlyCount: 1 } }
@@ -176,10 +182,10 @@ async function reserveOtpHourlySlot(userId, now = new Date()) {
   const incrementWindow = await Schema.updateOne(
     {
       _id: userId,
-      otpHourlyWindowStartedAt: { $gt: cutoff },
+      otpHourlyWindowStartedAt: mongoose.trusted({ $gt: cutoff }),
       $or: [
-        { otpHourlyCount: { $lt: OTP_HOURLY_LIMIT } },
-        { otpHourlyCount: { $exists: false } },
+        { otpHourlyCount: mongoose.trusted({ $lt: OTP_HOURLY_LIMIT }) },
+        { otpHourlyCount: mongoose.trusted({ $exists: false }) },
       ],
     },
     { $inc: { otpHourlyCount: 1 } }
@@ -211,7 +217,7 @@ exports.registerStaff = async (req, res) => {
     const password = String(req.body.password || '');
     const name = String(req.body.name || 'New User').trim().slice(0, 120);
 
-    const existing = await Schema.findOne({ email });
+    const existing = await Schema.findOne({ email }).select('_id').lean();
     if (existing) {
       return res.status(400).json({ message: 'Unable to register with these credentials.' });
     }
@@ -219,6 +225,7 @@ exports.registerStaff = async (req, res) => {
     const role = isSystemAdminBootstrap(email) ? 'system-admin' : 'individual';
     const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
     const otp = generateOTP();
+    const otpExpiry = new Date(Date.now() + OTP_TTL_MS);
 
     const user = new Schema({
       email,
@@ -230,7 +237,7 @@ exports.registerStaff = async (req, res) => {
       isActive: true,
       authMethods: ['password'],
       otpHash: hashToken(otp),
-      otpExpiry: new Date(Date.now() + OTP_TTL_MS),
+      otpExpiry,
       otpPurpose: 'authentication',
       otpAttempts: 0,
       otpLastSentAt: new Date(),
@@ -242,21 +249,29 @@ exports.registerStaff = async (req, res) => {
     await user.save();
 
     try {
-      if (process.env.NODE_ENV !== 'test') {
-        await sendOTPEmail(email, otp, 'authentication');
-      }
-    } catch (emailErr) {
-      console.error('[REGISTER_EMAIL_ERROR]', emailErr.message);
+      await enqueueEmail({
+        recipient: email,
+        template: 'authentication',
+        payload: { otp },
+        expiresAt: otpExpiry,
+      });
+    } catch (queueError) {
+      console.error('[REGISTER_EMAIL_QUEUE_ERROR]', queueError.message);
       user.otpHash = null;
       user.otpExpiry = null;
       user.otpPurpose = null;
       user.otpAttempts = 0;
       user.otpLastSentAt = null;
-      await user.save();
+      user.otpHourlyCount = 0;
+      user.otpHourlyWindowStartedAt = null;
+      try {
+        await user.save();
+      } catch (cleanupError) {
+        console.error('[REGISTER_OTP_CLEANUP_ERROR]', cleanupError.message);
+      }
       return res.status(503).json({
-        message: 'Your account was created, but the verification email could not be sent. Request a new code to continue.',
+        message: 'Your account was created, but the verification code could not be queued. Please sign in to request a new code.',
         requiresOTP: true,
-        emailDeliveryFailed: true,
         email,
       });
     }
@@ -305,11 +320,12 @@ exports.loginStaff = async (req, res) => {
         user.lockUntil = new Date(Date.now() + LOGIN_LOCK_MS);
         user.failedLoginAttempts = 0;
         if (process.env.NODE_ENV !== 'test') {
-          sendSecurityEmail(
-            user.email,
-            'SomeshaKakuma: account temporarily locked',
-            `Too many failed login attempts from IP ${ip}. Your account has been locked for 15 minutes.\n\nIf this was not you, please reset your password immediately.`
-          ).catch(() => {});
+          void enqueueEmail({
+            recipient: user.email,
+            template: 'security',
+            subject: 'SomeshaKakuma: account temporarily locked',
+            message: `Too many failed login attempts from IP ${ip}. Your account has been locked for 15 minutes.\n\nIf this was not you, please reset your password immediately.`,
+          }).catch((error) => console.error('[AUTH_SECURITY_EMAIL_QUEUE_ERROR]', error.message));
         }
       }
       await user.save();
@@ -364,8 +380,9 @@ exports.loginStaff = async (req, res) => {
     }
 
     const otp = generateOTP();
+    const otpExpiry = new Date(Date.now() + OTP_TTL_MS);
     user.otpHash = hashToken(otp);
-    user.otpExpiry = new Date(Date.now() + OTP_TTL_MS);
+    user.otpExpiry = otpExpiry;
     user.otpPurpose = 'authentication';
     user.otpAttempts = 0;
     user.otpLastSentAt = new Date();
@@ -375,11 +392,14 @@ exports.loginStaff = async (req, res) => {
     await user.save();
 
     try {
-      if (process.env.NODE_ENV !== 'test') {
-        await sendOTPEmail(user.email, otp, 'authentication');
-      }
+      await enqueueEmail({
+        recipient: user.email,
+        template: 'authentication',
+        payload: { otp },
+        expiresAt: otpExpiry,
+      });
     } catch (emailErr) {
-      console.error('[LOGIN_EMAIL_ERROR]', emailErr.message);
+      console.error('[LOGIN_EMAIL_QUEUE_ERROR]', emailErr.message);
       user.otpHash = null;
       user.otpExpiry = null;
       user.otpPurpose = null;
@@ -487,19 +507,23 @@ exports.resendOTP = async (req, res) => {
     }
 
     const otp = generateOTP();
+    const otpExpiry = new Date(Date.now() + OTP_TTL_MS);
     user.otpHash = hashToken(otp);
-    user.otpExpiry = new Date(Date.now() + OTP_TTL_MS);
+    user.otpExpiry = otpExpiry;
     user.otpPurpose = purpose;
     user.otpAttempts = 0;
     user.otpLastSentAt = new Date();
     await user.save();
 
     try {
-      if (process.env.NODE_ENV !== 'test') {
-        await sendOTPEmail(email, otp, purpose);
-      }
+      await enqueueEmail({
+        recipient: email,
+        template: purpose,
+        payload: { otp },
+        expiresAt: otpExpiry,
+      });
     } catch (emailErr) {
-      console.error('[RESEND_OTP_EMAIL_ERROR]', emailErr.message);
+      console.error('[RESEND_OTP_QUEUE_ERROR]', emailErr.message);
       user.otpHash = null;
       user.otpExpiry = null;
       user.otpPurpose = null;
@@ -535,19 +559,23 @@ exports.forgotPassword = async (req, res) => {
     if (!limit.allowed) return res.status(200).json(generic);
 
     const otp = generateOTP();
+    const otpExpiry = new Date(Date.now() + OTP_TTL_MS);
     user.otpHash = hashToken(otp);
-    user.otpExpiry = new Date(Date.now() + OTP_TTL_MS);
+    user.otpExpiry = otpExpiry;
     user.otpPurpose = 'password-reset';
     user.otpAttempts = 0;
     user.otpLastSentAt = new Date();
     await user.save();
 
     try {
-      if (process.env.NODE_ENV !== 'test') {
-        await sendOTPEmail(email, otp, 'password-reset');
-      }
+      await enqueueEmail({
+        recipient: email,
+        template: 'password-reset',
+        payload: { otp },
+        expiresAt: otpExpiry,
+      });
     } catch (emailErr) {
-      console.error('[FORGOT_PASSWORD_EMAIL_ERROR]', emailErr.message);
+      console.error('[FORGOT_PASSWORD_QUEUE_ERROR]', emailErr.message);
       user.otpHash = null;
       user.otpExpiry = null;
       user.otpPurpose = null;
@@ -689,7 +717,11 @@ exports.resetPassword = async (req, res) => {
     let updateResult;
     try {
       updateResult = await Schema.updateOne(
-        { _id: user._id, resetPasswordToken: tokenHash },
+        {
+          _id: user._id,
+          resetPasswordToken: tokenHash,
+          resetPasswordExpire: mongoose.trusted({ $gt: new Date() }),
+        },
         {
           $set: {
             password: hashedPassword,
@@ -732,11 +764,12 @@ exports.resetPassword = async (req, res) => {
 
     // ── Step 4: security notification ─────────────────
     if (process.env.NODE_ENV !== 'test') {
-      sendSecurityEmail(
-        user.email,
-        'SomeshaKakuma password changed',
-        'Your password was successfully reset. All existing sessions have been invalidated.\n\nIf you did not make this change, contact support immediately.'
-      ).catch((e) => console.warn('[RESET_PASSWORD_EMAIL_WARN]', e.message));
+      void enqueueEmail({
+        recipient: user.email,
+        template: 'security',
+        subject: 'SomeshaKakuma password changed',
+        message: 'Your password was successfully reset. All existing sessions have been invalidated.\n\nIf you did not make this change, contact support immediately.',
+      }).catch((error) => console.error('[RESET_PASSWORD_EMAIL_QUEUE_ERROR]', error.message));
     }
 
     return res.status(200).json({ message: 'Password updated. Please log in again.' });
@@ -769,7 +802,7 @@ exports.acceptInvite = async (req, res) => {
     const user = await Schema.findOne({
       invitationTokenHash: tokenHash,
       isActive: false,
-      role: { $in: ['org-admin', 'sch-admin'] },
+      role: mongoose.trusted({ $in: ['org-admin', 'sch-admin'] }),
     }).select('+invitationTokenHash +invitationExpiresAt +sessionVersion');
     if (
       !user
@@ -784,7 +817,7 @@ exports.acceptInvite = async (req, res) => {
       {
         _id: user._id,
         invitationTokenHash: tokenHash,
-        invitationExpiresAt: { $gt: new Date() },
+        invitationExpiresAt: mongoose.trusted({ $gt: new Date() }),
         isActive: false,
       },
       {
@@ -855,7 +888,12 @@ exports.logout = async (req, res) => {
         await user.save();
       }
     }
-  } catch (_) { /* always succeed */ }
+  } catch (error) {
+    console.error('[LOGOUT_ERROR]', error);
+    clearTrustedDeviceCookie(res);
+    return res.status(503).json({ message: 'Could not invalidate the session. Please try again.' });
+  }
+  clearTrustedDeviceCookie(res);
   return res.status(200).json({ message: 'Successfully logged out.' });
 };
 
@@ -927,7 +965,7 @@ exports.listTrustedDevices = async (req, res) => {
   try {
     const devices = await TrustedDevice.find({
       userId: req.user._id,
-      expiresAt: { $gt: new Date() },
+      expiresAt: mongoose.trusted({ $gt: new Date() }),
     }).sort({ lastUsedAt: -1 }).select('deviceName createdAt lastUsedAt expiresAt').lean();
     return res.status(200).json({ devices });
   } catch (error) {
@@ -958,20 +996,24 @@ exports.revokeTrustedDevice = async (req, res) => {
 exports.activityHeartbeat = async (req, res) => {
   try {
     const now = new Date();
-    const user = await Schema.findById(req.user._id);
-    if (!user) return res.status(401).json({ message: 'Not authorized.' });
-
     let elapsedMs = 0;
-    if (user.lastSeenAt) {
-      elapsedMs = Math.min(Math.max(now.getTime() - new Date(user.lastSeenAt).getTime(), 0), 30000);
+    if (req.user.lastSeenAt) {
+      elapsedMs = Math.min(Math.max(now.getTime() - new Date(req.user.lastSeenAt).getTime(), 0), 30000);
     }
-    user.lastSeenAt = now;
-    if (!user.firstSeenAt) user.firstSeenAt = now;
-    if (!user.lastVisitAt) user.lastVisitAt = now;
-    user.totalTimeSeconds = Number(user.totalTimeSeconds || 0) + Math.floor(elapsedMs / 1000);
-    await user.save();
-
-    return res.status(200).json({ serverTime: now.toISOString(), totalTimeSeconds: user.totalTimeSeconds });
+    const secondsElapsed = Math.floor(elapsedMs / 1000);
+    await Schema.updateOne(
+      { _id: req.user._id },
+      {
+        $set: {
+          lastSeenAt: now,
+          lastVisitAt: now,
+          firstSeenAt: req.user.firstSeenAt || now,
+        },
+        ...(secondsElapsed ? { $inc: { totalTimeSeconds: secondsElapsed } } : {}),
+      }
+    );
+    const totalTimeSeconds = Number(req.user.totalTimeSeconds || 0) + secondsElapsed;
+    return res.status(200).json({ serverTime: now.toISOString(), totalTimeSeconds });
   } catch (err) {
     return res.status(500).json({ message: 'Heartbeat failed.' });
   }
@@ -984,7 +1026,7 @@ const TENANT_ADMIN_ROLES = ['sch-admin', 'org-admin'];
 
 exports.getAdminUsers = async (_req, res) => {
   try {
-    const users = await Schema.find({ role: { $in: TENANT_ADMIN_ROLES } })
+    const users = await Schema.find({ role: mongoose.trusted({ $in: TENANT_ADMIN_ROLES }) })
       .select('name email role department orgName avatar photoUrl isVerified isActive schoolId orgId lastSeenAt lastVisitAt firstSeenAt totalTimeSeconds loginCount createdAt')
       .populate('schoolId', 'name code')
       .populate('orgId', 'name orgName')
@@ -1022,7 +1064,10 @@ exports.updateUserRole = async (req, res) => {
       return res.status(400).json({ message: 'Only institution and organization administrator roles are managed here.' });
     }
 
-    const user = await Schema.findOne({ _id: id, role: { $in: TENANT_ADMIN_ROLES } }).select('+sessionVersion');
+    const user = await Schema.findOne({
+      _id: id,
+      role: mongoose.trusted({ $in: TENANT_ADMIN_ROLES }),
+    }).select('+sessionVersion');
     if (!user) return res.status(404).json({ message: 'User not found.' });
     if (requested !== user.role) {
       return res.status(400).json({ message: 'Tenant administrator roles are assigned during provisioning and cannot be changed here.' });
@@ -1039,7 +1084,10 @@ exports.updateUserStatus = async (req, res) => {
     const { id } = req.params;
     const isActive = Boolean(req.body.isActive);
 
-    const user = await Schema.findOne({ _id: id, role: { $in: TENANT_ADMIN_ROLES } }).select('+sessionVersion');
+    const user = await Schema.findOne({
+      _id: id,
+      role: mongoose.trusted({ $in: TENANT_ADMIN_ROLES }),
+    }).select('+sessionVersion');
     if (!user) return res.status(404).json({ message: 'User not found.' });
     if (typeof req.body?.isActive !== 'boolean') {
       return res.status(400).json({ message: 'isActive must be a boolean.' });
@@ -1059,7 +1107,10 @@ exports.updateUserStatus = async (req, res) => {
 exports.revokeUserSessions = async (req, res) => {
   try {
     const { id } = req.params;
-    const user = await Schema.findOne({ _id: id, role: { $in: TENANT_ADMIN_ROLES } }).select('+sessionVersion');
+    const user = await Schema.findOne({
+      _id: id,
+      role: mongoose.trusted({ $in: TENANT_ADMIN_ROLES }),
+    }).select('+sessionVersion');
     if (!user) return res.status(404).json({ message: 'User not found.' });
 
     user.sessionVersion = Number(user.sessionVersion || 0) + 1;

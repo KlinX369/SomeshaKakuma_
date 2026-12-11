@@ -321,7 +321,7 @@ exports.updateLearningProgress = async (req, res) => {
           lastActivityAt: new Date(),
         },
       },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
     ).lean();
 
     return res.status(200).json({ progress });

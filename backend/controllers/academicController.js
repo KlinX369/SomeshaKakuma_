@@ -232,7 +232,7 @@ exports.updateCurriculum = async (req, res) => {
     const topic = await Curriculum.findOneAndUpdate(
       { _id: id, schoolId },
       { status },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!topic) return res.status(404).json({ message: 'Topic not found.' });
@@ -273,7 +273,7 @@ exports.updateGradingScale = async (req, res) => {
     await GradingScale.findOneAndUpdate(
       { schoolId, isActive: true },
       { name, ranges, isActive: true },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     res.status(200).json({ message: 'Grading scale updated successfully.' });

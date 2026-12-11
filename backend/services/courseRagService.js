@@ -110,13 +110,14 @@ function getProtectedMaterialUrl(fileUrl, schoolId, instructorId) {
 
 async function extractPdfPages(buffer) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const document = await pdfjs.getDocument({
+  const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(buffer),
     isEvalSupported: false,
     useSystemFonts: true,
-  }).promise;
-  const pages = [];
+  });
   try {
+    const document = await loadingTask.promise;
+    const pages = [];
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
@@ -125,10 +126,10 @@ async function extractPdfPages(buffer) {
         text: content.items.map((item) => item.str || '').join(' ').replace(/\s+/g, ' ').trim(),
       });
     }
+    return pages.filter((page) => page.text);
   } finally {
-    await document.destroy();
+    await loadingTask.destroy();
   }
-  return pages.filter((page) => page.text);
 }
 
 async function extractImageText(buffer, mimeType, config) {
@@ -704,6 +705,7 @@ module.exports = {
   parseStudyGuide,
   getLocalMaterialPath,
   getProtectedMaterialUrl,
+  extractPdfPages,
   generateAutoLessonOutline,
   parseAutoLessonOutline,
 };

@@ -22,5 +22,6 @@ attendanceSchema.index(
   { schoolId: 1, streamId: 1, date: 1, subjectId: 1 },
   { unique: true, partialFilterExpression: { streamId: { $type: 'objectId' } } }
 );
+attendanceSchema.index({ schoolId: 1, 'records.studentId': 1 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

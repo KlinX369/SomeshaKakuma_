@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { secureFetch, BACKEND_URL } from './authApi';
+import BrandLogo from '../components/BrandLogo';
 
 /* =========================================================
    ICONS
@@ -35,27 +36,6 @@ const EyeIcon = ({ hidden }) =>
       <circle cx="12" cy="12" r="3" />
     </Icon>
   );
-
-/* =========================================================
-   SOMESHAKAKUMA LOGO
-   ========================================================= */
-const SomeshaLogo = () => (
-  <div className="auth-logo">
-    <svg
-      width="22"
-      height="22"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 9.2 12 4l9 5.2-9 5.2L3 9.2Z" />
-      <path d="M6.5 11.4v4.2c3.5 2.7 7.5 2.7 11 0v-4.2M21 9.4v6" />
-    </svg>
-  </div>
-);
 
 /* =========================================================
    GOOGLE ICON
@@ -98,9 +78,11 @@ export default function Register() {
      OAUTH CALLBACK HANDLER
      ======================================================= */
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const fragmentParams = new URLSearchParams(window.location.hash.slice(1));
+    const queryParams = new URLSearchParams(window.location.search);
+    const params = fragmentParams.get('oauth') === 'success' ? fragmentParams : queryParams;
 
-    const err = params.get('error');
+    const err = queryParams.get('error');
     if (err) {
       alert(
         `Sign-in failed: ${err
@@ -117,6 +99,7 @@ export default function Register() {
       const oauthEmail = params.get('email');
       const name = params.get('name');
       const role = params.get('role');
+      window.history.replaceState({}, '', window.location.pathname);
 
       if (token && role) {
         localStorage.setItem('auth_token', token);
@@ -215,11 +198,7 @@ export default function Register() {
 
         <section className="auth-card">
           <div className="auth-content">
-            <SomeshaLogo />
-
-            <div className="brand-name">
-              Somesha<span>Kakuma</span>
-            </div>
+            <BrandLogo className="auth-brand" />
 
             <h1>Create your account</h1>
 
@@ -413,19 +392,6 @@ body {
 .auth-card::-webkit-scrollbar { display: none; }
 
 .auth-content { width: 100%; padding: 25px 31px 21px; text-align: center; }
-
-.auth-logo {
-  width: 28px; height: 28px;
-  margin: 0 auto 6px;
-  display: flex; align-items: center; justify-content: center;
-  color: #050509;
-}
-
-.brand-name {
-  font-size: 8px; line-height: 1; font-weight: 700;
-  color: #0b0b0e; margin-bottom: 9px;
-}
-.brand-name span { color: #2563eb; }
 
 .auth-content h1 {
   margin: 0 0 5px;

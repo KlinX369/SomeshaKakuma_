@@ -1,7 +1,9 @@
+const mongoose = require('mongoose');
 const Announcement = require('../models/Announcement');
 const Notification = require('../models/Notification');
 const School = require('../models/School');
 const Staff = require('../models/Schema');
+const { withMongoRetry } = require('../utils/mongoRetry');
 
 const getSchoolId = (req) => {
   if (!req.user.schoolId) {
@@ -23,23 +25,28 @@ const respondError = (res, error, fallback, tag) => {
    Runs once per minute; safe for multi-instance deploys.
    ========================================================= */
 let schedulerStarted = false;
+let schedulerRunning = false;
 let schedulerTimer;
 function startScheduler() {
   if (schedulerStarted) return;
   schedulerStarted = true;
   schedulerTimer = setInterval(async () => {
+    if (schedulerRunning || mongoose.connection.readyState !== 1) return;
+    schedulerRunning = true;
     try {
       const now = new Date();
-      await Announcement.updateMany(
-        { status: 'scheduled', publishAt: { $ne: null, $lte: now } },
+      await withMongoRetry(() => Announcement.updateMany(
+        { status: 'scheduled', publishAt: mongoose.trusted({ $ne: null, $lte: now }) },
         { $set: { status: 'live', publishedAt: now } }
-      );
-      await Announcement.updateMany(
-        { status: 'live', expiresAt: { $ne: null, $lte: now } },
+      ));
+      await withMongoRetry(() => Announcement.updateMany(
+        { status: 'live', expiresAt: mongoose.trusted({ $ne: null, $lte: now }) },
         { $set: { status: 'expired' } }
-      );
+      ));
     } catch (e) {
       console.error('[ANNOUNCEMENT SCHEDULER]', e.message);
+    } finally {
+      schedulerRunning = false;
     }
   }, 60 * 1000);
   schedulerTimer.unref();

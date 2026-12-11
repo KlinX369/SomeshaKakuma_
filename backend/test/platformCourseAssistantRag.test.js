@@ -1,9 +1,14 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const mongoose = require('mongoose');
+const PlatformCourseLesson = require('../models/PlatformCourseLesson');
+const assertSafeMongooseFilter = require('../test-support/assertSafeMongooseFilter');
 const {
   askIndividualLearnerQuestion,
   cosineSimilarity,
   formatLearnerData,
+  loadPublishedPdfLessons,
+  providerError,
   rankLessonSources,
   splitRagChunks,
 } = require('../services/platformCourseAssistantService');
@@ -77,4 +82,37 @@ test('individual Ask AI rejects an empty question before loading learner data', 
     askIndividualLearnerQuestion('learner-id', '   '),
     (error) => error.statusCode === 400 && error.message === 'Question is required.'
   );
+});
+
+test('individual Ask AI accepts trusted PDF lesson id filters with sanitizeFilter enabled', async (t) => {
+  const originalFind = PlatformCourseLesson.find;
+  const lessonId = new mongoose.Types.ObjectId();
+  let observedFilter;
+  PlatformCourseLesson.find = (filter) => {
+    observedFilter = assertSafeMongooseFilter(filter);
+    return {
+      select() { return this; },
+      lean: async () => [],
+    };
+  };
+  t.after(() => { PlatformCourseLesson.find = originalFind; });
+
+  await loadPublishedPdfLessons([lessonId]);
+
+  assert.deepEqual(observedFilter, {
+    _id: { $in: [lessonId] },
+    isPublished: true,
+  });
+});
+
+test('course assistant reports exhausted provider credits as a service configuration error', () => {
+  const error = providerError({
+    status: 429,
+    code: 'credit_balance_exhausted',
+    message: 'You have no credits remaining.',
+  });
+
+  assert.equal(error.statusCode, 503);
+  assert.equal(error.code, 'AI_CREDITS_EXHAUSTED');
+  assert.match(error.message, /add credits/i);
 });

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const Schema = require('../models/Schema');
 const authController = require('../controllers/authController');
+const assertSafeMongooseFilter = require('../test-support/assertSafeMongooseFilter');
 
 test('OTP issuance is capped at five per account in a rolling hour', async (t) => {
   const originalUpdateOne = Schema.updateOne;
@@ -10,7 +11,8 @@ test('OTP issuance is capped at five per account in a rolling hour', async (t) =
   let count = 0;
 
   Schema.updateOne = async (filter, update) => {
-    const resetCondition = filter.$or?.find((condition) => condition.otpHourlyWindowStartedAt?.$lte);
+    const safeFilter = assertSafeMongooseFilter(filter);
+    const resetCondition = safeFilter.$or?.find((condition) => condition.otpHourlyWindowStartedAt?.$lte);
     if (resetCondition) {
       const cutoff = resetCondition.otpHourlyWindowStartedAt.$lte;
       if (!windowStartedAt || windowStartedAt <= cutoff) {
@@ -21,7 +23,7 @@ test('OTP issuance is capped at five per account in a rolling hour', async (t) =
       return { matchedCount: 0 };
     }
 
-    if (windowStartedAt && count < 5 && windowStartedAt > filter.otpHourlyWindowStartedAt.$gt) {
+    if (windowStartedAt && count < 5 && windowStartedAt > safeFilter.otpHourlyWindowStartedAt.$gt) {
       count += update.$inc.otpHourlyCount;
       return { matchedCount: 1 };
     }

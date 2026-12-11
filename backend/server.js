@@ -22,6 +22,7 @@ const { Server } = require('socket.io');
 const instructorMaterialsController = require('./controllers/instructorMaterialsController');
 const announcementController = require('./controllers/schAdminAnnouncementsController');
 const { protect, hasTenantAccess } = require('./middleware/authMiddleware');
+const { createGoogleOAuthState, verifyGoogleOAuthState } = require('./services/googleOAuthState');
 
 const authRoutes = require('./routes/authRoutes');
 const librarianRoutes = require('./routes/librarianRoutes');
@@ -53,6 +54,8 @@ const platformFeedbackRoutes = require('./routes/platformFeedbackRoutes');
 const ChatConversation = require('./models/ChatConversation');
 const { assertConversationAccess } = require('./services/classSubjectAccess');
 const { startPlatformLicenseReminderScheduler } = require('./services/platformLicenseReminderService');
+const { resumePendingJobs: resumeCourseGenerationJobs } = require('./services/platformCourseGenerationService');
+const { startEmailOutboxWorker } = require('./services/emailOutboxService');
 const { resolveRuntimeUrls } = require('./utils/runtimeUrls');
 
 const app = express();
@@ -253,32 +256,24 @@ const GOOGLE_CONFIG = {
   redirectUri: `${BACKEND_URL}/auth/google/callback`,
 };
 
-function makeOAuthState() {
-  return jwt.sign(
-    { provider: 'google', n: crypto.randomBytes(8).toString('hex') },
-    process.env.JWT_SECRET,
-    { expiresIn: '10m' }
-  );
-}
-
-function verifyOAuthState(state) {
-  try {
-    const decoded = jwt.verify(String(state || ''), process.env.JWT_SECRET);
-    return decoded.provider === 'google';
-  } catch (_) {
-    return false;
-  }
-}
-
 function redirectToOAuthError(res, reason) {
   const safe = encodeURIComponent(String(reason).slice(0, 100));
   return res.redirect(`${FRONTEND_URL}/login?error=${safe}`);
 }
 
+const GOOGLE_OAUTH_STATE_COOKIE = 'sk_google_oauth_state';
+const GOOGLE_OAUTH_STATE_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: IS_PRODUCTION,
+  sameSite: 'lax',
+  path: '/auth/google/callback',
+};
+
 async function handleGoogleCallback(res, profile) {
   try {
     const email = String(profile.email || '').toLowerCase().trim();
     if (!email) return redirectToOAuthError(res, 'google_email_missing');
+    if (profile.emailVerified !== true) return redirectToOAuthError(res, 'google_email_unverified');
 
     let user = await Staff.findOne({ email });
     const isBootstrap =
@@ -326,7 +321,7 @@ async function handleGoogleCallback(res, profile) {
       name: user.name || '',
       role: user.role,
     });
-    return res.redirect(`${FRONTEND_URL}/login?${params.toString()}`);
+    return res.redirect(`${FRONTEND_URL}/login#${params.toString()}`);
   } catch (err) {
     console.error('[google callback]', err);
     return redirectToOAuthError(res, 'google_callback_failed');
@@ -337,6 +332,11 @@ app.get('/auth/google', oauthLimiter, (req, res) => {
   if (!GOOGLE_CONFIG.clientId || !GOOGLE_CONFIG.clientSecret) {
     return res.redirect(`${FRONTEND_URL}/login?error=google_not_configured`);
   }
+  const state = createGoogleOAuthState(process.env.JWT_SECRET);
+  res.cookie(GOOGLE_OAUTH_STATE_COOKIE, state, {
+    ...GOOGLE_OAUTH_STATE_COOKIE_OPTIONS,
+    maxAge: 10 * 60 * 1000,
+  });
   const params = new URLSearchParams({
     client_id: GOOGLE_CONFIG.clientId,
     redirect_uri: GOOGLE_CONFIG.redirectUri,
@@ -344,15 +344,20 @@ app.get('/auth/google', oauthLimiter, (req, res) => {
     scope: GOOGLE_CONFIG.scope,
     access_type: 'offline',
     prompt: 'select_account',
-    state: makeOAuthState(),
+    state,
   });
   return res.redirect(`${GOOGLE_CONFIG.authorizeUrl}?${params.toString()}`);
 });
 
 app.get('/auth/google/callback', async (req, res) => {
+  const stateCookie = req.cookies?.[GOOGLE_OAUTH_STATE_COOKIE];
+  res.clearCookie(GOOGLE_OAUTH_STATE_COOKIE, GOOGLE_OAUTH_STATE_COOKIE_OPTIONS);
   try {
     const { code, state } = req.query;
-    if (!code || !verifyOAuthState(state)) {
+    if (
+      typeof code !== 'string'
+      || !verifyGoogleOAuthState(state, stateCookie, process.env.JWT_SECRET)
+    ) {
       return redirectToOAuthError(res, 'google_invalid_state');
     }
 
@@ -365,7 +370,7 @@ app.get('/auth/google/callback', async (req, res) => {
         redirect_uri: GOOGLE_CONFIG.redirectUri,
         grant_type: 'authorization_code',
       }),
-      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000 }
     );
 
     const accessToken = tokenRes.data?.access_token;
@@ -373,6 +378,7 @@ app.get('/auth/google/callback', async (req, res) => {
 
     const userRes = await axios.get(GOOGLE_CONFIG.userInfoUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15000,
     });
 
     const u = userRes.data || {};
@@ -380,6 +386,7 @@ app.get('/auth/google/callback', async (req, res) => {
       email: u.email,
       name: u.name || u.given_name,
       avatar: u.picture,
+      emailVerified: u.verified_email === true,
     });
   } catch (err) {
     console.error('[google oauth]', err.message);
@@ -489,11 +496,17 @@ io.on('connection', (socket) => {
 
 async function connectDB() {
   mongoose.set('strictQuery', true);
-  mongoose.set('sanitizeFilter', false); 
+  mongoose.set('sanitizeFilter', true);
   
   try {
     const conn = await mongoose.connect(process.env.MONGO_URI, {
       serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+      maxPoolSize: 20,
+      minPoolSize: 2,
+      heartbeatFrequencyMS: 10000,
+      autoIndex: process.env.NODE_ENV !== 'production',
       family: 4,
       retryWrites: true,
     });
@@ -506,6 +519,8 @@ async function connectDB() {
 
 async function startServer() {
   await connectDB();
+  await resumeCourseGenerationJobs();
+  startEmailOutboxWorker();
   announcementController.startScheduler();
   startPlatformLicenseReminderScheduler();
   logStartupDiagnostics();

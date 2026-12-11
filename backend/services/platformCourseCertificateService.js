@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const PlatformCourse = require('../models/PlatformCourse');
 const PlatformCourseAssignment = require('../models/PlatformCourseAssignment');
 const PlatformCourseAssignmentSubmission = require('../models/PlatformCourseAssignmentSubmission');
@@ -103,6 +104,96 @@ async function getCourseProgress(courseId, learnerId, session) {
   };
 }
 
+async function getCourseProgressMany(courses, learnerId, session) {
+  if (!courses.length) return new Map();
+  const courseIds = courses.map((course) => course._id);
+  const many = (model, filter) => {
+    const result = model.find(filter);
+    return session ? result.session(session) : result;
+  };
+  const [lessons, assignments, enrollments, submissions] = await Promise.all([
+    many(PlatformCourseLesson, { courseId: mongoose.trusted({ $in: courseIds }), isPublished: true })
+      .sort({ chapterOrderIndex: 1, orderIndex: 1 })
+      .lean(),
+    many(PlatformCourseAssignment, { courseId: mongoose.trusted({ $in: courseIds }), isPublished: true })
+      .sort({ chapterOrderIndex: 1, orderIndex: 1 })
+      .lean(),
+    many(PlatformCourseEnrollment, { courseId: mongoose.trusted({ $in: courseIds }), learnerId })
+      .lean(),
+    many(PlatformCourseAssignmentSubmission, { courseId: mongoose.trusted({ $in: courseIds }), learnerId })
+      .lean(),
+  ]);
+
+  const courseById = new Map(courses.map((course) => [String(course._id), course]));
+  const enrollmentByCourse = new Map(enrollments.map((enrollment) => [
+    String(enrollment.courseId),
+    enrollment,
+  ]));
+  const lessonsByCourse = new Map();
+  const assignmentsByCourse = new Map();
+  const submissionsByCourse = new Map();
+
+  for (const lesson of lessons) {
+    const key = String(lesson.courseId);
+    if (!lessonsByCourse.has(key)) lessonsByCourse.set(key, []);
+    lessonsByCourse.get(key).push(lesson);
+  }
+  for (const assignment of assignments) {
+    const key = String(assignment.courseId);
+    if (!assignmentsByCourse.has(key)) assignmentsByCourse.set(key, []);
+    assignmentsByCourse.get(key).push(assignment);
+  }
+  for (const submission of submissions) {
+    const key = String(submission.courseId);
+    if (!submissionsByCourse.has(key)) submissionsByCourse.set(key, []);
+    submissionsByCourse.get(key).push(submission);
+  }
+
+  const progressByCourse = new Map();
+  for (const [courseId, course] of courseById) {
+    const enrollment = enrollmentByCourse.get(courseId);
+    if (!enrollment) continue;
+    const courseLessons = lessonsByCourse.get(courseId) || [];
+    const courseAssignments = assignmentsByCourse.get(courseId) || [];
+    const courseSubmissions = submissionsByCourse.get(courseId) || [];
+    const completedLessons = new Set((enrollment.completedLessonIds || []).map(String));
+    const submissionsByAssignment = new Map(courseSubmissions.map((submission) => [
+      String(submission.assignmentId),
+      submission,
+    ]));
+    const requiredAssignments = courseAssignments.filter((assignment) => assignment.isRequired);
+    const passedAssignments = requiredAssignments.filter((assignment) => {
+      const submission = submissionsByAssignment.get(String(assignment._id));
+      return submission?.status === 'graded' && Number(submission.score) >= assignment.passMark;
+    });
+    const completedLessonCount = courseLessons.filter((lesson) => (
+      completedLessons.has(String(lesson._id))
+    )).length;
+    const totalRequirements = courseLessons.length + requiredAssignments.length;
+    const completedRequirements = completedLessonCount + passedAssignments.length;
+    const percent = totalRequirements
+      ? Math.round((completedRequirements / totalRequirements) * 100)
+      : 0;
+    const eligible = courseLessons.length > 0
+      && courseLessons.every((lesson) => Boolean(lesson.completionQuestion))
+      && completedLessonCount === courseLessons.length
+      && passedAssignments.length === requiredAssignments.length;
+    progressByCourse.set(courseId, {
+      course,
+      lessons: courseLessons,
+      assignments: courseAssignments,
+      enrollment,
+      submissionsByAssignment,
+      completedLessonCount,
+      requiredAssignmentCount: requiredAssignments.length,
+      passedAssignmentCount: passedAssignments.length,
+      percent,
+      eligible,
+    });
+  }
+  return progressByCourse;
+}
+
 async function refreshEnrollmentCompletion(progress, session) {
   const status = progress.eligible ? 'completed' : 'enrolled';
   progress.enrollment.status = status;
@@ -174,6 +265,7 @@ function verificationUrl(code) {
 module.exports = {
   decryptCode,
   getCourseProgress,
+  getCourseProgressMany,
   issueCourseCertificate,
   refreshEnrollmentCompletion,
   verifyCourseCertificate,

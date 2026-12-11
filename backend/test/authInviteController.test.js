@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const test = require('node:test');
 const Schema = require('../models/Schema');
 const controller = require('../controllers/authController');
+const assertSafeMongooseFilter = require('../test-support/assertSafeMongooseFilter');
 
 const response = () => ({
   statusCode: 200,
@@ -14,15 +15,19 @@ test('administrator invitations activate only a valid unused token and set a pas
   const originalFindOne = Schema.findOne;
   const originalUpdateOne = Schema.updateOne;
   const rawToken = 'a'.repeat(64);
+  let lookupFilter;
   let updateFilter;
   let updateDocument;
-  Schema.findOne = () => ({
-    select: async () => ({
-      _id: 'staff-id',
-      invitationExpiresAt: new Date(Date.now() + 60_000),
-      sessionVersion: 2,
-    }),
-  });
+  Schema.findOne = (filter) => {
+    lookupFilter = filter;
+    return {
+      select: async () => ({
+        _id: 'staff-id',
+        invitationExpiresAt: new Date(Date.now() + 60_000),
+        sessionVersion: 2,
+      }),
+    };
+  };
   Schema.updateOne = async (filter, update) => {
     updateFilter = filter;
     updateDocument = update;
@@ -44,6 +49,22 @@ test('administrator invitations activate only a valid unused token and set a pas
     crypto.createHash('sha256').update(rawToken).digest('hex')
   );
   assert.equal(updateFilter.isActive, false);
+  assert.deepEqual(assertSafeMongooseFilter(lookupFilter), {
+    invitationTokenHash: crypto.createHash('sha256').update(rawToken).digest('hex'),
+    isActive: false,
+    role: { $in: ['org-admin', 'sch-admin'] },
+  });
+  const safeUpdateFilter = assertSafeMongooseFilter(updateFilter);
+  assert.deepEqual({
+    ...safeUpdateFilter,
+    invitationExpiresAt: null,
+  }, {
+    _id: 'staff-id',
+    invitationTokenHash: crypto.createHash('sha256').update(rawToken).digest('hex'),
+    invitationExpiresAt: null,
+    isActive: false,
+  });
+  assert.ok(safeUpdateFilter.invitationExpiresAt.$gt instanceof Date);
   assert.equal(updateDocument.$set.isActive, true);
   assert.equal(updateDocument.$set.invitationTokenHash, null);
   assert.equal(updateDocument.$set.sessionVersion, 3);
@@ -99,7 +120,9 @@ test('system-admin user list queries tenant administrators only', async (t) => {
   const res = response();
   await controller.getAdminUsers({}, res);
 
-  assert.deepEqual(query, { role: { $in: ['sch-admin', 'org-admin'] } });
+  assert.deepEqual(assertSafeMongooseFilter(query), {
+    role: { $in: ['sch-admin', 'org-admin'] },
+  });
   assert.equal(res.body.users.length, 1);
   assert.equal(res.body.users[0].tenantName, 'Test School');
   assert.equal(res.body.users[0].totalTimeSeconds, 120);
@@ -120,7 +143,7 @@ test('system-admin account actions cannot target student or staff accounts', asy
     body: { isActive: false },
   }, res);
 
-  assert.deepEqual(query, {
+  assert.deepEqual(assertSafeMongooseFilter(query), {
     _id: 'student-id',
     role: { $in: ['sch-admin', 'org-admin'] },
   });

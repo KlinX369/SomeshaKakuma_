@@ -366,7 +366,7 @@ exports.chargeFineToFees = async (req, res) => {
           createdBy: req.user._id,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     borrowing.chargedToFees = true;
@@ -440,7 +440,7 @@ exports.fulfilReservation = async (req, res) => {
       const book = await Book.findOneAndUpdate(
         { _id: reservation.bookId, schoolId, isActive: { $ne: false }, availableCopies: { $gte: 1 } },
         { $inc: { availableCopies: -1 } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!book) {
         const error = new Error('No copies of this book are currently available.');
@@ -506,7 +506,7 @@ exports.declineReservation = async (req, res) => {
           decisionNote: reason || 'Your request was declined by the school library.',
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).populate('bookId', 'title');
     if (!reservation) return res.status(404).json({ message: 'Pending reservation not found.' });
 

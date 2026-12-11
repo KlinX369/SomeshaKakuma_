@@ -1,10 +1,11 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const test = require('node:test');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const Schema = require('../models/Schema');
 const TrustedDevice = require('../models/TrustedDevice');
 const controller = require('../controllers/authController');
+const assertSafeMongooseFilter = require('../test-support/assertSafeMongooseFilter');
 
 const response = () => ({
   statusCode: 200,
@@ -24,6 +25,7 @@ test('trusted device cookie issued after OTP bypasses OTP on the next login', as
     bcryptCompare: bcrypt.compare,
     trustedFind: TrustedDevice.find,
     trustedFindOne: TrustedDevice.findOne,
+    trustedDeleteMany: TrustedDevice.deleteMany,
     trustedCreate: TrustedDevice.create,
   };
   process.env.NODE_ENV = 'production';
@@ -46,16 +48,25 @@ test('trusted device cookie issued after OTP bypasses OTP on the next login', as
   };
   Schema.findOne = () => ({ select: async () => user });
   bcrypt.compare = async () => true;
-  TrustedDevice.find = () => ({
-    sort() { return this; },
-    select() { return this; },
-    lean: async () => [],
-  });
+  let activeDeviceFilter;
+  TrustedDevice.find = (filter) => {
+    activeDeviceFilter = filter;
+    return {
+      sort() { return this; },
+      select() { return this; },
+      lean: async () => Array.from({ length: 11 }, (_, index) => ({ _id: `device-${index}` })),
+    };
+  };
+  let expiredDeviceFilter;
+  TrustedDevice.deleteMany = async (filter) => {
+    expiredDeviceFilter = filter;
+  };
   let trustedDevice;
   TrustedDevice.create = async (value) => { trustedDevice = value; };
   let trustedFilter;
   TrustedDevice.findOne = async (filter) => {
     trustedFilter = filter;
+    assertSafeMongooseFilter(filter);
     return { async save() {} };
   };
   t.after(() => {
@@ -67,6 +78,7 @@ test('trusted device cookie issued after OTP bypasses OTP on the next login', as
     bcrypt.compare = originals.bcryptCompare;
     TrustedDevice.find = originals.trustedFind;
     TrustedDevice.findOne = originals.trustedFindOne;
+    TrustedDevice.deleteMany = originals.trustedDeleteMany;
     TrustedDevice.create = originals.trustedCreate;
   });
 
@@ -77,6 +89,18 @@ test('trusted device cookie issued after OTP bypasses OTP on the next login', as
   }, verificationResponse);
 
   assert.equal(verificationResponse.statusCode, 200);
+  const safeActiveDeviceFilter = assertSafeMongooseFilter(activeDeviceFilter);
+  assert.deepEqual({
+    ...safeActiveDeviceFilter,
+    expiresAt: null,
+  }, {
+    userId: user._id,
+    expiresAt: null,
+  });
+  assert.ok(safeActiveDeviceFilter.expiresAt.$gt instanceof Date);
+  assert.deepEqual(assertSafeMongooseFilter(expiredDeviceFilter), {
+    _id: { $in: ['device-9', 'device-10'] },
+  });
   assert.equal(verificationResponse.cookieValue.options.httpOnly, true);
   assert.equal(verificationResponse.cookieValue.options.secure, true);
   assert.equal(verificationResponse.cookieValue.options.sameSite, 'none');
@@ -95,9 +119,14 @@ test('trusted device cookie issued after OTP bypasses OTP on the next login', as
 
   assert.equal(loginResponse.statusCode, 200);
   assert.equal(loginResponse.body.requiresOTP, undefined);
-  assert.equal(trustedFilter.userId, user._id);
-  assert.equal(
-    trustedFilter.tokenHash,
-    crypto.createHash('sha256').update(verificationResponse.cookieValue.value).digest('hex')
-  );
+  const safeTrustedFilter = assertSafeMongooseFilter(trustedFilter);
+  assert.deepEqual({
+    ...safeTrustedFilter,
+    expiresAt: null,
+  }, {
+    userId: user._id,
+    tokenHash: crypto.createHash('sha256').update(verificationResponse.cookieValue.value).digest('hex'),
+    expiresAt: null,
+  });
+  assert.ok(safeTrustedFilter.expiresAt.$gt instanceof Date);
 });

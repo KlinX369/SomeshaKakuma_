@@ -166,7 +166,7 @@ exports.submitEnrollment = async (req, res) => {
         clusterChoices: clusterChoicesToSave,
         status: 'complete'
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     student.hasCompletedEnrollment = true;

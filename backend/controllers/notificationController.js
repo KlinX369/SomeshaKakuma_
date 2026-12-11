@@ -79,7 +79,7 @@ exports.markRead = async (req, res) => {
     const n = await Notification.findOneAndUpdate(
       { _id: req.params.id, recipientId: req.user._id },
       { isRead: true, readAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!n) return res.status(404).json({ message: 'Notification not found.' });
     res.status(200).json({ notification: n });
