@@ -177,7 +177,7 @@ async function findEnrolledProgress(courseId, learnerId) {
   return progress;
 }
 
-async function validateCourseFields(body, current = {}) {
+async function validateCourseFields(body, current = {}, thumbnailWasUploaded = false) {
   const title = body.title === undefined ? current.title : cleanText(body.title, 200);
   const description = body.description === undefined ? current.description : cleanText(body.description, 5000);
   if (body.thumbnailUrl !== undefined && typeof body.thumbnailUrl !== 'string') {
@@ -194,7 +194,7 @@ async function validateCourseFields(body, current = {}) {
     throw error;
   }
   const thumbnailUrl = rawThumbnailUrl;
-  if (thumbnailUrl && !validHttpsUrl(thumbnailUrl)) {
+  if (thumbnailUrl && !validHttpsUrl(thumbnailUrl) && !thumbnailWasUploaded) {
     const error = new Error('Course thumbnail must be a valid HTTPS image URL.');
     error.statusCode = 400;
     throw error;
@@ -250,8 +250,10 @@ exports.listAdminCourses = async (_req, res) => {
 exports.createCourse = async (req, res) => {
   let uploadedPath = req.file?.path;
   try {
-    const fields = await validateCourseFields(req.body || {});
-    if (req.file) fields.thumbnailUrl = await uploadedCourseThumbnailUrl(req, req.file);
+    const body = req.file
+      ? { ...(req.body || {}), thumbnailUrl: await uploadedCourseThumbnailUrl(req, req.file) }
+      : (req.body || {});
+    const fields = await validateCourseFields(body, {}, Boolean(req.file));
     const course = await PlatformCourse.create({
       ...fields,
       code: crypto.randomBytes(4).toString('hex').toUpperCase(),
@@ -274,15 +276,21 @@ exports.updateCourse = async (req, res) => {
     const body = req.file
       ? { ...(req.body || {}), thumbnailUrl: await uploadedCourseThumbnailUrl(req, req.file) }
       : (req.body || {});
-    const fields = await validateCourseFields(body, course);
+    const fields = await validateCourseFields(body, course, Boolean(req.file));
     const nextStatus = req.body.status || course.status;
-    if (nextStatus === 'published') {
+    if (nextStatus === 'published' && course.status !== 'published') {
       const lessons = await PlatformCourseLesson.find({ courseId: course._id, isPublished: true })
         .select('+completionAnswerHash')
         .lean();
-      if (!lessons.length) return res.status(409).json({ message: 'Add at least one published lesson before publishing this course.' });
+      if (!lessons.length) {
+        const error = new Error('Add at least one published lesson before publishing this course.');
+        error.statusCode = 409;
+        throw error;
+      }
       if (lessons.some((lesson) => !lesson.completionQuestion || !lesson.completionAnswerHash)) {
-        return res.status(409).json({ message: 'Add a completion question and answer to every lesson before publishing this course.' });
+        const error = new Error('Add a completion question and answer to every lesson before publishing this course.');
+        error.statusCode = 409;
+        throw error;
       }
     }
     Object.assign(course, fields, {
@@ -290,13 +298,15 @@ exports.updateCourse = async (req, res) => {
       publishedAt: nextStatus === 'published' ? (course.publishedAt || new Date()) : course.publishedAt,
     });
     await course.save();
-    if (uploadedPath) {
-      const previousThumbnailPath = localCourseThumbnailPath(previousThumbnailUrl, req);
-      if (previousThumbnailPath && previousThumbnailPath !== path.resolve(uploadedPath)) {
-        await removeCourseThumbnail(previousThumbnailPath);
-      }
-      uploadedPath = null;
+    const previousThumbnailPath = localCourseThumbnailPath(previousThumbnailUrl, req);
+    if (
+      fields.thumbnailUrl !== previousThumbnailUrl
+      && previousThumbnailPath
+      && previousThumbnailPath !== path.resolve(uploadedPath || '')
+    ) {
+      await removeCourseThumbnail(previousThumbnailPath);
     }
+    uploadedPath = null;
     return res.json({ course });
   } catch (error) {
     await removeCourseThumbnail(uploadedPath);

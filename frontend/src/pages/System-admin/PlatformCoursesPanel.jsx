@@ -11,7 +11,7 @@ async function requestJson(path, options) {
   return data;
 }
 
-const emptyCourse = { title: '', description: '', thumbnailUrl: '', category: '', level: 'Beginner', certificateFee: '' };
+const emptyCourse = { title: '', description: '', category: '', level: 'Beginner', certificateFee: '' };
 const emptyLesson = {
   title: '',
   description: '',
@@ -115,7 +115,6 @@ export default function PlatformCoursesPanel() {
   const [taxonomyModalError, setTaxonomyModalError] = useState('');
   const [taxonomyBusy, setTaxonomyBusy] = useState('');
   const taxonomyCreatedCallbackRef = useRef(null);
-  const [thumbnailEdit, setThumbnailEdit] = useState('');
   const [thumbnailEditFile, setThumbnailEditFile] = useState(null);
   const [thumbnailEditInputKey, setThumbnailEditInputKey] = useState(0);
   const [feeEdits, setFeeEdits] = useState({});
@@ -140,7 +139,6 @@ export default function PlatformCoursesPanel() {
   const selectCourse = useCallback((course) => {
     selectedCourseIdRef.current = course._id;
     setSelectedCourseId(course._id);
-    setThumbnailEdit(course.thumbnailUrl || '');
     setThumbnailEditFile(null);
     setThumbnailEditInputKey((key) => key + 1);
     setLessonForm(createLessonDraft(course));
@@ -411,27 +409,35 @@ export default function PlatformCoursesPanel() {
 
   const saveCourseThumbnail = (event) => {
     event.preventDefault();
-    if (!selectedCourse) return;
+    if (!selectedCourse || !thumbnailEditFile) return;
     adminAction(
       async () => {
-        let options;
-        if (thumbnailEditFile) {
-          const body = new FormData();
-          body.append('thumbnail', thumbnailEditFile);
-          options = { method: 'PATCH', body };
-        } else {
-          options = {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ thumbnailUrl: thumbnailEdit }),
-          };
-        }
-        const result = await requestJson(`/api/system-admin/courses/${encodeURIComponent(selectedCourse._id)}`, options);
-        setThumbnailEdit(result.course.thumbnailUrl || '');
+        const body = new FormData();
+        body.append('thumbnail', thumbnailEditFile);
+        await requestJson(`/api/system-admin/courses/${encodeURIComponent(selectedCourse._id)}`, {
+          method: 'PATCH',
+          body,
+        });
         setThumbnailEditFile(null);
         setThumbnailEditInputKey((key) => key + 1);
       },
       'Course thumbnail updated.'
+    );
+  };
+
+  const removeCourseThumbnail = () => {
+    if (!selectedCourse?.thumbnailUrl) return;
+    adminAction(
+      async () => {
+        await requestJson(`/api/system-admin/courses/${encodeURIComponent(selectedCourse._id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ thumbnailUrl: '' }),
+        });
+        setThumbnailEditFile(null);
+        setThumbnailEditInputKey((key) => key + 1);
+      },
+      'Course thumbnail removed.'
     );
   };
 
@@ -634,8 +640,7 @@ export default function PlatformCoursesPanel() {
               <h3><Plus size={16} /> Create a course</h3>
               <label>Course title<input value={courseForm.title} onChange={(event) => setCourseForm({ ...courseForm, title: event.target.value })} maxLength={200} required /></label>
               <label>Description<textarea value={courseForm.description} onChange={(event) => setCourseForm({ ...courseForm, description: event.target.value })} maxLength={5000} /></label>
-              <label>Course thumbnail image URL (optional)<input type="url" value={courseForm.thumbnailUrl} onChange={(event) => { setCourseThumbnailFile(null); setCourseThumbnailInputKey((key) => key + 1); setCourseForm({ ...courseForm, thumbnailUrl: event.target.value }); }} maxLength={2048} placeholder="https://…" /><small>Use a public HTTPS image URL, or choose an image file below.</small></label>
-              <label>Upload thumbnail from this device<input key={courseThumbnailInputKey} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+              <label>Course thumbnail (optional)<input key={courseThumbnailInputKey} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;
                 if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
@@ -646,10 +651,8 @@ export default function PlatformCoursesPanel() {
                 }
                 setError('');
                 setCourseThumbnailFile(file);
-                setCourseForm((current) => ({ ...current, thumbnailUrl: '' }));
-              }} /><small>PNG, JPEG, or WebP · maximum 5 MB</small></label>
+              }} /><small>Choose a PNG, JPEG, or WebP image up to 5 MB. No image URL needed.</small></label>
               {courseThumbnailFile && <div className="pc-selected-thumbnail"><span>Selected image: {courseThumbnailFile.name}</span><button type="button" className="pc-secondary" onClick={() => { setCourseThumbnailFile(null); setCourseThumbnailInputKey((key) => key + 1); }}>Remove image</button></div>}
-              {courseForm.thumbnailUrl && <img className="pc-thumbnail-preview" src={courseForm.thumbnailUrl} alt="Course thumbnail preview" referrerPolicy="no-referrer" />}
               <div className="pc-two">
                 <div className="pc-taxonomy-field">
                   <label htmlFor="pc-course-category">Category<select id="pc-course-category" value={courseForm.category} onChange={(event) => setCourseForm({ ...courseForm, category: event.target.value })}><option value="">Uncategorized</option>{activeTaxonomyOptions.category.map((option) => <option key={option._id} value={option.value}>{option.value}</option>)}</select></label>
@@ -680,11 +683,8 @@ export default function PlatformCoursesPanel() {
                   </div>
                 </div>
                 <form className="pc-form pc-thumbnail-edit" onSubmit={saveCourseThumbnail}>
-                  <label>Course thumbnail image URL
-                    <input type="url" value={thumbnailEdit} onChange={(event) => { setThumbnailEditFile(null); setThumbnailEditInputKey((key) => key + 1); setThumbnailEdit(event.target.value); }} maxLength={2048} placeholder="https://…" />
-                    <small>Leave blank to remove the thumbnail, or replace it with an image from your device.</small>
-                  </label>
-                  <label>Choose a replacement image<input key={thumbnailEditInputKey} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+                  {selectedCourse.thumbnailUrl && <img className="pc-thumbnail-preview" src={selectedCourse.thumbnailUrl} alt={`${selectedCourse.title} thumbnail`} referrerPolicy="no-referrer" />}
+                  <label>Replace course thumbnail<input key={thumbnailEditInputKey} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (!file) return;
                     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
@@ -695,10 +695,12 @@ export default function PlatformCoursesPanel() {
                     }
                     setError('');
                     setThumbnailEditFile(file);
-                  }} /><small>PNG, JPEG, or WebP · maximum 5 MB. Saving replaces the current thumbnail.</small></label>
+                  }} /><small>PNG, JPEG, or WebP up to 5 MB. The image is stored with the course.</small></label>
                   {thumbnailEditFile && <div className="pc-selected-thumbnail"><span>Selected replacement: {thumbnailEditFile.name}</span><button type="button" className="pc-secondary" onClick={() => { setThumbnailEditFile(null); setThumbnailEditInputKey((key) => key + 1); }}>Remove image</button></div>}
-                  <button className="pc-secondary" disabled={busy}>Save thumbnail</button>
-                  {!thumbnailEditFile && thumbnailEdit && <img className="pc-thumbnail-preview" src={thumbnailEdit} alt="Course thumbnail preview" referrerPolicy="no-referrer" />}
+                  <div className="pc-course-actions">
+                    <button className="pc-secondary" disabled={busy || !thumbnailEditFile}>Save thumbnail</button>
+                    {selectedCourse.thumbnailUrl && <button type="button" className="pc-secondary" onClick={removeCourseThumbnail} disabled={busy}>Remove thumbnail</button>}
+                  </div>
                 </form>
                 {selectedCourse.status !== 'published' && (
                   <div className="pc-readiness" aria-live="polite">

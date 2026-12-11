@@ -66,7 +66,7 @@ test('System Admin can replace a course thumbnail with an uploaded image', async
     level: 'Beginner',
     certificateFee: 100,
     thumbnailUrl: '',
-    status: 'draft',
+    status: 'published',
     publishedAt: null,
     save: async () => {},
   };
@@ -81,12 +81,76 @@ test('System Admin can replace a course thumbnail with an uploaded image', async
     params: { courseId: course._id },
     body: {},
     file: thumbnail,
-    protocol: 'https',
+    protocol: 'http',
     get: () => 'api.example.test',
   }, res);
 
   assert.equal(res.statusCode, 200);
-  assert.equal(course.thumbnailUrl, `https://api.example.test/uploads/platform-course-thumbnails/${thumbnail.filename}`);
+  assert.equal(course.thumbnailUrl, `http://api.example.test/uploads/platform-course-thumbnails/${thumbnail.filename}`);
+});
+
+test('HTTP thumbnail URLs remain invalid when no image is uploaded', async (t) => {
+  const originalFindById = PlatformCourse.findById;
+  const course = {
+    _id: '507f1f77bcf86cd799439011',
+    title: 'Existing course',
+    description: '',
+    category: '',
+    level: 'Beginner',
+    certificateFee: 100,
+    thumbnailUrl: '',
+    status: 'draft',
+    publishedAt: null,
+    save: async () => {},
+  };
+  PlatformCourse.findById = async () => course;
+  t.after(() => {
+    PlatformCourse.findById = originalFindById;
+  });
+
+  const res = response();
+  await controller.updateCourse({
+    params: { courseId: course._id },
+    body: { thumbnailUrl: 'http://api.example.test/uploads/platform-course-thumbnails/image.png' },
+    protocol: 'http',
+    get: () => 'api.example.test',
+  }, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.message, /valid HTTPS image URL/);
+});
+
+test('Removing a course thumbnail deletes its previous uploaded file', async (t) => {
+  const originalFindById = PlatformCourse.findById;
+  const thumbnail = await writeThumbnail('.webp', 'image/webp', Buffer.from('RIFF0000WEBP'));
+  const course = {
+    _id: '507f1f77bcf86cd799439011',
+    title: 'Existing course',
+    description: '',
+    category: '',
+    level: 'Beginner',
+    certificateFee: 100,
+    thumbnailUrl: `http://api.example.test/uploads/platform-course-thumbnails/${thumbnail.filename}`,
+    status: 'draft',
+    publishedAt: null,
+    save: async () => {},
+  };
+  PlatformCourse.findById = async () => course;
+  t.after(() => {
+    PlatformCourse.findById = originalFindById;
+  });
+
+  const res = response();
+  await controller.updateCourse({
+    params: { courseId: course._id },
+    body: { thumbnailUrl: '' },
+    protocol: 'http',
+    get: () => 'api.example.test',
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(course.thumbnailUrl, '');
+  await assert.rejects(fs.access(thumbnail.path));
 });
 
 test('Invalid uploaded thumbnail signatures are rejected and removed', async (t) => {
