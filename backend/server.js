@@ -541,7 +541,7 @@ async function startServer() {
   announcementController.startScheduler();
   startPlatformLicenseReminderScheduler();
   const preferredPort = PORT;
-  PORT = await listenHttpServer(httpServer, preferredPort, { allowFallback: !IS_PRODUCTION });
+  PORT = await listenHttpServer(httpServer, preferredPort);
   BACKEND_URL = resolveRuntimeUrls({
     isProduction: IS_PRODUCTION,
     port: PORT,
@@ -550,10 +550,6 @@ async function startServer() {
     backendUrl: process.env.BACKEND_URL,
   }).backendUrl;
   GOOGLE_CONFIG.redirectUri = `${BACKEND_URL}/auth/google/callback`;
-  if (PORT !== preferredPort) {
-    console.warn(`[Server] Port ${preferredPort} is occupied; using port ${PORT}.`);
-    console.warn(`[Server] Set VITE_LOCAL_BACKEND_URL=http://localhost:${PORT} in the frontend dev environment to connect to this instance.`);
-  }
   logStartupDiagnostics();
   console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);
   console.log(`[Server] Frontend: ${FRONTEND_URL}`);
