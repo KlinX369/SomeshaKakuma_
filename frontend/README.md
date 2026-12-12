@@ -20,9 +20,14 @@ not use the Vercel frontend URL for `VITE_BACKEND_URL`.
 For local development, run `npm run dev` and open the URL printed by Vite. It
 uses port 5173 by default and automatically selects the next available port if
 5173 is already in use.
-Local development and previews served from localhost/127.0.0.1 always call
-`http://localhost:5000`, even if a generic `.env` contains a production
-`VITE_BACKEND_URL`. Do not use the deployed Vercel URL when testing local
+The backend prefers port 5000 and automatically selects another port if it is
+occupied. If it does, set `VITE_LOCAL_BACKEND_URL` in the frontend terminal to
+the backend URL it printed, then restart Vite; for example,
+`$env:VITE_LOCAL_BACKEND_URL='http://localhost:5001'`.
+Local development and previews served from localhost/127.0.0.1 call
+`http://localhost:5000` by default, ignoring a generic `.env` production
+`VITE_BACKEND_URL`; set `VITE_LOCAL_BACKEND_URL` only when the backend selected
+another local port. Do not use the deployed Vercel URL when testing local
 routes.
 
 The production frontend origin is

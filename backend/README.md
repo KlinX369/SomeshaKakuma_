@@ -54,12 +54,16 @@ deployed frontend. Production deployments continue to use those environment
 variables. For local Google OAuth, also authorize
 `http://localhost:5000/auth/google/callback` in the development OAuth client.
 
-The backend listens on port 5000 by default. If startup reports that the port
-is already in use, another service (often an existing local or Docker backend)
-already owns it. Reuse that service or identify and stop the process/container
-you intend to replace; do not terminate an unknown process. On Windows, inspect
-the listener with
+The backend prefers port 5000 by default. In development, if that port is in
+use, it tries the next available port and prints the selected port and frontend
+setting needed to connect. Set `VITE_LOCAL_BACKEND_URL` in the frontend terminal
+to the printed URL before starting Vite. Production continues to use its
+configured `PORT` and fails clearly if it is already occupied. On Windows,
+inspect a listener with
 `Get-NetTCPConnection -LocalPort 5000 -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess`.
+If Google OAuth is used after a local port fallback, authorize the callback URL
+shown in startup diagnostics (for example,
+`http://localhost:5001/auth/google/callback`) in the development OAuth client.
 
 Create an Atlas Vector Search index on the `materialchunks` collection. Use the configured dimensions and include the three filter paths:
 

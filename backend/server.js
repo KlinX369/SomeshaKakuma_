@@ -66,15 +66,32 @@ const app = express();
    ========================================================= */
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const IS_PRODUCTION = NODE_ENV === 'production';
-const PORT = Number(process.env.PORT || 5000);
-const { frontendUrl: FRONTEND_URL, frontendUrls: FRONTEND_URLS, backendUrl: BACKEND_URL } =
-  resolveRuntimeUrls({
-    isProduction: IS_PRODUCTION,
-    port: PORT,
-    frontendUrl: process.env.FRONTEND_URL,
-    frontendUrls: process.env.FRONTEND_URLS,
-    backendUrl: process.env.BACKEND_URL,
-  });
+let PORT = Number(process.env.PORT || 5000);
+const runtimeUrls = resolveRuntimeUrls({
+  isProduction: IS_PRODUCTION,
+  port: PORT,
+  frontendUrl: process.env.FRONTEND_URL,
+  frontendUrls: process.env.FRONTEND_URLS,
+  backendUrl: process.env.BACKEND_URL,
+});
+const FRONTEND_URL = runtimeUrls.frontendUrl;
+const FRONTEND_URLS = runtimeUrls.frontendUrls;
+let BACKEND_URL = runtimeUrls.backendUrl;
+
+function isAllowedFrontendOrigin(origin) {
+  const normalized = String(origin).replace(/\/$/, '');
+  if (FRONTEND_URLS.includes(normalized)) return true;
+  if (IS_PRODUCTION) return false;
+
+  try {
+    const url = new URL(normalized);
+    return url.protocol === 'http:'
+      && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+      && Number(url.port) > 0;
+  } catch {
+    return false;
+  }
+}
 
 function assertStartupConfiguration() {
   if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required.');
@@ -138,8 +155,7 @@ app.use((req, res, next) => {
 app.use(cors({
   origin(origin, callback) {
     if (!origin) return callback(null, true);
-    const normalized = origin.replace(/\/$/, '');
-    if (FRONTEND_URLS.includes(normalized)) return callback(null, true);
+    if (isAllowedFrontendOrigin(origin)) return callback(null, true);
     return callback(new Error('CORS origin not allowed.'));
   },
   credentials: true,
@@ -432,12 +448,12 @@ app.use((err, req, res, next) => {
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: FRONTEND_URLS,
+    origin: (origin, callback) => callback(null, !origin || isAllowedFrontendOrigin(origin)),
     credentials: true,
   },
   allowRequest(req, callback) {
     const origin = req.headers.origin;
-    callback(null, !origin || FRONTEND_URLS.includes(String(origin).replace(/\/$/, '')));
+    callback(null, !origin || isAllowedFrontendOrigin(origin));
   },
 });
 app.set('io', io);
@@ -524,8 +540,21 @@ async function startServer() {
   startEmailOutboxWorker();
   announcementController.startScheduler();
   startPlatformLicenseReminderScheduler();
+  const preferredPort = PORT;
+  PORT = await listenHttpServer(httpServer, preferredPort, { allowFallback: !IS_PRODUCTION });
+  BACKEND_URL = resolveRuntimeUrls({
+    isProduction: IS_PRODUCTION,
+    port: PORT,
+    frontendUrl: process.env.FRONTEND_URL,
+    frontendUrls: process.env.FRONTEND_URLS,
+    backendUrl: process.env.BACKEND_URL,
+  }).backendUrl;
+  GOOGLE_CONFIG.redirectUri = `${BACKEND_URL}/auth/google/callback`;
+  if (PORT !== preferredPort) {
+    console.warn(`[Server] Port ${preferredPort} is occupied; using port ${PORT}.`);
+    console.warn(`[Server] Set VITE_LOCAL_BACKEND_URL=http://localhost:${PORT} in the frontend dev environment to connect to this instance.`);
+  }
   logStartupDiagnostics();
-  await listenHttpServer(httpServer, PORT);
   console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);
   console.log(`[Server] Frontend: ${FRONTEND_URL}`);
   console.log(`[Server] Backend: ${BACKEND_URL}`);

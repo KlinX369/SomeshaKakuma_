@@ -4,7 +4,7 @@ const isLocalHost = typeof window !== 'undefined' && LOCAL_HOSTNAMES.has(window.
 const isLocalRuntime = import.meta.env.DEV || isLocalHost;
 
 export const BACKEND_URL = isLocalRuntime
-  ? 'http://localhost:5000'
+  ? import.meta.env.VITE_LOCAL_BACKEND_URL || 'http://localhost:5000'
   : import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
 
 let csrfToken = null;
