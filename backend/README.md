@@ -54,6 +54,13 @@ deployed frontend. Production deployments continue to use those environment
 variables. For local Google OAuth, also authorize
 `http://localhost:5000/auth/google/callback` in the development OAuth client.
 
+The backend listens on port 5000 by default. If startup reports that the port
+is already in use, another service (often an existing local or Docker backend)
+already owns it. Reuse that service or identify and stop the process/container
+you intend to replace; do not terminate an unknown process. On Windows, inspect
+the listener with
+`Get-NetTCPConnection -LocalPort 5000 -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess`.
+
 Create an Atlas Vector Search index on the `materialchunks` collection. Use the configured dimensions and include the three filter paths:
 
 ```json

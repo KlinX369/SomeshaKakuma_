@@ -57,6 +57,7 @@ const { startPlatformLicenseReminderScheduler } = require('./services/platformLi
 const { resumePendingJobs: resumeCourseGenerationJobs } = require('./services/platformCourseGenerationService');
 const { startEmailOutboxWorker } = require('./services/emailOutboxService');
 const { resolveRuntimeUrls } = require('./utils/runtimeUrls');
+const listenHttpServer = require('./utils/listenHttpServer');
 
 const app = express();
 
@@ -524,11 +525,10 @@ async function startServer() {
   announcementController.startScheduler();
   startPlatformLicenseReminderScheduler();
   logStartupDiagnostics();
-  httpServer.listen(PORT, () => {
-    console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);
-    console.log(`[Server] Frontend: ${FRONTEND_URL}`);
-    console.log(`[Server] Backend: ${BACKEND_URL}`);
-  });
+  await listenHttpServer(httpServer, PORT);
+  console.log(`[Server] SomeshaKakuma API running in ${NODE_ENV} on port ${PORT}`);
+  console.log(`[Server] Frontend: ${FRONTEND_URL}`);
+  console.log(`[Server] Backend: ${BACKEND_URL}`);
 }
 
 if (require.main === module) {

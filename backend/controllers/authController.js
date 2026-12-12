@@ -11,11 +11,11 @@ const { enqueueEmail } = require('../services/emailOutboxService');
    CONSTANTS
    ========================================================= */
 const OTP_TTL_MS              = 10 * 60 * 1000;
-const OTP_MAX_ATTEMPTS        = 5;
+const OTP_MAX_ATTEMPTS        = 10;
 const OTP_RESEND_COOLDOWN_MS  = 60 * 1000;
-const OTP_HOURLY_LIMIT        = 5;
+const OTP_HOURLY_LIMIT        = 10;
 const OTP_HOURLY_WINDOW_MS    = 60 * 60 * 1000;
-const LOGIN_MAX_FAILURES      = 5;
+const LOGIN_MAX_FAILURES      = 10;
 const LOGIN_LOCK_MS           = 15 * 60 * 1000;
 const RESET_TTL_MS            = 15 * 60 * 1000;
 const BCRYPT_ROUNDS           = 12;

@@ -17,7 +17,9 @@ Vite embeds this value during the build, so redeploy after changing it. The
 backend URL should be an origin only, without a trailing slash or `/api`; do
 not use the Vercel frontend URL for `VITE_BACKEND_URL`.
 
-For local development, run `npm run dev` and open `http://localhost:5173`.
+For local development, run `npm run dev` and open the URL printed by Vite. It
+uses port 5173 by default and automatically selects the next available port if
+5173 is already in use.
 Local development and previews served from localhost/127.0.0.1 always call
 `http://localhost:5000`, even if a generic `.env` contains a production
 `VITE_BACKEND_URL`. Do not use the deployed Vercel URL when testing local
