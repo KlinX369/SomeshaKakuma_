@@ -6,7 +6,7 @@ import {
   Plus, Settings, BookOpen, ShieldCheck, AlertCircle, 
   UserX, UserCheck, Trash2, Zap, Edit, KeyRound, BookMarked,
   Building2, Upload, File, Image as ImageIcon, Send, Pencil, ExternalLink, Calendar,
-  LayoutTemplate, FileBarChart,
+  LayoutTemplate, FileBarChart, RefreshCw,
   MessageCircle,
 } from 'lucide-react';
 import { 
@@ -44,12 +44,12 @@ const fetchSchoolStats = async () => {
 };
 
 const fetchUsers = async () => {
-  try {
-    const res = await secureFetch('/api/sch-admin/users');
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  } catch { return []; }
+  const response = await secureFetch('/api/sch-admin/users');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || `Could not load school users (${response.status}).`);
+  const loadedUsers = Array.isArray(data) ? data : data?.users;
+  if (!Array.isArray(loadedUsers)) throw new Error('The school users endpoint returned an unexpected response.');
+  return loadedUsers;
 };
 
 const fetchSubjects = async () => {
@@ -320,6 +320,8 @@ export default function SchAdminDashboard() {
   // Data State
   const [stats, setStats] = useState({ students: 0, staff: 0, activeStaff: 0, attendance: '0%', revenue: 'KES 0' });
   const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersLoadError, setUsersLoadError] = useState('');
   const [subjects, setSubjects] = useState([]);
   const [classes, setClasses] = useState([]);
   const [streams, setStreams] = useState([]);
@@ -444,16 +446,38 @@ export default function SchAdminDashboard() {
   });
 
   const loadData = async () => {
-    const [sData, uData, subData, clsData, strData, clusData, deptData] = await Promise.all([
-      fetchSchoolStats(), fetchUsers(), fetchSubjects(), fetchClasses(), fetchStreams(), fetchClusters(), fetchDepartments()
-    ]);
-    setStats(sData);
-    setUsers(uData);
-    setSubjects(subData);
-    setClasses(clsData);
-    setStreams(strData);
-    setClusters(clusData);
-    setDepartments(deptData);
+    setUsersLoading(true);
+    const userRequest = fetchUsers()
+      .then((loadedUsers) => ({ users: loadedUsers, error: '' }))
+      .catch((error) => ({ users: null, error: error.message || 'Could not load school users.' }));
+    try {
+      const [sData, userResult, subData, clsData, strData, clusData, deptData] = await Promise.all([
+        fetchSchoolStats(), userRequest, fetchSubjects(), fetchClasses(), fetchStreams(), fetchClusters(), fetchDepartments()
+      ]);
+      setStats(sData);
+      if (userResult.error) {
+        setUsersLoadError(userResult.error);
+      } else {
+        setUsers(userResult.users);
+        setUsersLoadError('');
+      }
+      setSubjects(subData);
+      setClasses(clsData);
+      setStreams(strData);
+      setClusters(clusData);
+      setDepartments(deptData);
+    } finally {
+      setUsersLoading(false);
+    }
+  };
+
+  const handleImportedUsers = (type) => {
+    void loadData();
+    setActiveTab('users');
+    if (type === 'student') {
+      setUserCategory('student');
+      setSearchQuery('');
+    }
   };
 
   useEffect(() => { void Promise.resolve().then(loadData); }, []);
@@ -1394,10 +1418,20 @@ export default function SchAdminDashboard() {
                   <button className="sa-btn secondary" onClick={() => setUserImportOpen((open) => !open)}>
                     <Upload size={16} /> Import spreadsheet
                   </button>
+                  <button className="sa-btn secondary" onClick={() => void loadData()} disabled={usersLoading}>
+                    <RefreshCw size={15} /> {usersLoading ? 'Refreshing…' : 'Refresh list'}
+                  </button>
                   <button className="sa-btn primary" onClick={() => openModal('user')}><Plus size={16} /> Create User</button>
                 </div>
               </div>
-              {userImportOpen && <UserImportPanel onImported={loadData} onClose={() => setUserImportOpen(false)} />}
+              {userImportOpen && <UserImportPanel onImported={handleImportedUsers} onClose={() => setUserImportOpen(false)} />}
+              {usersLoadError && (
+                <div className="sa-alert" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <span>{usersLoadError}</span>
+                  <button type="button" className="sa-btn secondary" onClick={() => void loadData()} disabled={usersLoading}>Retry</button>
+                </div>
+              )}
+              {usersLoading && <p role="status" style={{ color: 'var(--sa-muted)', fontSize: 13 }}>Loading school users…</p>}
               <div className="user-cat-tabs">
                 {userCategoryTabs.map(tab => {
                   const Icon = tab.icon;
@@ -1416,7 +1450,7 @@ export default function SchAdminDashboard() {
                   <input type="text" placeholder={`Search ${userCategoryTabs.find(t => t.id === userCategory)?.label.toLowerCase() || 'users'}...`} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
                 </div>
               </div>
-              <div className="sa-table-wrapper">
+              <div className="sa-table-wrapper" aria-busy={usersLoading}>
                 <table className="sa-table">
                   <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Time spent</th><th>Status</th><th>Actions</th></tr></thead>
                   <tbody>
@@ -1453,7 +1487,7 @@ export default function SchAdminDashboard() {
                         </td>
                       </tr>
                     ))}
-                    {filteredUsers.length === 0 && <tr><td colSpan="6" className="sa-empty">No {userCategory === 'student' ? 'students' : userCategory === 'instructor' ? 'instructors' : userCategory === 'admin' ? 'school admins' : 'staff'} found{searchQuery ? ' matching your search' : ''}.</td></tr>}
+                    {filteredUsers.length === 0 && <tr><td colSpan="6" className="sa-empty">{usersLoading ? 'Loading records…' : usersLoadError ? 'Records could not be loaded. Use Retry above.' : `No ${userCategory === 'student' ? 'students' : userCategory === 'instructor' ? 'instructors' : userCategory === 'admin' ? 'school admins' : 'staff'} found${searchQuery ? ' matching your search' : ''}.`}</td></tr>}
                   </tbody>
                 </table>
               </div>

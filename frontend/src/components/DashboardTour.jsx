@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { secureFetch } from '../auth/authApi';
+import useDashboardNavigationContainer from '../hooks/useDashboardNavigationContainer';
 
 const navigationSelector = 'aside nav a, aside nav button, aside [data-tour-nav]';
 
@@ -42,6 +44,7 @@ const navigationDescriptions = {
   templates: 'Manage reusable templates for school documents and reports.',
   reports: 'Generate or review reports based on the records available to your role.',
   'document verification': 'Issue and review signed school documents that can be checked using a verification code.',
+  'session timer': 'Choose how long the account can stay inactive before signing out.',
   'safeguarding & chat': 'Open school communications and safeguarding workflows available to your account.',
   'school settings': 'Manage the school profile and school-wide configuration.',
   'course catalog': 'Browse available online courses and their published details.',
@@ -70,7 +73,7 @@ const navigationDescriptions = {
 function getNavigationSteps() {
   return [...document.querySelectorAll(navigationSelector)]
     .filter((element, index, elements) => elements.indexOf(element) === index)
-    .filter((element) => !element.disabled && element.textContent.trim())
+    .filter((element) => !element.disabled && !element.hasAttribute('data-tour-ignore') && element.textContent.trim())
     .map((element) => {
       const label = element.textContent.replace(/\s+/g, ' ').trim();
       const key = label.toLowerCase();
@@ -99,6 +102,7 @@ async function readJson(response) {
 }
 
 export default function DashboardTour() {
+  const navigationContainer = useDashboardNavigationContainer();
   const [steps, setSteps] = useState([]);
   const [stepIndex, setStepIndex] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
@@ -255,16 +259,22 @@ export default function DashboardTour() {
 
   return (
     <>
-      <button
-        ref={launcherRef}
-        type="button"
-        className="dashboard-tour-launcher"
-        onClick={startTour}
-        aria-label="Show me around the dashboard"
-      >
-        <span aria-hidden="true">?</span> Show me around
-      </button>
-      {message && !isOpen && <div className="dashboard-tour-status" role="status">{message}</div>}
+      {navigationContainer && createPortal(
+        <div className="dashboard-tour-nav-tools">
+          <button
+            ref={launcherRef}
+            type="button"
+            className="dashboard-tour-launcher"
+            onClick={startTour}
+            aria-label="Show me around the dashboard"
+            data-tour-ignore
+          >
+            <span aria-hidden="true">?</span> Show me around
+          </button>
+          {message && !isOpen && <div className="dashboard-tour-status" role="status">{message}</div>}
+        </div>,
+        navigationContainer
+      )}
       {isOpen && currentStep && (
         <div className="dashboard-tour-layer">
           {highlight && <div className="dashboard-tour-highlight" style={highlight} aria-hidden="true" />}
@@ -325,21 +335,22 @@ export default function DashboardTour() {
       )}
       <style>{`
         .dashboard-tour-launcher {
-          position: fixed; z-index: 1200; left: 18px; bottom: 18px;
-          display: inline-flex; align-items: center; gap: 8px; min-height: 42px;
-          padding: 0 14px; border: 1px solid #cfe0d3; border-radius: 999px;
-          color: #fff; background: #145b43; box-shadow: 0 8px 26px #0b241a30;
-          font: 700 13px/1 system-ui, sans-serif; cursor: pointer;
+          position: static; z-index: auto; width: 100%; min-height: 40px;
+          display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+          padding: 0 12px; border: 0; border-radius: 10px; color: inherit;
+          background: transparent; box-shadow: none; font: 700 13px/1 system-ui, sans-serif;
+          text-align: left; cursor: pointer;
         }
+        .dashboard-tour-nav-tools { width: 100%; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgb(148 163 184 / 22%); box-sizing: border-box; }
+        .dashboard-tour-launcher:hover { background: rgb(148 163 184 / 14%); }
         .dashboard-tour-launcher span {
           display: grid; width: 20px; height: 20px; place-items: center;
-          border-radius: 50%; color: #145b43; background: #d7f17b; font-size: 14px;
+          flex: 0 0 20px; border-radius: 50%; color: #145b43; background: #d7f17b; font-size: 14px;
         }
         .dashboard-tour-status {
-          position: fixed; z-index: 1200; left: 18px; bottom: 68px;
-          max-width: min(390px, calc(100vw - 36px)); padding: 10px 13px;
-          border: 1px solid #cfe0d3; border-radius: 10px; color: #173a2d;
-          background: #fff; box-shadow: 0 8px 26px #0b241a20; font-size: 13px;
+          max-width: 100%; margin-top: 8px; padding: 9px 10px;
+          border: 1px solid #cfe0d3; border-radius: 9px; color: #173a2d;
+          background: #fff; font-size: 12px; line-height: 1.4;
         }
         .dashboard-tour-layer { position: fixed; z-index: 10000; inset: 0; }
         .dashboard-tour-highlight {
@@ -375,7 +386,7 @@ export default function DashboardTour() {
         .dashboard-tour-primary { border: 1px solid #145b43; color: #fff; background: #145b43; }
         .dashboard-tour-actions button:disabled { opacity: .48; cursor: not-allowed; }
         .dashboard-tour-actions button:focus-visible, .dashboard-tour-card-top button:focus-visible,
-        .dashboard-tour-launcher:focus-visible { outline: 3px solid #d7a33b; outline-offset: 3px; }
+        .dashboard-tour-launcher:focus-visible { outline: 3px solid #d7a33b; outline-offset: 2px; }
         @media (max-width: 520px) {
           .dashboard-tour-card { padding: 16px; }
           .dashboard-tour-card h2 { font-size: 18px; }

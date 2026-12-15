@@ -148,7 +148,9 @@ export default function UserImportPanel({ onClose, onImported }) {
   const handleImport = async () => {
     if (!dryRun?.summary?.valid) return;
     const confirmed = window.confirm(
-      `Create ${dryRun.summary.valid} ${type === 'student' ? 'student' : 'staff'} account(s)? Invalid rows will be skipped.`
+      type === 'student'
+        ? `Save ${dryRun.summary.valid} valid student record(s) to the school roster? Invalid and duplicate rows will be skipped.`
+        : `Create ${dryRun.summary.valid} staff account(s)? Invalid rows will be skipped.`
     );
     if (!confirmed) return;
     setBusy(true);
@@ -161,7 +163,7 @@ export default function UserImportPanel({ onClose, onImported }) {
       const data = await responseData(response);
       setImportResult(data);
       setResultsPage(0);
-      if (data.summary.created > 0) onImported?.();
+      if (data.summary.created > 0) onImported?.(type);
     } catch (requestError) {
       setError(requestError.message || 'Could not import these users.');
     } finally {
@@ -317,7 +319,11 @@ export default function UserImportPanel({ onClose, onImported }) {
               onClick={handleImport}
               disabled={busy || dryRun.summary.valid === 0}
             >
-              {busy ? 'Importing…' : `Create ${dryRun.summary.valid} valid account(s)`}
+              {busy
+                ? (type === 'student' ? 'Saving students…' : 'Creating staff…')
+                : type === 'student'
+                  ? `Save & add ${dryRun.summary.valid} students`
+                  : `Create ${dryRun.summary.valid} staff accounts`}
             </button>
           )}
         </div>
@@ -332,13 +338,20 @@ export default function UserImportPanel({ onClose, onImported }) {
               </div>
               <p style={{ color: 'var(--sa-muted)', fontSize: 13 }}>
                 {type === 'student'
-                  ? 'Students receive one-time password setup links; this report contains no passwords.'
+                  ? 'Saved records are added to the Students list below. Missing profile photos and details can be added later with Edit; no passwords are included.'
                   : 'Credential columns contain temporary passwords. Download only to a secure location and share credentials privately.'}
               </p>
             </div>
-            <button type="button" className="sa-btn secondary" onClick={() => downloadResults(importResult.results, type)}>
-              <Download size={15} /> Download result CSV
-            </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {type === 'student' && (
+                <button type="button" className="sa-btn secondary" onClick={onClose}>
+                  View saved students
+                </button>
+              )}
+              <button type="button" className="sa-btn secondary" onClick={() => downloadResults(importResult.results, type)}>
+                <Download size={15} /> Download result CSV
+              </button>
+            </div>
           </div>
         </div>
       )}
