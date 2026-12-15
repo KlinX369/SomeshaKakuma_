@@ -237,7 +237,7 @@ export default function AcademicDashboard() {
       <main className="ac-main">
         <header className="ac-topbar">
           <div className="ac-topbar-left">
-            <button className="ac-menu-btn" onClick={() => setIsSidebarOpen(true)}><Menu size={24} /></button>
+            <button className="ac-menu-btn" onClick={() => setIsSidebarOpen(true)} data-tour-menu-toggle><Menu size={24} /></button>
             <h2 className="ac-page-title">{navItems.find(n => n.id === activeTab)?.label}</h2>
           </div>
           <div className="ac-topbar-right">

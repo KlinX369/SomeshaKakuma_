@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { secureFetch } from './auth/authApi';
 import SessionTimeoutSettings from './components/SessionTimeoutSettings';
 import FeedbackWidget from './components/FeedbackWidget';
+import DashboardTour from './components/DashboardTour';
 
 const HEARTBEAT_INTERVAL_MS = 60 * 1000;
 const ACTIVITY_STORAGE_KEY = 'someshakakuma_last_activity';
@@ -98,6 +99,7 @@ const IdleSessionGuard = ({ children, role }) => {
     <>
       {children}
       <FeedbackWidget />
+      <DashboardTour />
       {idleTimeoutEnabled && <SessionTimeoutSettings />}
     </>
   );

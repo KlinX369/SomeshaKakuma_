@@ -61,6 +61,7 @@ function sanitizeUser(user) {
     isVerified: Boolean(user.isVerified),
     isActive: Boolean(user.isActive),
     safeguardingOfficer: Boolean(user.safeguardingOfficer),
+    dashboardTourCompletedAt: user.dashboardTourCompletedAt || null,
     // NEW: enrollment + placement (needed by frontend gate and dashboards)
     hasCompletedEnrollment: Boolean(user.hasCompletedEnrollment),
     classId: user.classId ? String(user.classId) : null,
@@ -801,8 +802,14 @@ exports.acceptInvite = async (req, res) => {
     const tokenHash = hashToken(token);
     const user = await Schema.findOne({
       invitationTokenHash: tokenHash,
-      isActive: false,
-      role: mongoose.trusted({ $in: ['org-admin', 'sch-admin'] }),
+      invitationExpiresAt: mongoose.trusted({ $gt: new Date() }),
+      $or: [
+        {
+          role: mongoose.trusted({ $in: ['org-admin', 'sch-admin'] }),
+          isActive: false,
+        },
+        { role: 'student', isActive: true },
+      ],
     }).select('+invitationTokenHash +invitationExpiresAt +sessionVersion');
     if (
       !user
@@ -818,7 +825,13 @@ exports.acceptInvite = async (req, res) => {
         _id: user._id,
         invitationTokenHash: tokenHash,
         invitationExpiresAt: mongoose.trusted({ $gt: new Date() }),
-        isActive: false,
+        $or: [
+          {
+            role: mongoose.trusted({ $in: ['org-admin', 'sch-admin'] }),
+            isActive: false,
+          },
+          { role: 'student', isActive: true },
+        ],
       },
       {
         $set: {
@@ -837,9 +850,9 @@ exports.acceptInvite = async (req, res) => {
     if (result.modifiedCount !== 1) {
       return res.status(400).json({ message: 'This invitation is invalid or has expired.' });
     }
-    return res.status(200).json({ message: 'Password set. You can now sign in to your administrator account.' });
+    return res.status(200).json({ message: 'Password set. You can now sign in to your account.' });
   } catch (error) {
-    console.error('[ACCEPT_ADMIN_INVITATION_ERROR]', error);
+    console.error('[ACCEPT_INVITATION_ERROR]', error);
     return res.status(500).json({ message: 'Unable to activate this account. Please try again.' });
   }
 };
@@ -902,6 +915,26 @@ exports.logout = async (req, res) => {
    ========================================================= */
 exports.getCurrentUser = (req, res) => {
   return res.status(200).json({ authenticated: true, user: sanitizeUser(req.user) });
+};
+
+exports.completeDashboardTour = async (req, res) => {
+  try {
+    const user = await Schema.findById(req.user._id);
+    if (!user || !user.isActive) return res.status(401).json({ message: 'Account not available.' });
+
+    if (!user.dashboardTourCompletedAt) {
+      user.dashboardTourCompletedAt = new Date();
+      await user.save();
+    }
+
+    return res.status(200).json({
+      message: 'Dashboard tour preference saved.',
+      dashboardTourCompletedAt: user.dashboardTourCompletedAt,
+    });
+  } catch (error) {
+    console.error('[DASHBOARD_TOUR_PREFERENCE_ERROR]', error);
+    return res.status(500).json({ message: 'Could not save your dashboard tour preference.' });
+  }
 };
 
 exports.updateProfile = async (req, res) => {

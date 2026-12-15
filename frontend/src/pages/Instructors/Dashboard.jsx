@@ -538,7 +538,7 @@ export default function InstructorDashboard() {
       <main className="ins-main">
         <header className="ins-topbar">
           <div className="ins-topbar-left">
-            <button className="ins-menu-btn" onClick={() => setIsSidebarOpen(true)}><Menu size={24} /></button>
+            <button className="ins-menu-btn" onClick={() => setIsSidebarOpen(true)} data-tour-menu-toggle><Menu size={24} /></button>
             {activeTab !== 'classes' && (
               <div className="ins-search-box">
                 <Search size={18} />

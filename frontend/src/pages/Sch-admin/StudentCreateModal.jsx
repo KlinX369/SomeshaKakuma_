@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Upload, User, AlertCircle, ChevronDown, Copy, Check } from 'lucide-react';
+import { X, Upload, User, AlertCircle, ChevronDown, RefreshCw } from 'lucide-react';
 import { secureFetch } from '../../auth/authApi';
 
 const NATIONALITIES = [
@@ -18,7 +18,6 @@ const emptyForm = () => ({
   photoUrl: '',
 });
 
-// NEW: display labels for each dispatch channel
 function labelForChannel(ch) {
   switch (ch) {
     case 'guardian-sms':   return 'Guardian SMS';
@@ -36,7 +35,7 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
   const [error, setError] = useState('');
   const [showMedical, setShowMedical] = useState(false);
   const [result, setResult] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [resending, setResending] = useState(false);
 
   if (!open) return null;
 
@@ -83,13 +82,22 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
     finally { setSubmitting(false); }
   };
 
-  const copyCreds = () => {
-    if (!result) return;
-    const txt = `Login: ${result.credentials.loginEmail}\nPassword: ${result.credentials.password}`;
-    navigator.clipboard.writeText(txt).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+  const resendInvitation = async () => {
+    if (!result?.student?.id) return;
+    setResending(true);
+    setError('');
+    try {
+      const response = await secureFetch(`/api/sch-admin/students/${result.student.id}/resend-invitation`, {
+        method: 'POST',
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not resend the setup link.');
+      setResult((current) => ({ ...current, delivery: data.delivery }));
+    } catch (requestError) {
+      setError(requestError.message || 'Could not resend the setup link.');
+    } finally {
+      setResending(false);
+    }
   };
 
   const closeAll = () => {
@@ -102,7 +110,7 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
 
   // ── SUCCESS VIEW ──
   if (result) {
-    const disp = result.dispatch || [];
+    const disp = result.delivery?.channels || result.dispatch || [];
 
     return (
       <div className="scm-backdrop">
@@ -123,12 +131,9 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
           </div>
 
           <div className="scm-cred-box">
-            <div className="scm-cred-label">Login credentials (shown once)</div>
-            <div className="scm-cred-row"><span>Username</span><code>{result.credentials.loginEmail}</code></div>
-            <div className="scm-cred-row"><span>Password</span><code>{result.credentials.password}</code></div>
-            <button type="button" className="scm-copy-btn" onClick={copyCreds}>
-              {copied ? <><Check size={14} /> Copied!</> : <><Copy size={14} /> Copy credentials</>}
-            </button>
+            <div className="scm-cred-label">Student login ID</div>
+            <div className="scm-cred-row"><span>Login email</span><code>{result.student.loginEmail}</code></div>
+            <p className="scm-warn-text">The student sets their own password using a one-time setup link. No password is shown or sent.</p>
           </div>
 
           {/* NEW: per-channel delivery report (replaces the 2-line aggregate) */}
@@ -140,10 +145,11 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
               </div>
             ) : (
               disp.map((d, i) => {
-                const isSent   = d.ok && !d.mocked;
-                const isMocked = d.ok && d.mocked;
-                const cls = isSent ? 'scm-ok' : isMocked ? 'scm-warn' : 'scm-bad';
-                const label = isSent ? 'sent' : isMocked ? 'mocked (dev — not actually sent)' : 'failed';
+                const isFailed = d.ok === false || d.status === 'failed';
+                const isQueued = d.status === 'queued';
+                const isMocked = d.status === 'mocked' || d.mocked;
+                const cls = isFailed ? 'scm-bad' : isQueued || isMocked ? 'scm-warn' : 'scm-ok';
+                const label = isFailed ? 'failed' : isQueued ? 'queued for delivery' : isMocked ? 'mocked (dev — not actually sent)' : 'sent';
                 return (
                   <div key={i} className={cls}>
                     <AlertCircle size={14} /> {labelForChannel(d.channel)}: <b>{label}</b>
@@ -152,13 +158,12 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
                 );
               })
             )}
+            <button type="button" className="scm-btn secondary" onClick={resendInvitation} disabled={resending}>
+              <RefreshCw size={14} /> {resending ? 'Resending…' : 'Resend setup link'}
+            </button>
           </div>
 
-          <p className="scm-warn-text">
-            Print or copy the credentials above before closing. If the student forgets their password,
-            use the <b>Re-issue Credentials</b> button in User Management to generate a new one and
-            re-dispatch to all available channels.
-          </p>
+          {error && <div className="scm-alert" role="alert">{error}</div>}
 
           <div className="scm-footer">
             <button type="button" className="scm-btn primary" onClick={closeAll}>Done</button>
@@ -177,7 +182,7 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
           <div>
             <div className="scm-eyebrow">NEW STUDENT</div>
             <h2>Enroll Student</h2>
-            <p className="scm-sub">Credentials will be auto-generated and sent via SMS + email to all channels on file.</p>
+            <p className="scm-sub">A login ID is generated. One-time password setup links are sent to the student and guardian contacts provided.</p>
           </div>
           <button type="button" className="scm-icon-btn" onClick={closeAll}><X size={18} /></button>
         </div>
@@ -313,7 +318,7 @@ export default function StudentCreateModal({ open, onClose, onSuccess, classes, 
         )}
 
         <p className="scm-note">
-          <AlertCircle size={13} /> Login username is auto-generated from name + admission number. Password is a strong random string. Both are sent instantly to every channel on file: guardian SMS, student SMS, guardian email, student email.
+          <AlertCircle size={13} /> The login email is auto-generated from the student's name and admission number. Password setup links expire after 48 hours; no temporary password is created, displayed, or emailed.
         </p>
 
         <div className="scm-footer">

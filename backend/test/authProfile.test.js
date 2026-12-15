@@ -67,3 +67,56 @@ test('profile update rejects email-only changes', async () => {
   }, res);
   assert.equal(res.statusCode, 400);
 });
+
+test('dashboard tour completion is saved once and returned for the authenticated account', async (context) => {
+  const originalFindById = Schema.findById;
+  let saveCount = 0;
+  const user = {
+    _id: 'individual-user-id',
+    isActive: true,
+    dashboardTourCompletedAt: null,
+    save: async () => { saveCount += 1; },
+  };
+  Schema.findById = async (id) => {
+    assert.equal(id, user._id);
+    return user;
+  };
+  context.after(() => { Schema.findById = originalFindById; });
+
+  const firstResponse = response();
+  await authController.completeDashboardTour({ user: { _id: user._id } }, firstResponse);
+  const completedAt = user.dashboardTourCompletedAt;
+
+  const secondResponse = response();
+  await authController.completeDashboardTour({ user: { _id: user._id } }, secondResponse);
+
+  assert.equal(firstResponse.statusCode, 200);
+  assert.equal(secondResponse.statusCode, 200);
+  assert.ok(completedAt instanceof Date);
+  assert.equal(secondResponse.body.dashboardTourCompletedAt, completedAt);
+  assert.equal(saveCount, 1);
+});
+
+test('dashboard tour completion rejects unavailable accounts', async (context) => {
+  const originalFindById = Schema.findById;
+  Schema.findById = async () => null;
+  context.after(() => { Schema.findById = originalFindById; });
+
+  const res = response();
+  await authController.completeDashboardTour({ user: { _id: 'missing-user' } }, res);
+
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.message, 'Account not available.');
+});
+
+test('sanitized current user data includes dashboard tour completion status', () => {
+  const completedAt = new Date('2025-01-02T03:04:05.000Z');
+  const user = authController.sanitizeUser({
+    _id: 'individual-user-id',
+    role: 'individual',
+    isActive: true,
+    dashboardTourCompletedAt: completedAt,
+  });
+
+  assert.equal(user.dashboardTourCompletedAt, completedAt);
+});

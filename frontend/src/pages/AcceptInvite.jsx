@@ -56,7 +56,7 @@ export default function AcceptInvite() {
         ) : (
           <>
             <span className="invite-eyebrow">SECURE ACCOUNT SETUP</span>
-            <h1>Set your administrator password</h1>
+            <h1>Set your account password</h1>
             <p>Use a unique password. This one-time invitation expires after 48 hours.</p>
             {!token && <div className="invite-error" role="alert">This invitation link is missing its setup token.</div>}
             <form onSubmit={submit}>

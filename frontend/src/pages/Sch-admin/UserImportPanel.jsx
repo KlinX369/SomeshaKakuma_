@@ -26,15 +26,18 @@ const csvCell = (value) => {
   return `"${text.replace(/"/g, '""')}"`;
 };
 
-function downloadResults(results) {
+function downloadResults(results, type) {
+  const isStudentImport = type === 'student';
   const rows = [
-    ['Row', 'Status', 'Name', 'Login email', 'Temporary password', 'Delivery status', 'Errors'],
+    isStudentImport
+      ? ['Row', 'Status', 'Name', 'Login email', 'Invitation delivery status', 'Errors']
+      : ['Row', 'Status', 'Name', 'Login email', 'Temporary password', 'Delivery status', 'Errors'],
     ...results.map((result) => [
       result.rowNumber,
       result.status,
       result.name || result.preview?.name || '',
       result.credentials?.loginEmail || '',
-      result.credentials?.password || '',
+      ...(!isStudentImport ? [result.credentials?.password || ''] : []),
       result.delivery?.status || '',
       (result.errors || []).join('; '),
     ]),
@@ -51,7 +54,7 @@ function downloadResults(results) {
 function formatDelivery(delivery) {
   if (!delivery) return '—';
   const channels = (delivery.channels || []).map((channel) => (
-    `${channel.channel}: ${channel.ok === false ? 'failed' : 'sent'}`
+    `${channel.channel}: ${channel.status || (channel.ok === false ? 'failed' : 'sent')}`
   ));
   return [delivery.status, ...channels].join(' · ');
 }
@@ -62,7 +65,7 @@ async function responseData(response) {
   return data;
 }
 
-export default function UserImportPanel({ onClose }) {
+export default function UserImportPanel({ onClose, onImported }) {
   const [type, setType] = useState('student');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -71,6 +74,7 @@ export default function UserImportPanel({ onClose }) {
   const [importResult, setImportResult] = useState(null);
   const [resultsPage, setResultsPage] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [resendingAccountId, setResendingAccountId] = useState(null);
   const [error, setError] = useState('');
 
   const clearResults = () => {
@@ -157,10 +161,33 @@ export default function UserImportPanel({ onClose }) {
       const data = await responseData(response);
       setImportResult(data);
       setResultsPage(0);
+      if (data.summary.created > 0) onImported?.();
     } catch (requestError) {
       setError(requestError.message || 'Could not import these users.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleResendInvitation = async (result) => {
+    if (!result.accountId) return;
+    setResendingAccountId(result.accountId);
+    setError('');
+    try {
+      const response = await secureFetch(`/api/sch-admin/students/${result.accountId}/resend-invitation`, {
+        method: 'POST',
+      });
+      const data = await responseData(response);
+      setImportResult((current) => current && ({
+        ...current,
+        results: current.results.map((item) => (
+          item.accountId === result.accountId ? { ...item, delivery: data.delivery } : item
+        )),
+      }));
+    } catch (requestError) {
+      setError(requestError.message || 'Could not resend the student setup link.');
+    } finally {
+      setResendingAccountId(null);
     }
   };
 
@@ -304,10 +331,12 @@ export default function UserImportPanel({ onClose }) {
                 Import complete: {importResult.summary.created} created, {importResult.summary.failed} failed, {importResult.summary.invalid} skipped
               </div>
               <p style={{ color: 'var(--sa-muted)', fontSize: 13 }}>
-                Credential columns contain temporary passwords. Download only to a secure location and share credentials privately.
+                {type === 'student'
+                  ? 'Students receive one-time password setup links; this report contains no passwords.'
+                  : 'Credential columns contain temporary passwords. Download only to a secure location and share credentials privately.'}
               </p>
             </div>
-            <button type="button" className="sa-btn secondary" onClick={() => downloadResults(importResult.results)}>
+            <button type="button" className="sa-btn secondary" onClick={() => downloadResults(importResult.results, type)}>
               <Download size={15} /> Download result CSV
             </button>
           </div>
@@ -318,7 +347,18 @@ export default function UserImportPanel({ onClose }) {
         <div className="sa-table-wrapper" style={{ marginTop: 14 }}>
           <table className="sa-table">
             <thead>
-              <tr><th>Row</th><th>Status</th><th>Name</th>{importResult && <><th>Login email</th><th>Temporary password</th><th>Delivery</th></>}<th>Validation / result</th></tr>
+              <tr>
+                <th>Row</th><th>Status</th><th>Name</th>
+                {importResult && (
+                  <>
+                    <th>Login email</th>
+                    {type === 'staff' && <th>Temporary password</th>}
+                    <th>Delivery</th>
+                    {type === 'student' && <th>Action</th>}
+                  </>
+                )}
+                <th>Validation / result</th>
+              </tr>
             </thead>
             <tbody>
               {visibleResults.map((result) => (
@@ -329,8 +369,22 @@ export default function UserImportPanel({ onClose }) {
                   {importResult && (
                     <>
                       <td>{result.credentials?.loginEmail || '—'}</td>
-                      <td>{result.credentials?.password || '—'}</td>
+                      {type === 'staff' && <td>{result.credentials?.password || '—'}</td>}
                       <td>{formatDelivery(result.delivery)}</td>
+                      {type === 'student' && (
+                        <td>
+                          {result.accountId && (
+                            <button
+                              type="button"
+                              className="sa-btn secondary"
+                              onClick={() => handleResendInvitation(result)}
+                              disabled={resendingAccountId === result.accountId}
+                            >
+                              {resendingAccountId === result.accountId ? 'Sending…' : 'Resend setup link'}
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </>
                   )}
                   <td>{(result.errors || []).join(' ') || (result.status === 'valid' ? 'Ready to create' : result.status === 'created' ? 'Account created' : result.status === 'failed' ? 'Creation failed' : '—')}</td>

@@ -14,8 +14,6 @@ const fetchDocumentVerification = async (code) => {
 export default function LandingPage() {
   const navigate = useNavigate();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [toast, setToast] = useState({ visible: false, message: '' });
-  const [modal, setModal] = useState({ isOpen: false, title: '', copy: '', interest: '' });
   const [verifyCode, setVerifyCode] = useState(
     () => new URLSearchParams(window.location.search).get('verify') || ''
   );
@@ -24,7 +22,6 @@ export default function LandingPage() {
   const [isVerifying, setIsVerifying] = useState(() => (
     /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/i.test(new URLSearchParams(window.location.search).get('verify') || '')
   ));
-  const [formData, setFormData] = useState({ name: '', email: '', interest: 'School / institution' });
   const [platformPricing, setPlatformPricing] = useState(null);
   const [pricingError, setPricingError] = useState('');
 
@@ -33,11 +30,6 @@ export default function LandingPage() {
       ? `${platformPricing?.currency || 'KES'} ${amount.toLocaleString('en-KE')}`
       : 'Price not set'
   );
-
-  const showToast = (message) => {
-    setToast({ visible: true, message });
-    window.setTimeout(() => setToast({ visible: false, message: '' }), 4200);
-  };
 
   const goToLogin = () => {
     setIsMenuOpen(false);
@@ -130,20 +122,6 @@ export default function LandingPage() {
     return () => { active = false; };
   }, []);
 
-  const openModal = (title, copy, interest) => {
-    setModal({ isOpen: true, title, copy, interest });
-    if (interest) setFormData((prev) => ({ ...prev, interest }));
-  };
-
-  const closeModal = () => setModal({ isOpen: false, title: '', copy: '', interest: '' });
-
-  const handleInterestSubmit = (e) => {
-    e.preventDefault();
-    closeModal();
-    setFormData({ name: '', email: '', interest: 'School / institution' });
-    showToast('Thanks for your interest. This demo form is not connected to a server, so no details were sent or stored.');
-  };
-
   return (
     <>
       <style>{css}</style>
@@ -204,53 +182,51 @@ export default function LandingPage() {
               <div className="hero-kicker"><span className="kicker-dot" /> Built for Kakuma <span className="kicker-separator">/</span> Powered by Klinton Luka</div>
               <h1>Better-connected schools. <span>Stronger futures.</span></h1>
               <p className="hero-description">
-                SomeshaKakuma brings school management, academic insight, funding oversight and
-                document verification into one coordinated platform — so learners, educators and
-                organizations can move forward together.
+                SomeshaKakuma brings school administration, academic records, fee workflows,
+                learning resources and signed-document verification into role-based workspaces
+                for school teams, learners and organizations.
               </p>
               <div className="hero-actions">
                 <button type="button" className="button button-lime button-large" onClick={() => goToRegister()}>
-                  Start free trial <span aria-hidden="true">↗</span>
+                  Create an account <span aria-hidden="true">↗</span>
                 </button>
                 <a className="hero-text-link" href="#platform">Explore the platform <span aria-hidden="true">↓</span></a>
               </div>
               <div className="hero-footnote">
                 <span className="hero-footnote-icon" aria-hidden="true"><CheckCircle2 size={15} /></span>
-                A shared workspace for schools, learners and education partners
+                Role-based access for school teams, learners and linked organizations
               </div>
             </div>
 
-            <div className="hero-visual" aria-label="Illustrative SomeshaKakuma school dashboard preview">
+            <div className="hero-visual" aria-label="Illustrative SomeshaKakuma workspace preview">
               <div className="visual-glow" aria-hidden="true" />
               <div className="dashboard-card">
                 <div className="dashboard-topbar">
                   <div className="dashboard-brand-mini"><span className="mini-mark">S</span><span>Somesha<span>Kakuma</span></span></div>
-                  <div className="dashboard-top-right"><span className="dashboard-status"><i /> Overview</span><span className="dashboard-avatar">KL</span></div>
+                  <div className="dashboard-top-right"><span className="dashboard-status"><i /> Sample workspace</span><span className="dashboard-avatar">SK</span></div>
                 </div>
                 <div className="dashboard-content">
-                  <div className="dashboard-heading"><div><span className="dashboard-overline">SCHOOL NETWORK</span><h3>Good morning, Admin</h3></div><span className="dashboard-period">This term⌄</span></div>
+                  <div className="dashboard-heading"><div><span className="dashboard-overline">ILLUSTRATIVE PREVIEW</span><h3>Tools for everyday school work</h3></div><span className="dashboard-period">By role</span></div>
                   <div className="dashboard-metrics">
-                    <div className="dashboard-metric"><span>Total schools</span><strong>24</strong><small className="metric-positive">↑ 4.2%</small><div className="metric-spark spark-one"><i /><i /><i /><i /><i /><i /><i /></div></div>
-                    <div className="dashboard-metric"><span>Active learners</span><strong>12,847</strong><small className="metric-positive">↑ 8.4%</small><div className="metric-spark spark-two"><i /><i /><i /><i /><i /><i /><i /></div></div>
-                    <div className="dashboard-metric"><span>Revenue</span><strong>KES 8.5M</strong><small className="metric-positive">↑ 12%</small><div className="metric-spark spark-three"><i /><i /><i /><i /><i /><i /><i /></div></div>
+                    <div className="dashboard-metric"><span>School records</span><strong>Students &amp; staff</strong><small>Profiles and class placement</small></div>
+                    <div className="dashboard-metric"><span>Academics</span><strong>Attendance &amp; results</strong><small>Records and reports</small></div>
+                    <div className="dashboard-metric"><span>Learning</span><strong>Courses &amp; library</strong><small>Resources for learners</small></div>
                   </div>
                   <div className="dashboard-activity">
-                    <div className="activity-title"><div><strong>Learning activity</strong><span>Weekly overview</span></div><span className="activity-legend"><i /> Engagement</span></div>
-                    <div className="activity-chart">
-                      {[40, 65, 52, 78, 60, 85, 70].map((height, index) => (
-                        <div className="activity-column" key={index}><span style={{ height: `${height}%` }} /><small>{['M', 'T', 'W', 'T', 'F', 'S', 'S'][index]}</small></div>
-                      ))}
+                    <div className="activity-title"><div><strong>School operations</strong><span>Available tools depend on your role</span></div></div>
+                    <div className="activity-chart preview-features">
+                      <span>Fees &amp; transactions</span><span>Learning materials</span><span>Signed documents</span>
                     </div>
                   </div>
                   <div className="dashboard-schools">
-                    <div className="schools-heading"><strong>School snapshots</strong><span>View all →</span></div>
-                    {['Nairobi · 92% avg', 'Kakuma · 88% avg', 'Mombasa · 81% avg'].map((row, index) => (
-                      <div className="school-row" key={row}><span className={`school-row-icon school-row-${index + 1}`}>{['N', 'K', 'M'][index]}</span><span>{row}</span><b>Active</b></div>
+                    <div className="schools-heading"><strong>Workspace access</strong><span>Role-based</span></div>
+                    {['School administration', 'Learner workspace', 'Linked-school overview'].map((row, index) => (
+                      <div className="school-row" key={row}><span className={`school-row-icon school-row-${index + 1}`}>{['S', 'L', 'O'][index]}</span><span>{row}</span><b>By role</b></div>
                     ))}
                   </div>
                 </div>
               </div>
-              <div className="visual-float visual-float-top"><span className="float-check"><CheckCircle2 size={16} /></span><span><strong>Verified</strong><small>Certificates</small></span></div>
+              <div className="visual-float visual-float-top"><span className="float-check"><CheckCircle2 size={16} /></span><span><strong>Verified</strong><small>Documents</small></span></div>
               <div className="visual-float visual-float-bottom"><span className="float-stack"><Layers3 size={16} /></span><span><strong>Connected records</strong><small>One shared workspace</small></span></div>
             </div>
           </div>
@@ -274,16 +250,17 @@ export default function LandingPage() {
               <p className="body-copy">
                 Kakuma is home to learners with ambition, educators who keep showing up, and
                 organizations that continue to invest in education. Yet school information,
-                progress, resources and funding remain scattered across spreadsheets and inboxes.
+                academic progress and learning resources can remain scattered across spreadsheets
+                and inboxes.
               </p>
               <p className="body-copy">
-                SomeshaKakuma was built to close that gap — connecting school operations with
-                visibility for the people responsible for supporting education.
+                SomeshaKakuma brings supported school workflows into one system and gives linked
+                organization accounts visibility into the school information available to them.
               </p>
               <ul className="feature-checks">
                 <li><span><Check size={14} /></span> Essential school records in one clean workspace.</li>
-                <li><span><Check size={14} /></span> Real-time progress visibility across supported schools.</li>
-                <li><span><Check size={14} /></span> Evidence-informed planning from consistent data.</li>
+                <li><span><Check size={14} /></span> Review academic records within your authorized workspace.</li>
+                <li><span><Check size={14} /></span> Consistent information to support planning and follow-up.</li>
               </ul>
             </div>
             <div className="insight-panel">
@@ -293,7 +270,7 @@ export default function LandingPage() {
               <div className="insight-list">
                 <div><strong>01</strong><span>Connected school records</span></div>
                 <div><strong>02</strong><span>Visible learning progress</span></div>
-                <div><strong>03</strong><span>Accountable resource support</span></div>
+                <div><strong>03</strong><span>Learning resources</span></div>
                 <div><strong>04</strong><span>Evidence-informed decisions</span></div>
               </div>
               <div className="insight-disclaimer">A project vision — not a claim of measured impact or current deployment scale.</div>
@@ -307,13 +284,13 @@ export default function LandingPage() {
           <div className="container">
             <div className="section-heading-row">
               <div><span className="section-kicker">02 / THE PLATFORM</span><h2 className="section-title">The work of education,<br /><span>in one connected place.</span></h2></div>
-              <p className="body-copy section-side-copy">From admissions to funding, SomeshaKakuma handles the operational weight — so your team can focus on learning.</p>
+              <p className="body-copy section-side-copy">Manage school records, academics, fees and learning resources in one role-based platform.</p>
             </div>
             <div className="platform-grid">
               <article className="platform-card platform-card-large">
                 <div className="platform-card-head"><span className="platform-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-6h6v6M8 10h.01M12 10h.01M16 10h.01" /></svg></span><span className="card-number">01</span></div>
                 <h3>School management</h3>
-                <p>Admissions, learner records, classes, attendance, staffing and everyday school administration — unified and searchable.</p>
+                <p>Manage learner and staff records, classes, attendance and everyday school operations in one workspace.</p>
                 <div className="school-grid-visual" aria-hidden="true">{[1, 2, 3, 4, 5, 6].map((item) => <span className={item === 2 ? 'selected' : ''} key={item}><i /></span>)}</div>
               </article>
               <article className="platform-card">
@@ -322,15 +299,15 @@ export default function LandingPage() {
               </article>
               <article className="platform-card">
                 <div className="platform-card-head"><span className="platform-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7h18v13H3zM7 7V4h10v3M7 12h10M7 16h6" /></svg></span><span className="card-number">03</span></div>
-                <h3>Funding & grants</h3><p>Connect donor commitments, budgets and school-level reporting for clearer accountability.</p>
+                <h3>Fees & payments</h3><p>Record fee invoices, payment transactions and school finance activity.</p>
               </article>
               <article className="platform-card">
                 <div className="platform-card-head"><span className="platform-icon"><svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5.5a3 3 0 0 1 0 5.8M18 14c2 .8 3 2.7 3 5" /></svg></span><span className="card-number">04</span></div>
-                <h3>Student support</h3><p>Visibility into scholarships, special learning needs and approved welfare programmes.</p>
+                <h3>Learning resources</h3><p>Share course materials and provide access to learning resources and library workflows.</p>
               </article>
               <article className="platform-card">
                 <div className="platform-card-head"><span className="platform-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 13h8M8 17h8" /></svg></span><span className="card-number">05</span></div>
-                <h3>Reports & verification</h3><p>Structured reports and a pathway to verify issued documents — instantly.</p>
+                <h3>Reports & verification</h3><p>Review available school reports and verify issued, active documents using their signed reference.</p>
               </article>
             </div>
           </div>
@@ -344,8 +321,8 @@ export default function LandingPage() {
               {[
                 { n: '01', title: 'Schools record', text: 'Authorized school teams manage learners, attendance, results, staffing and operational data.' },
                 { n: '02', title: 'Information connects', text: 'Approved records feed the relevant school workspace and organization-level views.' },
-                { n: '03', title: 'Partners monitor', text: 'Organizations review performance, funding activity, programme progress and attention areas.' },
-                { n: '04', title: 'Decisions improve', text: 'Leaders prioritize support, plan resources and track follow-up actions with confidence.' },
+                { n: '03', title: 'Linked schools are reviewed', text: 'Organization admins review school and performance information for schools linked to their account.' },
+                { n: '04', title: 'Records inform planning', text: 'Leaders can use the available records to support planning and follow-up.' },
               ].map((step) => <article className="process-item" key={step.n}><span className="process-number">{step.n}</span><span className="process-line" /><h3>{step.title}</h3><p>{step.text}</p></article>)}
             </div>
           </div>
@@ -387,30 +364,30 @@ export default function LandingPage() {
             <div className="pricing-grid">
               <article className="price-card">
                 <div className="price-card-top"><span className="price-icon"><Building2 size={20} /></span><span className="price-type">INSTITUTION PREMIUM</span></div>
-                <p className="price-description">For a school or learning institution managing its own operations.</p>
+                <p className="price-description">For a school or learning institution managing its school operations.</p>
                 <div className="price-amount"><strong>{formatLicensePrice(platformPricing?.institutionMonthlyPrice)}</strong><span>/ month</span></div>
                 <p className="price-billing">Yearly {formatLicensePrice(platformPricing?.institutionYearlyPrice)} · Lifetime {formatLicensePrice(platformPricing?.institutionLifetimePrice)}</p>
                 <div className="price-divider" />
                 <ul className="price-features">
-                  <li>Institution administration workspace</li><li>Student and staff records</li><li>Classes, attendance and assessments</li><li>Fees and institutional reports</li><li>Standard support and document tools</li>
+                  <li>Institution administration workspace</li><li>Student and staff records</li><li>Classes, attendance and assessments</li><li>Fees and institutional reports</li>                  <li>Learning resources and document tools</li>
                 </ul>
                 <button type="button" className="button button-outline button-full" onClick={() => navigate('/purchase?type=institution')}>Purchase Institution <span>↗</span></button>
               </article>
               <article className="price-card price-card-featured">
                 <span className="network-badge">FOR SCHOOL NETWORKS</span>
                 <div className="price-card-top"><span className="price-icon"><Network size={20} /></span><span className="price-type">ORGANIZATION PREMIUM</span></div>
-                <p className="price-description">For NGOs, foundations and partners overseeing multiple institutions.</p>
+                <p className="price-description">For organizations that manage or support multiple linked schools.</p>
                 <div className="price-amount"><strong>{formatLicensePrice(platformPricing?.organizationMonthlyPrice)}</strong><span>/ month</span></div>
                 <p className="price-billing">Yearly {formatLicensePrice(platformPricing?.organizationYearlyPrice)} · Lifetime {formatLicensePrice(platformPricing?.organizationLifetimePrice)}</p>
                 <div className="price-divider" />
                 <ul className="price-features">
-                  <li>Organization portfolio dashboard</li><li>Multi-school and regional oversight</li><li>School comparison and analytics</li><li>Donor, grant and funding oversight</li><li>Programme monitoring and reports</li><li>Scoped organization and regional access</li>
+                  <li>Organization portfolio dashboard</li>                  <li>Overview of schools linked to the organization</li><li>School performance and academic summaries</li><li>Organization-level announcements and settings</li><li>Access limited to linked schools and assigned permissions</li>
                 </ul>
                 <button type="button" className="button button-green button-full" onClick={() => navigate('/purchase?type=organization')}>Purchase Organization <span>↗</span></button>
               </article>
             </div>
             <p className="disclaimer">{pricingError || 'Monthly, yearly, and lifetime prices are managed by the System Admin. Access is provisioned after payment confirmation and approval.'}</p>
-            <button type="button" className="inline-link" onClick={() => openModal('Talk to the SomeshaKakuma team', 'Share your institution or organization details and our team can help you choose the right workspace plan.', 'School / institution')}>Questions about a plan? Contact us</button>
+            <a className="inline-link pricing-contact-link" href="mailto:support@someshakakuma.app?subject=SomeshaKakuma%20plan%20question">Questions about a plan? Email support</a>
           </div>
         </section>
 
@@ -432,9 +409,9 @@ export default function LandingPage() {
             <div className="faq-intro"><span className="section-kicker">07 / FAQ</span><h2 className="section-title">Good questions.<br /><span>Clear answers.</span></h2><p className="body-copy">A little more about the platform, the vision and what is currently available.</p><a href="#sign-in" className="faq-link">Ready to explore? <span>↗</span></a></div>
             <div className="faq-list">
               <details><summary>Is SomeshaKakuma only for schools in Kakuma?</summary><p>The project is inspired by education needs and opportunities in Kakuma. Its architecture is intended to support institutions and education partners in other locations as the platform grows.</p></details>
-              <details><summary>Can an organization manage schools it does not own?</summary><p>Yes. The intended model supports different relationships, including ownership, operation, funding, sponsorship and oversight. Access should be limited to the responsibilities and permissions agreed with each institution.</p></details>
-              <details><summary>Can several donors support the same programme?</summary><p>The proposed funding model supports multiple funding partners, grants and programme allocations, allowing contributions and reporting obligations to be tracked separately.</p></details>
-              <details><summary>Does the document verification form work yet?</summary><p>The form on this concept page demonstrates the intended user experience only. A live document registry, issuer onboarding process and verification service must be integrated before it can confirm document authenticity.</p></details>
+              <details><summary>Can an organization manage schools it does not own?</summary><p>Organization access is based on schools linked to its account and the permissions assigned to it, not on school ownership. The organization workspace only shows information for those linked schools.</p></details>
+              <details><summary>Does the platform track grants or programme allocations?</summary><p>Grant and programme-allocation tracking is not currently part of the platform. Organization admins can review linked-school and performance information available to their account.</p></details>
+              <details><summary>Does document verification work?</summary><p>Yes. A valid reference checks an issued, active document's signed record and can show its read-only copy. It does not verify documents that were not issued through the system.</p></details>
               <details><summary>Are the prices final?</summary><p>Current monthly, yearly, and lifetime prices are set by the SomeshaKakuma System Admin. Workspace access is created only after payment confirmation and account approval.</p></details>
             </div>
           </div>
@@ -467,30 +444,6 @@ export default function LandingPage() {
         </div>
       </footer>
 
-      {/* TOAST */}
-      <div className={`toast-message ${toast.visible ? 'visible' : ''}`} role="status" aria-live="polite">{toast.message}</div>
-
-      {/* ENQUIRY MODAL */}
-      <div className={`modal-overlay ${modal.isOpen ? 'open' : ''}`} role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
-        <div className="enquiry-modal">
-          <button type="button" className="modal-close" onClick={closeModal} aria-label="Close dialog">×</button>
-          <span className="modal-kicker">SOMESHAKAKUMA / ENQUIRY</span>
-          <h3 id="modal-title">{modal.title}</h3>
-          <p className="modal-description">{modal.copy}</p>
-          <form onSubmit={handleInterestSubmit}>
-            <label htmlFor="interest-name">Your name</label>
-            <input id="interest-name" name="name" required placeholder="Full name" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} />
-            <label htmlFor="interest-email">Email address</label>
-            <input id="interest-email" name="email" type="email" required placeholder="you@example.com" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
-            <label htmlFor="interest-type">I am interested as</label>
-            <select id="interest-type" name="interest" value={formData.interest} onChange={(e) => setFormData({ ...formData, interest: e.target.value })}>
-              <option>School / institution</option><option>Organization / NGO</option><option>Donor / funding partner</option><option>Individual supporter</option>
-            </select>
-            <button className="button button-green button-full modal-submit" type="submit">Submit interest <span>↗</span></button>
-          </form>
-          <div className="modal-demo-note">Prototype form only: connect a secure backend or CRM before collecting real enquiries.</div>
-        </div>
-      </div>
     </>
   );
 }
@@ -609,16 +562,13 @@ const css = `
   .dashboard-metric > span { display: block; color: #849188; font-size: .57rem; font-weight: 650; }
   .dashboard-metric strong { display: block; margin-top: 5px; color: #1d3428; font-size: clamp(.9rem, 1.7vw, 1.28rem); letter-spacing: -.04em; line-height: 1.1; }
   .dashboard-metric small { display: block; margin-top: 5px; font-size: .56rem; font-weight: 750; }
-  .metric-positive { color: #189465; }
-  .metric-spark { position: absolute; right: 10px; bottom: 12px; height: 19px; display: flex; align-items: end; gap: 2px; opacity: .75; }
-  .metric-spark i { width: 3px; border-radius: 3px; background: #6dc49a; }
-  .metric-spark i:nth-child(1) { height: 35%; }.metric-spark i:nth-child(2) { height: 54%; }.metric-spark i:nth-child(3) { height: 42%; }.metric-spark i:nth-child(4) { height: 75%; }.metric-spark i:nth-child(5) { height: 58%; }.metric-spark i:nth-child(6) { height: 88%; }.metric-spark i:nth-child(7) { height: 100%; }
-  .spark-two i { background: #8bbf68; }.spark-three i { background: #a5bf77; }
   .dashboard-activity { margin-top: 10px; padding: 13px 14px 9px; background: #fff; border: 1px solid #e8eee8; border-radius: 10px; }
   .activity-title { display: flex; align-items: center; justify-content: space-between; }
   .activity-title strong { display: block; color: #33473a; font-size: .68rem; }.activity-title div span { display: block; color: #9aa59d; font-size: .55rem; }
   .activity-legend { color: #87948b; font-size: .55rem; }.activity-legend i { width: 6px; height: 6px; display: inline-block; margin-right: 4px; border-radius: 50%; background: #25a873; }
   .activity-chart { height: 87px; display: flex; align-items: end; justify-content: space-around; gap: 9px; padding: 9px 10px 0; }
+  .preview-features { height: auto; min-height: 68px; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 7px; padding: 10px 0 0; }
+  .preview-features span { padding: 5px 8px; border-radius: 999px; color: #52695a; background: #edf6ee; font-size: .55rem; font-weight: 700; }
   .activity-column { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 6px; }
   .activity-column span { display: block; width: min(24px, 65%); background: linear-gradient(180deg, #6bc58c, #16845b); border-radius: 5px 5px 2px 2px; }
   .activity-column:nth-child(2n) span { background: linear-gradient(180deg, #b6d67e, #69a45b); }
@@ -772,7 +722,7 @@ const css = `
   .signin-panel { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 35px; padding: 43px 48px; border-radius: 22px; color: #fff; background: linear-gradient(115deg, #0b3025, #123f2e); }
   .signin-panel h2 { margin: 0 0 10px; color: #fff; font-size: clamp(1.8rem, 3vw, 2.55rem); line-height: 1.08; letter-spacing: -.055em; }.signin-panel h2 span { color: var(--lime); }
   .signin-panel p { margin: 0; color: rgba(237,247,239,.62); font-size: .88rem; }
-  .signin-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 13px; }.signin-actions > span { color: rgba(230,242,233,.55); font-size: .73rem; }.inline-link { padding: 0; border: 0; color: var(--lime); background: transparent; font-size: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+  .signin-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 13px; }.signin-actions > span { color: rgba(230,242,233,.55); font-size: .73rem; }.inline-link { padding: 0; border: 0; color: var(--lime); background: transparent; font-size: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }.pricing-contact-link { display: inline-block; margin-top: 12px; color: var(--green-700); }
 
   /* Footer */
   .site-footer { padding: 65px 0 25px; color: rgba(232,242,235,.63); background: #081e17; }
@@ -781,15 +731,6 @@ const css = `
   .footer-brand-block p { max-width: 320px; margin: 17px 0 0; color: rgba(226,240,230,.52); font-size: .81rem; line-height: 1.75; }
   .footer-column { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }.footer-column h4 { margin: 5px 0 8px; color: #e7f2e9; font-size: .7rem; font-weight: 850; letter-spacing: .13em; text-transform: uppercase; }.footer-column a, .footer-column button { padding: 0; border: 0; color: rgba(226,240,230,.55); background: transparent; font-family: inherit; font-size: .8rem; text-align: left; transition: color .18s ease; }.footer-column a:hover, .footer-column button:hover { color: #d7f17b; }
   .footer-bottom { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding-top: 23px; color: rgba(226,240,230,.35); font-size: .7rem; }
-
-  /* Toast + modal */
-  .toast-message { position: fixed; z-index: 250; left: 50%; bottom: 25px; width: max-content; max-width: min(560px, calc(100% - 32px)); padding: 14px 18px; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; color: #fff; background: #103d2d; box-shadow: 0 18px 50px rgba(0,0,0,.22); font-size: .82rem; line-height: 1.55; opacity: 0; pointer-events: none; transform: translate(-50%, 18px); transition: .25s ease; }.toast-message.visible { opacity: 1; transform: translate(-50%, 0); }
-  .modal-overlay { position: fixed; inset: 0; z-index: 200; display: none; align-items: center; justify-content: center; overflow-y: auto; padding: 20px; background: rgba(5,22,16,.62); backdrop-filter: blur(7px); }.modal-overlay.open { display: flex; }
-  .enquiry-modal { width: min(470px, 100%); position: relative; padding: 32px; border: 1px solid #e4ece5; border-radius: 20px; background: #fff; box-shadow: 0 35px 100px rgba(0,0,0,.28); animation: modalEnter .2s ease; }.modal-close { position: absolute; top: 17px; right: 17px; width: 34px; height: 34px; border: 1px solid #e6ece7; border-radius: 10px; color: #65756b; background: #fff; font-size: 1.3rem; line-height: 1; }.modal-close:hover { color: var(--green-800); background: #f5f8f5; }
-  .modal-kicker { color: var(--green-700); font-size: .62rem; font-weight: 850; letter-spacing: .14em; }.enquiry-modal h3 { margin: 9px 30px 9px 0; color: #1c3225; font-size: 1.45rem; line-height: 1.2; letter-spacing: -.045em; }.modal-description { margin: 0 0 20px; color: #748177; font-size: .83rem; line-height: 1.65; }
-  .enquiry-modal label { display: block; margin: 13px 0 6px; color: #43564a; font-size: .75rem; font-weight: 750; }.enquiry-modal input, .enquiry-modal select { width: 100%; height: 45px; padding: 0 13px; border: 1px solid #dfe8e0; border-radius: 9px; color: #293e31; background: #fff; font-size: .84rem; }.enquiry-modal input:focus, .enquiry-modal select:focus { border-color: #55a77c; outline: 3px solid rgba(32,163,111,.12); }.modal-submit { margin-top: 21px; }
-  .modal-demo-note { margin-top: 14px; color: #97a29a; font-size: .67rem; line-height: 1.55; text-align: center; }
-  @keyframes modalEnter { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
   /* Responsive layout */
   @media (max-width: 1080px) {
@@ -818,7 +759,7 @@ const css = `
   }
   @media (max-width: 640px) {
     .container, .nav-inner, .hero-inner, .hero-bottom-line { width: min(100% - 36px, 560px); }
-    .hero { padding: 58px 0 75px; }.hero h1 { margin-top: 20px; font-size: clamp(2.5rem, 11vw, 3.6rem); }.hero-description { font-size: .94rem; }.hero-actions { align-items: flex-start; flex-direction: column; gap: 15px; margin-top: 27px; }.hero-actions .button { width: 100%; }.hero-footnote { align-items: flex-start; margin-top: 30px; font-size: .7rem; }.hero-visual { padding: 5px 0 10px; }.visual-float { display: none; }.dashboard-content { padding: 12px; }.dashboard-topbar { height: 47px; padding-inline: 12px; }.dashboard-metrics { gap: 5px; }.dashboard-metric { min-height: 91px; padding: 9px 7px; }.dashboard-metric > span { font-size: .49rem; }.dashboard-metric strong { font-size: .91rem; }.metric-spark { display: none; }.dashboard-activity { padding: 10px; }.activity-chart { height: 72px; }.dashboard-schools { padding: 9px 10px; }.school-row { font-size: .53rem; }.hero-bottom-line { bottom: 15px; font-size: .48rem; letter-spacing: .09em; }
+    .hero { padding: 58px 0 75px; }.hero h1 { margin-top: 20px; font-size: clamp(2.5rem, 11vw, 3.6rem); }.hero-description { font-size: .94rem; }.hero-actions { align-items: flex-start; flex-direction: column; gap: 15px; margin-top: 27px; }.hero-actions .button { width: 100%; }.hero-footnote { align-items: flex-start; margin-top: 30px; font-size: .7rem; }.hero-visual { padding: 5px 0 10px; }.visual-float { display: none; }.dashboard-content { padding: 12px; }.dashboard-topbar { height: 47px; padding-inline: 12px; }.dashboard-metrics { gap: 5px; }.dashboard-metric { min-height: 91px; padding: 9px 7px; }.dashboard-metric > span { font-size: .49rem; }.dashboard-metric strong { font-size: .91rem; }.dashboard-activity { padding: 10px; }.activity-chart { height: 72px; }.preview-features { height: auto; min-height: 68px; }.dashboard-schools { padding: 9px 10px; }.school-row { font-size: .53rem; }.hero-bottom-line { bottom: 15px; font-size: .48rem; letter-spacing: .09em; }
     .trust-inner { gap: 13px; }.trust-list { gap: 6px; }.trust-list span { padding: 6px 10px; font-size: .68rem; }
     .section { padding: 70px 0; }.section-title { font-size: clamp(1.9rem, 9vw, 2.7rem); }.section-heading-centered { margin-bottom: 35px; }.section-kicker { margin-bottom: 13px; }
     .insight-panel { padding: 27px 22px; border-radius: 19px; }.insight-list { gap: 8px; }.insight-list div { min-height: 78px; padding: 11px; }
@@ -830,7 +771,6 @@ const css = `
     .faq-list details { padding: 16px; }.faq-list summary { font-size: .83rem; }.faq-list details p { margin-right: 4px; font-size: .78rem; }
     .signin-panel { padding: 30px 24px; border-radius: 19px; }.signin-actions .button { width: 100%; }.signin-actions { width: 100%; }.signin-actions > span { font-size: .69rem; }
     .footer-grid { grid-template-columns: 1fr 1fr; gap: 30px 20px; }.footer-brand-block { grid-column: 1 / -1; }.footer-bottom { flex-direction: column; gap: 7px; }
-    .enquiry-modal { padding: 27px 22px; }
   }
   @media (max-width: 480px) {
     .container, .nav-inner, .hero-inner, .hero-bottom-line { width: calc(100% - 32px); }
@@ -844,7 +784,6 @@ const css = `
     .verify-panel { padding: 24px 16px; }.verify-form { padding: 17px 14px; }.verify-copy h2 { font-size: 1.8rem; }
     .price-card { padding: 22px 18px; }.network-badge { right: 15px; font-size: .55rem; }
     .support-panel, .signin-panel { padding: 24px 18px; }.footer-grid { gap: 25px 14px; }.footer-column a, .footer-column button { overflow-wrap: anywhere; }
-    .enquiry-modal { padding: 24px 18px; }.modal-overlay { align-items: flex-start; padding: 12px; }
   }
   @media (max-width: 380px) {
     .site-nav .landing-brand-logo img { width: clamp(36px, 12vw, 44px); }.brand-footer .landing-brand-logo img { width: clamp(48px, 15vw, 60px); }

@@ -397,10 +397,10 @@ export default function Dashboard({
 
         <div className="sk-sidebar-bottom">
           <div className="sk-nav-label">Support</div>
-          <button className="sk-nav-item" onClick={() => notifyAction("support")}>
+          <button className="sk-nav-item" onClick={() => notifyAction("support")} data-tour-nav>
             <Headphones size={15} /><span>Support</span>
           </button>
-          <button className="sk-nav-item" onClick={() => navigate("settings")}>
+          <button className="sk-nav-item" onClick={() => navigate("settings")} data-tour-nav>
             <Settings size={15} /><span>Settings</span>
           </button>
         </div>
@@ -411,7 +411,7 @@ export default function Dashboard({
       <main className="sk-main">
         <header className="sk-topbar">
           <div className="sk-breadcrumb">
-            <button className="sk-mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation">
+            <button className="sk-mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation" data-tour-menu-toggle>
               <Menu size={18} />
             </button>
             <span>SomeshaKakuma</span>

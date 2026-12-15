@@ -271,7 +271,7 @@ export default function FinanceDashboard() {
       <main className="fn-main">
         <header className="fn-topbar">
           <div className="fn-topbar-left">
-            <button className="fn-menu-btn" onClick={() => setIsSidebarOpen(true)}><Menu size={24} /></button>
+            <button className="fn-menu-btn" onClick={() => setIsSidebarOpen(true)} data-tour-menu-toggle><Menu size={24} /></button>
             <h2 className="fn-page-title">{navItems.find(n => n.id === activeTab)?.label}</h2>
           </div>
           <div className="fn-topbar-right">

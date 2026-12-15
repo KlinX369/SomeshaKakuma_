@@ -1008,20 +1008,17 @@ export default function SchAdminDashboard() {
     } catch { alert('Error deleting user.'); }
   };
 
-  const handleResetPassword = async (studentId, studentName) => {
-    if (!window.confirm(`Re-issue credentials for ${studentName || 'this student'}?`)) return;
+  const handleResendInvitation = async (studentId, studentName) => {
+    if (!window.confirm(`Resend a one-time password setup link to ${studentName || 'this student'} and their guardian?`)) return;
     try {
-      const res = await secureFetch(`/api/sch-admin/students/${studentId}/reset-password`, { method: 'POST' });
+      const res = await secureFetch(`/api/sch-admin/students/${studentId}/resend-invitation`, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to reset password.');
-      const d = data.dispatch || [];
-      const sent = d.filter((x) => x.ok && !x.mocked).length;
-      const mocked = d.filter((x) => x.mocked).length;
-      const failed = d.filter((x) => !x.ok).length;
-      const summary = [sent ? `${sent} sent` : null, mocked ? `${mocked} mocked (dev)` : null, failed ? `${failed} failed` : null].filter(Boolean).join(', ') || 'no channels available';
-      alert(`Credentials re-issued.\n\nUsername: ${data.credentials.loginEmail}\nPassword: ${data.credentials.password}\n\nDelivery: ${summary}`);
+      if (!res.ok) throw new Error(data.message || 'Failed to resend the setup link.');
+      const channels = data.delivery?.channels || [];
+      const summary = channels.map((channel) => `${channel.channel}: ${channel.status || (channel.ok ? 'sent' : 'failed')}`).join('\n') || 'No contact channels are available.';
+      alert(`${data.message}\n\nDelivery:\n${summary}`);
       loadData();
-    } catch (err) { alert(err.message || 'Failed to reset password.'); }
+    } catch (err) { alert(err.message || 'Failed to resend the setup link.'); }
   };
 
   const openUserProfile = async (u) => {
@@ -1154,7 +1151,7 @@ export default function SchAdminDashboard() {
       <main className="sa-main">
         <header className="sa-topbar">
           <div className="sa-topbar-left">
-            <button className="sa-menu-btn" onClick={() => setIsSidebarOpen(true)}><Menu size={24} /></button>
+            <button className="sa-menu-btn" onClick={() => setIsSidebarOpen(true)} data-tour-menu-toggle><Menu size={24} /></button>
             <h2 className="sa-page-title">{navItems.find(n => n.id === activeTab)?.label}</h2>
           </div>
           <div className="sa-topbar-right">
@@ -1400,7 +1397,7 @@ export default function SchAdminDashboard() {
                   <button className="sa-btn primary" onClick={() => openModal('user')}><Plus size={16} /> Create User</button>
                 </div>
               </div>
-              {userImportOpen && <UserImportPanel onClose={() => setUserImportOpen(false)} />}
+              {userImportOpen && <UserImportPanel onImported={loadData} onClose={() => setUserImportOpen(false)} />}
               <div className="user-cat-tabs">
                 {userCategoryTabs.map(tab => {
                   const Icon = tab.icon;
@@ -1444,7 +1441,7 @@ export default function SchAdminDashboard() {
                           <div className="sa-actions">
                             <button className="sa-icon-btn" onClick={() => openEditUser(u)} title="Edit"><Edit size={16} color="#4f46e5" /></button>
                             {u.role === 'student' && (
-                              <button className="sa-icon-btn" onClick={() => handleResetPassword(u._id, u.name)} title="Re-issue Credentials"><KeyRound size={16} color="#2563eb" /></button>
+                              <button className="sa-icon-btn" onClick={() => handleResendInvitation(u._id, u.name)} title="Resend password setup link"><KeyRound size={16} color="#2563eb" /></button>
                             )}
                             <button className="sa-icon-btn" onClick={() => handleToggleStatus(u._id)} disabled={u.email === user.email}>
                               {u.isActive ? <UserX size={16} color="#ef4444" /> : <UserCheck size={16} color="#10b981" />}

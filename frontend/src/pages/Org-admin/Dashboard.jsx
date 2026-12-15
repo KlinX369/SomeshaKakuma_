@@ -584,7 +584,7 @@ export default function OrgAdminDashboard() {
       <main className="oa-main">
         <header className="oa-topbar">
           <div className="oa-topbar-left">
-            <button className="oa-menu-btn" onClick={() => setIsSidebarOpen(true)}><Menu size={24} /></button>
+            <button className="oa-menu-btn" onClick={() => setIsSidebarOpen(true)} data-tour-menu-toggle><Menu size={24} /></button>
             <div>
               <div className="oa-eyebrow">ORGANIZATION</div>
               <h2 className="oa-page-title">{navItems.find((n) => n.id === activeTab)?.label}</h2>

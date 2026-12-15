@@ -403,7 +403,7 @@ export default function StudentDashboard() {
       <main className="dash-main">
         <header className="dash-top">
           <div className="dash-top-left">
-            <button className="hamburger-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+            <button className="hamburger-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu" data-tour-menu-toggle>
               <Menu size={24} />
             </button>
             <div>

@@ -48,12 +48,19 @@ test('administrator invitations activate only a valid unused token and set a pas
     updateFilter.invitationTokenHash,
     crypto.createHash('sha256').update(rawToken).digest('hex')
   );
-  assert.equal(updateFilter.isActive, false);
-  assert.deepEqual(assertSafeMongooseFilter(lookupFilter), {
+  const safeLookupFilter = assertSafeMongooseFilter(lookupFilter);
+  assert.deepEqual({
+    ...safeLookupFilter,
+    invitationExpiresAt: null,
+  }, {
     invitationTokenHash: crypto.createHash('sha256').update(rawToken).digest('hex'),
-    isActive: false,
-    role: { $in: ['org-admin', 'sch-admin'] },
+    invitationExpiresAt: null,
+    $or: [
+      { role: { $in: ['org-admin', 'sch-admin'] }, isActive: false },
+      { role: 'student', isActive: true },
+    ],
   });
+  assert.ok(safeLookupFilter.invitationExpiresAt.$gt instanceof Date);
   const safeUpdateFilter = assertSafeMongooseFilter(updateFilter);
   assert.deepEqual({
     ...safeUpdateFilter,
@@ -62,12 +69,59 @@ test('administrator invitations activate only a valid unused token and set a pas
     _id: 'staff-id',
     invitationTokenHash: crypto.createHash('sha256').update(rawToken).digest('hex'),
     invitationExpiresAt: null,
-    isActive: false,
+    $or: [
+      { role: { $in: ['org-admin', 'sch-admin'] }, isActive: false },
+      { role: 'student', isActive: true },
+    ],
   });
-  assert.ok(safeUpdateFilter.invitationExpiresAt.$gt instanceof Date);
   assert.equal(updateDocument.$set.isActive, true);
   assert.equal(updateDocument.$set.invitationTokenHash, null);
   assert.equal(updateDocument.$set.sessionVersion, 3);
+  assert.match(updateDocument.$set.password, /^\$2[aby]\$/);
+});
+
+test('active student invitation sets a password once without changing role or activation', async (t) => {
+  const originalFindOne = Schema.findOne;
+  const originalUpdateOne = Schema.updateOne;
+  const rawToken = 'c'.repeat(64);
+  let lookupFilter;
+  let updateFilter;
+  let updateDocument;
+  Schema.findOne = (filter) => {
+    lookupFilter = filter;
+    return {
+      select: async () => ({
+        _id: 'student-id',
+        role: 'student',
+        isActive: true,
+        invitationExpiresAt: new Date(Date.now() + 60_000),
+        sessionVersion: 4,
+      }),
+    };
+  };
+  Schema.updateOne = async (filter, update) => {
+    updateFilter = filter;
+    updateDocument = update;
+    return { modifiedCount: 1 };
+  };
+  t.after(() => {
+    Schema.findOne = originalFindOne;
+    Schema.updateOne = originalUpdateOne;
+  });
+
+  const res = response();
+  await controller.acceptInvite({
+    body: { token: rawToken, newPassword: 'SecurePassword42!' },
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(lookupFilter.$or[1].role, 'student');
+  assert.equal(lookupFilter.$or[1].isActive, true);
+  assert.equal(updateFilter.$or[1].role, 'student');
+  assert.equal(updateFilter.$or[1].isActive, true);
+  assert.equal(updateDocument.$set.isActive, true);
+  assert.equal(updateDocument.$set.invitationTokenHash, null);
+  assert.equal(updateDocument.$set.sessionVersion, 5);
   assert.match(updateDocument.$set.password, /^\$2[aby]\$/);
 });
 

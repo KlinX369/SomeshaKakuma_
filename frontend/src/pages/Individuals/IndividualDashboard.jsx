@@ -754,6 +754,7 @@ export default function IndividualDashboard() {
             aria-label="Open navigation menu"
             aria-expanded={sidebarOpen}
             aria-controls="individual-sidebar"
+            data-tour-menu-toggle
             onClick={() => setSidebarOpen(true)}
           >
             <Menu size={21} />

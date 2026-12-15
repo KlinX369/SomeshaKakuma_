@@ -38,7 +38,7 @@ router.get('/users/:id', schAdminController.getUserProfile);
 
 // Student enrollment
 router.post('/students', schAdminController.createStudent);
-router.post('/students/:id/reset-password', schAdminController.resetStudentPassword);
+router.post('/students/:id/resend-invitation', schAdminController.resendStudentInvitation);
 router.get('/students/:id/profile', schAdminController.getStudentProfile);
 router.patch('/students/:id/subjects', schAdminController.updateStudentSubjects);
 

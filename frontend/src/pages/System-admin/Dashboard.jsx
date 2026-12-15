@@ -424,7 +424,7 @@ export default function SystemAdminDashboard() {
       <main className="admin-main">
         <header className="topbar">
           <div className="topbar-left">
-            <button className="hamburger-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+            <button className="hamburger-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu" data-tour-menu-toggle>
               <Menu size={24} />
             </button>
             <div>

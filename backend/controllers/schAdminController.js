@@ -12,7 +12,8 @@ const Department = require('../models/Department');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const { sendSecurityEmail } = require('../utils/sendEmail');
-const { sendSMS } = require('../utils/sendSMS');
+const smsService = require('../utils/sendSMS');
+const emailOutboxService = require('../services/emailOutboxService');
 const {
   fieldsForType,
   headersFromRows,
@@ -51,20 +52,76 @@ function sanitizeCodeForSlug(code) {
   return String(code || '').toLowerCase().replace(/[^a-z0-9]/g, '') || 'school';
 }
 
-function generateStrongPassword() {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const lower = 'abcdefghijkmnopqrstuvwxyz';
-  const digits = '23456789';
-  const symbols = '!@#$%^&*';
-  const pick = (s) => s[Math.floor(Math.random() * s.length)];
-  const parts = [pick(upper), pick(upper), pick(lower), pick(lower), pick(digits), pick(digits), pick(symbols)];
-  const all = upper + lower + digits + symbols;
-  while (parts.length < 12) parts.push(pick(all));
-  for (let i = parts.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [parts[i], parts[j]] = [parts[j], parts[i]];
-  }
-  return parts.join('');
+const STUDENT_INVITATION_TTL_MS = 48 * 60 * 60 * 1000;
+
+function hashInvitationToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+async function dispatchStudentInvitation(student, schoolDoc, token) {
+  const frontendUrl = String(process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
+  const invitationUrl = `${frontendUrl}/accept-invite?token=${encodeURIComponent(token)}`;
+  const emails = [
+    student.personalEmail ? { channel: 'student-email', recipient: student.personalEmail } : null,
+    student.guardianEmail ? { channel: 'guardian-email', recipient: student.guardianEmail } : null,
+  ].filter(Boolean).filter((contact, index, contacts) => (
+    contacts.findIndex((candidate) => candidate.recipient.toLowerCase() === contact.recipient.toLowerCase()) === index
+  ));
+  const phones = [
+    student.guardianPhone ? { channel: 'guardian-sms', recipient: student.guardianPhone } : null,
+    student.studentPhone ? { channel: 'student-sms', recipient: student.studentPhone } : null,
+  ].filter(Boolean).filter((contact, index, contacts) => (
+    contacts.findIndex((candidate) => candidate.recipient.replace(/\D/g, '') === contact.recipient.replace(/\D/g, '')) === index
+  ));
+  const results = await Promise.all([
+    ...emails.map(async ({ channel, recipient }) => {
+      try {
+        const queued = await emailOutboxService.enqueueEmail({
+          recipient,
+          template: 'student-invitation',
+          subject: `Set up your SomeshaKakuma account — ${student.name}`,
+          payload: {
+            token,
+            frontendUrl,
+            name: student.name,
+            schoolName: schoolDoc.name,
+            loginEmail: student.email,
+          },
+          expiresAt: student.invitationExpiresAt,
+          relatedUserId: student._id,
+        });
+        if (!queued) return { channel, status: 'failed', ok: false, error: 'email-not-queued' };
+        return { channel, status: 'queued', ok: true };
+      } catch (error) {
+        console.error('[STUDENT_INVITATION_QUEUE_ERROR]', error.message);
+        return { channel, status: 'failed', ok: false, error: 'email-queue-failed' };
+      }
+    }),
+    ...phones.map(async ({ channel, recipient }) => {
+      try {
+        const delivery = await smsService.sendSMS(
+          recipient,
+          `SomeshaKakuma account for ${student.name}. Login: ${student.email}. Set your password using this one-time link (expires in 48 hours): ${invitationUrl}`
+        );
+        return { channel, status: delivery.ok ? (delivery.mocked ? 'mocked' : 'sent') : 'failed', ...delivery };
+      } catch (error) {
+        console.error('[STUDENT_INVITATION_SMS_ERROR]', error.message);
+        return { channel, status: 'failed', ok: false, error: 'sms-delivery-failed' };
+      }
+    }),
+  ]);
+  return results;
+}
+
+async function issueStudentInvitation(student, schoolDoc) {
+  await emailOutboxService.invalidatePendingStudentInvitations(student._id);
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + STUDENT_INVITATION_TTL_MS);
+  student.invitationTokenHash = hashInvitationToken(token);
+  student.invitationExpiresAt = expiresAt;
+  await student.save();
+  const dispatch = await dispatchStudentInvitation(student, schoolDoc, token);
+  return dispatch;
 }
 
 async function createStaffUser(schoolId, body) {
@@ -423,7 +480,7 @@ async function createStudentRecord(schoolId, body) {
     schoolDoc.emailDomain ||
     `${sanitizeCodeForSlug(schoolDoc.code)}.somesha.app`
   ).replace(/^@/, '').trim().toLowerCase();
-  const baseUser = `${nameSlug}${String(admissionNumber).trim()}@${schoolDomain}`;
+  const baseUser = `${nameSlug}${String(admissionNumber).trim()}@${schoolDomain}`.toLowerCase();
   let loginEmail = baseUser;
   let suffix = 1;
   while (await Schema.findOne({ email: loginEmail })) {
@@ -436,12 +493,12 @@ async function createStudentRecord(schoolId, body) {
     }
   }
 
-  const rawPassword = generateStrongPassword();
-  const hashedPassword = await bcrypt.hash(rawPassword, 12);
+  const invitationToken = crypto.randomBytes(32).toString('hex');
+  const invitationExpiresAt = new Date(Date.now() + STUDENT_INVITATION_TTL_MS);
   const newStudent = new Schema({
     name: String(name).trim(),
     email: loginEmail,
-    password: hashedPassword,
+    password: null,
     role: 'student',
     schoolId,
     classId,
@@ -462,72 +519,41 @@ async function createStudentRecord(schoolId, body) {
     photoUrl: photoUrl || '',
     isActive: true,
     isVerified: true,
-    authMethods: ['password'],
+    authMethods: [],
     hasCompletedEnrollment: true,
     isSystemGeneratedEmail: true,
+    invitationTokenHash: hashInvitationToken(invitationToken),
+    invitationExpiresAt,
   });
-  await newStudent.save();
 
-  let mandatoryCount = 0;
+  const compulsorySubjects = await Subject.find({ schoolId, isCompulsory: true })
+    .select('_id').lean();
+  const legacyMandatory = await ClassSubject.find({
+    schoolId, classStreamId: streamId, isMandatory: true,
+  }).select('_id').lean();
+  const session = await mongoose.startSession();
   try {
-    const compulsorySubjects = await Subject.find({ schoolId, isCompulsory: true })
-      .select('_id').lean();
-    const legacyMandatory = await ClassSubject.find({
-      schoolId, classStreamId: streamId, isMandatory: true,
-    }).select('_id').lean();
-    mandatoryCount = compulsorySubjects.length;
-    await Enrollment.findOneAndUpdate(
-      { studentId: newStudent._id },
-      {
-        $set: {
-          schoolId, classId, streamId,
-          enrolledSubjectIds: compulsorySubjects.map((s) => s._id),
-          enrolledClassSubjectIds: legacyMandatory.map((m) => m._id),
-          clusterChoices: [],
-          status: 'complete',
+    await session.withTransaction(async () => {
+      await newStudent.save({ session });
+      await Enrollment.findOneAndUpdate(
+        { studentId: newStudent._id },
+        {
+          $set: {
+            schoolId, classId, streamId,
+            enrolledSubjectIds: compulsorySubjects.map((s) => s._id),
+            enrolledClassSubjectIds: legacyMandatory.map((m) => m._id),
+            clusterChoices: [],
+            status: 'complete',
+          },
         },
-      },
-      { upsert: true, returnDocument: 'after' }
-    );
-  } catch (enrollErr) {
-    console.warn('[STUDENT ENROLLMENT WARN]', enrollErr.message);
+        { upsert: true, returnDocument: 'after', session }
+      );
+    });
+  } finally {
+    await session.endSession();
   }
 
-  const credLines = `Login: ${loginEmail}\nPassword: ${rawPassword}`;
-  const smsBody = `SOMESHAKAKUMA: ${name}. User: ${loginEmail} Pass: ${rawPassword}`;
-  const emailBody =
-    `Dear ${guardianName},\n\n` +
-    `${name} has been enrolled at ${schoolDoc.name}.\n\n` +
-    `${credLines}\n\n` +
-    `Class: ${parentClass.name} ${stream.name}\n` +
-    `Admission No: ${admissionNumber}\n\n` +
-    `Please have the student log in and change their password after first login.\n\n` +
-    `— SomeshaKakuma`;
-
-  const dispatch = [];
-  if (guardianPhone) {
-    dispatch.push(sendSMS(guardianPhone, smsBody).then((r) => ({ channel: 'guardian-sms', ...r })));
-  }
-  if (studentPhone) {
-    dispatch.push(sendSMS(studentPhone, smsBody).then((r) => ({ channel: 'student-sms', ...r })));
-  }
-  if (process.env.NODE_ENV !== 'test') {
-    if (personalEmail) {
-      dispatch.push(
-        sendSecurityEmail(personalEmail, `Your SomeshaKakuma login — ${name}`, emailBody)
-          .then(() => ({ channel: 'student-email', ok: true }))
-          .catch(() => ({ channel: 'student-email', ok: false }))
-      );
-    }
-    if (guardianEmail) {
-      dispatch.push(
-        sendSecurityEmail(guardianEmail, `Your child's SomeshaKakuma login — ${name}`, emailBody)
-          .then(() => ({ channel: 'guardian-email', ok: true }))
-          .catch(() => ({ channel: 'guardian-email', ok: false }))
-      );
-    }
-  }
-  const dispatchResults = await Promise.all(dispatch);
+  const dispatchResults = await dispatchStudentInvitation(newStudent, schoolDoc, invitationToken);
   return {
     student: {
       id: newStudent._id,
@@ -536,9 +562,8 @@ async function createStudentRecord(schoolId, body) {
       loginEmail,
       class: parentClass.name,
       stream: stream.name,
-      mandatorySubjectsAssigned: mandatoryCount,
+      mandatorySubjectsAssigned: compulsorySubjects.length,
     },
-    credentials: { loginEmail, password: rawPassword },
     dispatch: dispatchResults,
   };
 }
@@ -548,18 +573,14 @@ exports.createStudent = async (req, res) => {
     const schoolId = getSchoolId(req);
     const result = await createStudentRecord(schoolId, req.body || {});
     return res.status(201).json({
-      message: 'Student enrolled. Credentials dispatched.',
+      message: 'Student enrolled. Password setup invitations dispatched.',
       ...result,
     });
   } catch (error) {
     if (error.code === 11000) {
       return res.status(400).json({ message: 'Admission number or login email already exists.' });
     }
-    if (error?.statusCode) {
-      return respondError(res, error, 'Failed to create student.', '[CREATE STUDENT ERROR]');
-    }
-    console.error('[CREATE STUDENT ERROR]', error.message);
-    return res.status(500).json({ message: 'Failed to create student.', detail: error.message });
+    return respondError(res, error, 'Failed to create student.', '[CREATE STUDENT ERROR]');
   }
 };
 
@@ -595,9 +616,13 @@ async function removeImportFile(file) {
 
 function deliverySummary(dispatch = []) {
   if (!dispatch.length) return { status: 'none', channels: [] };
-  const failed = dispatch.filter((item) => item.ok === false);
+  const failed = dispatch.filter((item) => item.ok === false || item.status === 'failed');
+  const queued = dispatch.some((item) => item.status === 'queued');
+  const mocked = dispatch.some((item) => item.status === 'mocked' || item.mocked);
   return {
-    status: failed.length === 0 ? 'sent' : (failed.length === dispatch.length ? 'failed' : 'partial'),
+    status: failed.length
+      ? (failed.length === dispatch.length ? 'failed' : 'partial')
+      : (queued ? 'queued' : mocked ? 'mocked' : 'sent'),
     channels: dispatch,
   };
 }
@@ -693,7 +718,7 @@ exports.importUsers = async (req, res) => {
     }
 
     const results = [...invalid];
-    const credentials = [];
+    const staffCredentials = [];
     for (let index = 0; index < valid.length; index += 5) {
       const batch = valid.slice(index, index + 5);
       const batchResults = await Promise.all(batch.map(async (row) => {
@@ -704,12 +729,17 @@ exports.importUsers = async (req, res) => {
           const delivery = type === 'student'
             ? deliverySummary(result.dispatch)
             : result.delivery;
-          credentials.push({ rowNumber: row.rowNumber, ...result.credentials });
+          if (type === 'staff') {
+            staffCredentials.push({ rowNumber: row.rowNumber, ...result.credentials });
+          }
           return {
             rowNumber: row.rowNumber,
             status: 'created',
             name: result.student?.name || result.user?.name,
-            credentials: result.credentials,
+            accountId: result.student ? String(result.student.id) : undefined,
+            credentials: type === 'student'
+              ? { loginEmail: result.student.loginEmail }
+              : result.credentials,
             delivery,
           };
         } catch (error) {
@@ -733,7 +763,7 @@ exports.importUsers = async (req, res) => {
       dryRun: false,
       summary,
       results,
-      credentials,
+      ...(type === 'staff' ? { credentials: staffCredentials } : {}),
     });
   } catch (error) {
     const statusCode = error.statusCode || 400;
@@ -746,62 +776,23 @@ exports.importUsers = async (req, res) => {
   }
 };
 
-exports.resetStudentPassword = async (req, res) => {
+exports.resendStudentInvitation = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
     const student = await Schema.findOne({
       _id: req.params.id, schoolId, role: 'student',
     });
     if (!student) return res.status(404).json({ message: 'Student not found.' });
-
-    const rawPassword = generateStrongPassword();
-    student.password = await bcrypt.hash(rawPassword, 12);
-    student.sessionVersion = Number(student.sessionVersion || 0) + 1;
-    await student.save();
-
-    const loginEmail = student.email;
-    const credLines = `Login: ${loginEmail}\nPassword: ${rawPassword}`;
-    const smsBody = `SOMESHAKAKUMA: ${student.name}. User: ${loginEmail} Pass: ${rawPassword}`;
-    const emailBody =
-      `Hello ${student.name},\n\n` +
-      `Your SomeshaKakuma login credentials have been re-issued.\n\n` +
-      `${credLines}\n\n` +
-      `Please log in and change your password after first login.\n\n` +
-      `— SomeshaKakuma`;
-
-    const dispatch = [];
-    if (student.guardianPhone) {
-      dispatch.push(sendSMS(student.guardianPhone, smsBody).then((r) => ({ channel: 'guardian-sms', ...r })));
-    }
-    if (student.studentPhone) {
-      dispatch.push(sendSMS(student.studentPhone, smsBody).then((r) => ({ channel: 'student-sms', ...r })));
-    }
-    if (process.env.NODE_ENV !== 'test') {
-      if (student.personalEmail) {
-        dispatch.push(
-          sendSecurityEmail(student.personalEmail, `Your SomeshaKakuma login — ${student.name}`, emailBody)
-            .then(() => ({ channel: 'student-email', ok: true }))
-            .catch(() => ({ channel: 'student-email', ok: false }))
-        );
-      }
-      if (student.guardianEmail) {
-        dispatch.push(
-          sendSecurityEmail(student.guardianEmail, `Your child's SomeshaKakuma login — ${student.name}`, emailBody)
-            .then(() => ({ channel: 'guardian-email', ok: true }))
-            .catch(() => ({ channel: 'guardian-email', ok: false }))
-        );
-      }
-    }
-
-    const dispatchResults = await Promise.all(dispatch);
+    const schoolDoc = await School.findOne({ _id: schoolId }).select('name').lean();
+    if (!schoolDoc) return res.status(404).json({ message: 'School not found.' });
+    const dispatchResults = await issueStudentInvitation(student, schoolDoc);
 
     return res.status(200).json({
-      message: 'Credentials re-issued. Dispatched to all available channels.',
-      credentials: { loginEmail, password: rawPassword },
-      dispatch: dispatchResults,
+      message: 'A new one-time password setup link was sent to the available contact channels.',
+      delivery: deliverySummary(dispatchResults),
     });
   } catch (error) {
-    respondError(res, error, 'Failed to reset password.', '[RESET STUDENT PASSWORD ERROR]');
+    respondError(res, error, 'Failed to resend the student setup link.', '[RESEND STUDENT INVITATION ERROR]');
   }
 };
 

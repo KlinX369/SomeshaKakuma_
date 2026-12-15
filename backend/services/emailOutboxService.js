@@ -6,6 +6,7 @@ const { withMongoRetry } = require('../utils/mongoRetry');
 
 const RETRY_DELAYS_MS = [30 * 1000, 2 * 60 * 1000, 10 * 60 * 1000];
 const OTP_TTL_MS = 10 * 60 * 1000;
+const STUDENT_INVITATION_TTL_MS = 48 * 60 * 60 * 1000;
 const OUTBOX_BATCH_SIZE = 10;
 const OUTBOX_CONCURRENCY = 3;
 const STALE_DELIVERY_MS = 2 * 60 * 1000;
@@ -55,6 +56,48 @@ function decryptOtpPayload(payload) {
   ]).toString('utf8');
 }
 
+function getStudentInvitationEncryptionKey() {
+  const secret = String(process.env.EMAIL_OUTBOX_ENCRYPTION_KEY || process.env.JWT_SECRET || '');
+  if (!secret) throw new Error('JWT_SECRET or EMAIL_OUTBOX_ENCRYPTION_KEY is required for invitation email queuing.');
+  return crypto.createHmac('sha256', secret).update('somesha-email-outbox-student-invitation-v1').digest();
+}
+
+function encryptStudentInvitationPayload(payload) {
+  if (typeof payload?.token !== 'string' || !/^[a-f0-9]{64}$/i.test(payload.token)) {
+    throw new Error('Student invitation emails require a valid one-time token.');
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getStudentInvitationEncryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  return {
+    invitationEncryptionVersion: 1,
+    invitationIv: iv.toString('base64'),
+    invitationAuthTag: cipher.getAuthTag().toString('base64'),
+    invitationCiphertext: ciphertext.toString('base64'),
+  };
+}
+
+function decryptStudentInvitationPayload(payload) {
+  if (payload?.invitationEncryptionVersion !== 1 || typeof payload.invitationCiphertext !== 'string') {
+    throw new Error('Queued student invitation has no supported encrypted payload.');
+  }
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    getStudentInvitationEncryptionKey(),
+    Buffer.from(payload.invitationIv, 'base64')
+  );
+  decipher.setAuthTag(Buffer.from(payload.invitationAuthTag, 'base64'));
+  const text = Buffer.concat([
+    decipher.update(Buffer.from(payload.invitationCiphertext, 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+  const decrypted = JSON.parse(text);
+  if (typeof decrypted?.token !== 'string' || !/^[a-f0-9]{64}$/i.test(decrypted.token)) {
+    throw new Error('Queued student invitation token is invalid.');
+  }
+  return decrypted;
+}
+
 async function enqueueEmail({
   recipient,
   template,
@@ -62,24 +105,50 @@ async function enqueueEmail({
   message = '',
   payload = {},
   expiresAt = null,
+  relatedUserId = null,
 }) {
   if (process.env.NODE_ENV === 'test') return null;
   const securedPayload = ['authentication', 'password-reset'].includes(template)
     ? encryptOtpPayload(payload)
-    : payload;
+    : template === 'student-invitation'
+      ? encryptStudentInvitationPayload(payload)
+      : payload;
   const item = await EmailOutbox.create({
     recipient,
     template,
     subject,
     message,
     payload: securedPayload,
+    relatedUserId,
     status: 'pending',
     attempts: 0,
     nextAttemptAt: new Date(),
-    expiresAt,
+    expiresAt: expiresAt || (
+      template === 'student-invitation'
+        ? new Date(Date.now() + STUDENT_INVITATION_TTL_MS)
+        : null
+    ),
   });
   if (workerTimer) setImmediate(() => { void processEmailOutbox(); });
   return item;
+}
+
+async function invalidatePendingStudentInvitations(relatedUserId) {
+  if (!relatedUserId) throw new Error('A student account is required to invalidate invitation emails.');
+  await withMongoRetry(() => EmailOutbox.updateMany(
+    {
+      relatedUserId,
+      template: 'student-invitation',
+      status: mongoose.trusted({ $in: ['pending', 'failed'] }),
+    },
+    {
+      $set: {
+        status: 'expired',
+        payload: {},
+        lastError: 'Invitation replaced by a newer setup link.',
+      },
+    }
+  ));
 }
 
 async function deliverItem(item) {
@@ -93,6 +162,21 @@ async function deliverItem(item) {
   }
   if (item.template === 'security') {
     await sendSecurityEmail(item.recipient, item.subject, item.message);
+    return;
+  }
+  if (item.template === 'student-invitation') {
+    const invitation = decryptStudentInvitationPayload(item.payload);
+    const frontendUrl = String(invitation.frontendUrl || 'http://localhost:5173').replace(/\/$/, '');
+    const invitationUrl = `${frontendUrl}/accept-invite?token=${encodeURIComponent(invitation.token)}`;
+    await sendSecurityEmail(
+      item.recipient,
+      item.subject,
+      `Hello ${invitation.name},\n\n` +
+      `A SomeshaKakuma student account has been created for you at ${invitation.schoolName}.\n\n` +
+      `Login email: ${invitation.loginEmail}\n` +
+      `Use this one-time link within 48 hours to set your password:\n${invitationUrl}\n\n` +
+      `If you did not expect this invitation, contact your school administrator.\n\n— SomeshaKakuma`
+    );
     return;
   }
   if (item.template === 'report') {
@@ -131,14 +215,24 @@ async function processEmailOutbox() {
         const otpExpiresAt = item.expiresAt || (
           item.createdAt ? new Date(new Date(item.createdAt).getTime() + OTP_TTL_MS) : null
         );
+        const invitationExpiresAt = item.template === 'student-invitation' ? item.expiresAt : null;
         if (
-          ['authentication', 'password-reset'].includes(item.template)
-          && otpExpiresAt
-          && new Date(otpExpiresAt).getTime() <= now.getTime()
+          (['authentication', 'password-reset'].includes(item.template)
+            && otpExpiresAt
+            && new Date(otpExpiresAt).getTime() <= now.getTime())
+          || (invitationExpiresAt && new Date(invitationExpiresAt).getTime() <= now.getTime())
         ) {
           await withMongoRetry(() => EmailOutbox.updateOne(
             { _id: item._id, status: mongoose.trusted({ $in: ['pending', 'failed'] }) },
-            { $set: { status: 'expired', payload: {}, lastError: 'OTP expired before delivery.' } }
+            {
+              $set: {
+                status: 'expired',
+                payload: {},
+                lastError: invitationExpiresAt
+                  ? 'Invitation expired before delivery.'
+                  : 'OTP expired before delivery.',
+              },
+            }
           ));
           return;
         }
@@ -158,7 +252,7 @@ async function processEmailOutbox() {
                 status: 'sent',
                 sentAt: new Date(),
                 lastError: '',
-                ...( ['authentication', 'password-reset'].includes(claimed.template)
+                ...( ['authentication', 'password-reset', 'student-invitation'].includes(claimed.template)
                   ? { payload: {} }
                   : {}),
               },
@@ -196,8 +290,11 @@ function startEmailOutboxWorker() {
 
 module.exports = {
   enqueueEmail,
+  invalidatePendingStudentInvitations,
   processEmailOutbox,
   startEmailOutboxWorker,
   encryptOtpPayload,
   decryptOtpPayload,
+  encryptStudentInvitationPayload,
+  decryptStudentInvitationPayload,
 };
