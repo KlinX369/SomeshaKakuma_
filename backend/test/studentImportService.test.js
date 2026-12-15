@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const createSampleXlsx = require('../test-support/createSampleXlsx');
+const { makeStagingFilename } = require('../middleware/studentImportUpload');
 const {
   parseImportFile,
   suggestMapping,
@@ -14,7 +15,7 @@ const {
 test('student import parses XLSX and suggests field mappings', async (t) => {
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'student-import-xlsx-'));
   t.after(() => fs.promises.rm(directory, { recursive: true, force: true }));
-  const filePath = path.join(directory, 'students.xlsx');
+  const filePath = path.join(directory, makeStagingFilename('students.xlsx'));
   createSampleXlsx(filePath, [
     ['Full name', 'Admission number', 'Class', 'Stream', 'Guardian name', 'Guardian phone'],
     ['Amina Student', 'ADM-001', 'Form 1', 'East', 'Parent One', '+254700000001'],

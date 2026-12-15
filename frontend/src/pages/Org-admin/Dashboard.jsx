@@ -19,19 +19,21 @@ import useDashboardTheme from '../../hooks/useDashboardTheme';
 // SAFE API FETCHERS
 // =========================================================
 const fetchNetworkStats = async () => {
-  try {
-    const res = await secureFetch('/api/org-admin/stats');
-    if (!res.ok) return { totalSchools: 0, totalStudents: 0, totalStaff: 0, revenue: 'KES 0' };
-    return await res.json();
-  } catch { return { totalSchools: 0, totalStudents: 0, totalStaff: 0, revenue: 'KES 0' }; }
+  const res = await secureFetch('/api/org-admin/stats');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || 'Unable to load organization statistics.');
+  if (!Number.isFinite(data.totalSchools) || !Number.isFinite(data.totalStudents) || !Number.isFinite(data.totalStaff)) {
+    throw new Error('The organization statistics response is invalid.');
+  }
+  return data;
 };
 
 const fetchSchools = async () => {
-  try {
-    const res = await secureFetch('/api/org-admin/schools');
-    if (!res.ok) return [];
-    return await res.json();
-  } catch { return []; }
+  const res = await secureFetch('/api/org-admin/schools');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || 'Unable to load schools in your network.');
+  if (!Array.isArray(data)) throw new Error('The school directory response is invalid.');
+  return data;
 };
 
 const fetchAnnouncements = async () => {
@@ -137,6 +139,7 @@ export default function OrgAdminDashboard() {
   // Core data
   const [stats, setStats] = useState({ totalSchools: 0, totalStudents: 0, totalStaff: 0, revenue: 'KES 0' });
   const [schools, setSchools] = useState([]);
+  const [dataLoadError, setDataLoadError] = useState('');
 
   // Announcements
   const [announcements, setAnnouncements] = useState({ items: [], total: 0 });
@@ -185,9 +188,16 @@ export default function OrgAdminDashboard() {
   })();
 
   const loadData = async () => {
-    const [sData, schData] = await Promise.all([fetchNetworkStats(), fetchSchools()]);
-    setStats(sData);
-    setSchools(schData);
+    const [statsResult, schoolsResult] = await Promise.allSettled([
+      fetchNetworkStats(),
+      fetchSchools(),
+    ]);
+    const errors = [];
+    if (statsResult.status === 'fulfilled') setStats(statsResult.value);
+    else errors.push(statsResult.reason?.message || 'Unable to load organization statistics.');
+    if (schoolsResult.status === 'fulfilled') setSchools(schoolsResult.value);
+    else errors.push(schoolsResult.reason?.message || 'Unable to load the school directory.');
+    setDataLoadError(errors.join(' '));
   };
 
   useEffect(() => { void Promise.resolve().then(loadData); }, []);
@@ -592,6 +602,26 @@ export default function OrgAdminDashboard() {
         </header>
 
         <div className="oa-content">
+          {dataLoadError && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                marginBottom: 16,
+                padding: '12px 16px',
+                border: '1px solid #ef4444',
+                borderRadius: 10,
+                color: 'var(--oa-text)',
+                background: 'rgba(239,68,68,0.08)',
+              }}
+            >
+              <span>{dataLoadError}</span>
+              <button type="button" className="oa-btn outline small" onClick={() => void loadData()}>Retry</button>
+            </div>
+          )}
           {/* ============ OVERVIEW ============ */}
           {activeTab === 'overview' && (
             <div className="oa-tab-content">
@@ -605,7 +635,11 @@ export default function OrgAdminDashboard() {
               <section className="oa-card">
                 <SectionHeader icon={BarChart3} title="Enrollment by School" subtitle="Student distribution across your network" />
                 {chartData.length === 0 ? (
-                  <EmptyState icon={Building2} title="No schools yet" message="Create your first school to see enrollment data." />
+                  <EmptyState
+                    icon={Building2}
+                    title={dataLoadError ? 'School data unavailable' : 'No schools yet'}
+                    message={dataLoadError ? 'Retry loading the school directory to see enrollment data.' : 'Create your first school to see enrollment data.'}
+                  />
                 ) : (
                   <div className="oa-chart-container">
                     <ResponsiveContainer width="100%" height={320}>
@@ -633,7 +667,9 @@ export default function OrgAdminDashboard() {
                 action={<button className="oa-btn primary" onClick={() => setIsCreateModalOpen(true)}><Plus size={16} /> Create School</button>}
               />
 
-              {schools.length === 0 ? (
+              {schools.length === 0 && dataLoadError ? (
+                <EmptyState icon={AlertCircle} title="School data unavailable" message="The directory could not be loaded. Use Retry above to try again." />
+              ) : schools.length === 0 ? (
                 <EmptyState icon={Building2} title="No schools yet" message="Create your first school to get started." />
               ) : (
                 <div className="oa-table-wrapper">

@@ -22,12 +22,20 @@ function accountCountsBySchool(rows) {
 async function getAccountCounts(schoolIds) {
   if (!schoolIds.length) return new Map();
   const rows = await Schema.aggregate([
-    { $match: { schoolId: { $in: schoolIds }, role: { $ne: 'org-admin' } } },
+    { $match: { schoolId: { $in: schoolIds } } },
     {
       $group: {
         _id: '$schoolId',
         studentCount: { $sum: { $cond: [{ $eq: ['$role', 'student'] }, 1, 0] } },
-        staffCount: { $sum: { $cond: [{ $ne: ['$role', 'student'] }, 1, 0] } },
+        staffCount: {
+          $sum: {
+            $cond: [
+              { $and: [{ $ne: ['$role', 'student'] }, { $ne: ['$role', 'org-admin'] }] },
+              1,
+              0,
+            ],
+          },
+        },
       },
     },
   ]);
@@ -52,18 +60,20 @@ async function sendTemporaryCredentials(email, subject, name, rawPassword) {
 
 exports.getDashboardStats = async (_req, res) => {
   try {
-    const [totalOrganizations, totalSchools, independentSchools, networkedSchools, totalStudents] = await Promise.all([
+    const [totalOrganizations, schools, totalStudents] = await Promise.all([
       Schema.countDocuments({ role: 'org-admin' }),
-      School.countDocuments(),
-      School.countDocuments({ orgId: null }),
-      School.countDocuments({ orgId: { $ne: null } }),
+      School.find({}).select('orgId').lean(),
       Schema.countDocuments({ role: 'student' }),
     ]);
+    const totalSchools = schools.length;
+    const networkedSchools = schools.filter((school) => (
+      school.orgId !== null && school.orgId !== undefined && String(school.orgId).trim() !== ''
+    )).length;
     return res.status(200).json({
       totalOrganizations,
       totalSchools,
-      independentSchools,
       networkedSchools,
+      independentSchools: totalSchools - networkedSchools,
       totalStudents,
     });
   } catch (error) {
@@ -186,10 +196,12 @@ exports.getSchools = async (_req, res) => {
   try {
     const schools = await School.find({})
       .select('_id name code address orgId')
-      .populate('orgId', 'name orgName')
       .sort({ name: 1 })
       .lean();
     const schoolIds = schools.map((school) => school._id);
+    const organizationIds = [...new Set(schools
+      .map((school) => String(school.orgId?._id || school.orgId || ''))
+      .filter((id) => mongoose.isValidObjectId(id)))];
     const [admins, counts] = await Promise.all([
       schoolIds.length
         ? Schema.find({ schoolId: { $in: schoolIds }, role: 'sch-admin' })
@@ -199,6 +211,15 @@ exports.getSchools = async (_req, res) => {
         : [],
       getAccountCounts(schoolIds),
     ]);
+    const organizations = organizationIds.length
+      ? await Schema.find({ _id: { $in: organizationIds }, role: 'org-admin' })
+        .select('_id name orgName')
+        .lean()
+      : [];
+    const organizationById = new Map(organizations.map((organization) => [
+      String(organization._id),
+      organization,
+    ]));
     const adminBySchool = new Map();
     for (const admin of admins) {
       const key = String(admin.schoolId);
@@ -209,6 +230,7 @@ exports.getSchools = async (_req, res) => {
       const organizationId = school.orgId?._id || school.orgId;
       const countsForSchool = counts.get(String(school._id)) || { students: 0, staff: 0 };
       const admin = adminBySchool.get(String(school._id));
+      const organization = organizationById.get(String(organizationId || ''));
       return {
         id: String(school._id),
         name: school.name,
@@ -218,7 +240,7 @@ exports.getSchools = async (_req, res) => {
         organization: organizationId
           ? {
             id: String(organizationId),
-            name: school.orgId.orgName || school.orgId.name,
+            name: organization?.orgName || organization?.name || 'Organization unavailable',
           }
           : null,
         schAdmin: admin ? { name: admin.name, email: admin.email } : null,

@@ -164,6 +164,11 @@ function validateSchoolUpdates(body, currentSchool) {
 }
 
 function serializeSchool(school, admin) {
+  const formatDate = (value) => {
+    if (!value) return '';
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+  };
   return {
     id: String(school._id),
     name: school.name,
@@ -175,8 +180,8 @@ function serializeSchool(school, admin) {
     settings: {
       academicYear: school.settings?.academicYear || '',
       currentTerm: school.settings?.currentTerm || '',
-      termStartDate: school.settings?.termStartDate ? school.settings.termStartDate.toISOString().slice(0, 10) : '',
-      termEndDate: school.settings?.termEndDate ? school.settings.termEndDate.toISOString().slice(0, 10) : '',
+      termStartDate: formatDate(school.settings?.termStartDate),
+      termEndDate: formatDate(school.settings?.termEndDate),
       timezone: school.settings?.timezone || 'Africa/Nairobi',
     },
     admin: admin ? {
@@ -265,7 +270,8 @@ exports.getNetworkStats = async (req, res) => {
       revenue: 'KES 0',
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('[ORG_ADMIN_NETWORK_STATS]', error);
+    res.status(500).json({ message: 'Failed to fetch network statistics.' });
   }
 };
 
@@ -301,6 +307,7 @@ exports.getSchools = async (req, res) => {
 
     res.status(200).json(schoolsWithStats);
   } catch (error) {
+    console.error('[ORG_ADMIN_SCHOOLS]', error);
     res.status(500).json({ message: 'Failed to fetch schools.' });
   }
 };

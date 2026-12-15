@@ -12,7 +12,13 @@ test('organization school dashboards aggregate staff counts once instead of quer
   const originalAggregate = Schema.aggregate;
   const originalSchemaFind = Schema.find;
   const schools = [
-    { _id: 'school-1', name: 'North', code: 'N', address: 'A', settings: { timezone: 'Africa/Nairobi' } },
+    {
+      _id: 'school-1',
+      name: 'North',
+      code: 'N',
+      address: 'A',
+      settings: { timezone: 'Africa/Nairobi', termStartDate: '2026-01-05T00:00:00.000Z' },
+    },
     { _id: 'school-2', name: 'South', code: 'S', address: 'B', settings: { timezone: 'Africa/Nairobi' } },
   ];
   const aggregateCalls = [];
@@ -56,12 +62,34 @@ test('organization school dashboards aggregate staff counts once instead of quer
     students: school.students,
     staff: school.staff,
     adminEmail: school.admin?.email || null,
+    termStartDate: school.settings.termStartDate,
   })), [
-    { id: 'school-1', name: 'North', code: 'N', address: 'A', students: 12, staff: 3, adminEmail: 'admin1@example.test' },
-    { id: 'school-2', name: 'South', code: 'S', address: 'B', students: 8, staff: 2, adminEmail: null },
+    { id: 'school-1', name: 'North', code: 'N', address: 'A', students: 12, staff: 3, adminEmail: 'admin1@example.test', termStartDate: '2026-01-05' },
+    { id: 'school-2', name: 'South', code: 'S', address: 'B', students: 8, staff: 2, adminEmail: null, termStartDate: '' },
   ]);
   assert.equal(aggregateCalls.length, 1);
   assert.deepEqual(aggregateCalls[0][0], { $match: { schoolId: { $in: ['school-1', 'school-2'] } } });
+});
+
+test('organization stats do not expose database errors to callers', async (t) => {
+  const originalFind = School.find;
+  School.find = () => {
+    throw new Error('Sensitive database diagnostic');
+  };
+  t.after(() => { School.find = originalFind; });
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = originalConsoleError; });
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await controller.getNetworkStats({ user: { _id: 'org-1' } }, res);
+
+  assert.equal(res.statusCode, 500);
+  assert.deepEqual(res.body, { message: 'Failed to fetch network statistics.' });
 });
 
 test('organization administrators can update their own school and administrator details', async (t) => {

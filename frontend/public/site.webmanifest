@@ -1,6 +1,9 @@
 {
   "name": "SomeshaKakuma",
   "short_name": "SK",
+  "description": "School management, connected learning, and academic insight for schools and education partners.",
+  "start_url": "/",
+  "scope": "/",
   "icons": [
     {
       "src": "/web-app-manifest-192x192.png",
@@ -15,7 +18,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#fff0f0",
-  "background_color": "#fff4f4",
+  "theme_color": "#145b43",
+  "background_color": "#f4f7f5",
   "display": "standalone"
 }

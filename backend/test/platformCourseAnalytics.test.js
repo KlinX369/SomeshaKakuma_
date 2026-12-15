@@ -111,10 +111,12 @@ test('learner analytics returns safe score history and paginated lesson timeline
   const learnerId = new mongoose.Types.ObjectId();
   const lessonId = new mongoose.Types.ObjectId();
   const assignmentId = new mongoose.Types.ObjectId();
+  const today = dateKeyInNairobi();
+  const yesterday = dateKeyInNairobi(new Date(Date.parse(`${today}T00:00:00Z`) - 86400000));
   const course = { _id: courseId, title: 'Foundations' };
   const lesson = { _id: lessonId, title: 'Matter' };
   const gradeEvent = {
-    dateKey: '2026-12-11',
+    dateKey: today,
     assignmentId,
     assignmentTitle: 'Matter check',
     score: 8,
@@ -146,25 +148,25 @@ test('learner analytics returns safe score history and paginated lesson timeline
   }]);
   PlatformCourseActiveTime.aggregate = async (pipeline) => (
     pipeline.some((stage) => stage.$group?.activeSeconds)
-      ? [{ _id: '2026-12-11', activeSeconds: 60 }]
-      : [{ _id: '2026-12-10' }, { _id: '2026-12-11' }]
+      ? [{ _id: today, activeSeconds: 60 }]
+      : [{ _id: yesterday }, { _id: today }]
   );
   PlatformCourseActivity.aggregate = async (pipeline) => (
     pipeline.some((stage) => stage.$group?._id === '$dateKey')
-      ? [{ _id: '2026-12-10' }, { _id: '2026-12-11' }]
+      ? [{ _id: yesterday }, { _id: today }]
       : [
-        { _id: { date: '2026-12-11', type: 'visit' }, count: 1 },
-        { _id: { date: '2026-12-11', type: 'lesson_completed' }, count: 1 },
+        { _id: { date: today, type: 'visit' }, count: 1 },
+        { _id: { date: today, type: 'lesson_completed' }, count: 1 },
       ]
   );
   PlatformCourseActivity.countDocuments = async () => 1;
   PlatformCourseActivity.find = () => query([{
-    dateKey: '2026-12-11',
+    dateKey: today,
     eventKey: `lesson:${lessonId}`,
   }]);
   PlatformCourseGradeEvent.aggregate = async (pipeline) => (
     pipeline.some((stage) => stage.$group?._id === '$dateKey')
-      ? [{ _id: '2026-12-11', count: 1 }]
+      ? [{ _id: today, count: 1 }]
       : [{ _id: null, count: 1, scorePercentTotal: 80 }]
   );
   PlatformCourseGradeEvent.countDocuments = async () => 1;
@@ -188,7 +190,7 @@ test('learner analytics returns safe score history and paginated lesson timeline
   const res = response();
   await controller.getLearnerCourseAnalytics({
     params: { courseId: String(courseId), learnerId: String(learnerId) },
-    query: { from: '2026-12-11', to: '2026-12-11' },
+    query: { from: today, to: today },
   }, res);
 
   assert.equal(res.statusCode, 200);
@@ -197,14 +199,14 @@ test('learner analytics returns safe score history and paginated lesson timeline
   assert.equal(res.body.summary.streakDays, 2);
   assert.equal(res.body.summary.longestStreak, 2);
   assert.deepEqual(res.body.activity, [{
-    date: '2026-12-11',
+    date: today,
     visits: 1,
     lessonsCompleted: 1,
     assignmentsGraded: 1,
     activeSeconds: 60,
   }]);
   assert.deepEqual(res.body.performance[0], {
-    date: '2026-12-11',
+    date: today,
     assignmentId: String(assignmentId),
     assignmentTitle: 'Matter check',
     score: 8,
@@ -213,7 +215,7 @@ test('learner analytics returns safe score history and paginated lesson timeline
     gradedAt: gradeEvent.gradedAt,
   });
   assert.deepEqual(res.body.lessonCompletions, [{
-    date: '2026-12-11',
+    date: today,
     lessonId: String(lessonId),
     title: 'Matter',
   }]);

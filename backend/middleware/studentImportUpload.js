@@ -11,10 +11,15 @@ const allowedTypes = {
   '.xlsx': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
 };
 
+function makeStagingFilename(originalname) {
+  const extension = path.extname(originalname || '').toLowerCase();
+  return `${crypto.randomBytes(16).toString('hex')}${allowedTypes[extension] ? extension : '.import'}`;
+}
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, callback) => callback(null, STAGING_ROOT),
-    filename: (_req, _file, callback) => callback(null, `${crypto.randomBytes(16).toString('hex')}.import`),
+    filename: (_req, file, callback) => callback(null, makeStagingFilename(file.originalname)),
   }),
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => {
@@ -30,4 +35,5 @@ module.exports = {
   upload,
   STAGING_ROOT,
   allowedTypes,
+  makeStagingFilename,
 };
