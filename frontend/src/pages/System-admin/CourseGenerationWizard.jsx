@@ -22,6 +22,7 @@ function sourceUnitLabel(source) {
   if (source?.mimeType === 'application/pdf') return 'page';
   if (source?.mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'slide';
   if (source?.mimeType?.startsWith('image/')) return 'image';
+  if (['text/csv', 'application/csv', 'application/vnd.ms-excel', 'application/x-csv'].includes(source?.mimeType)) return 'record segment';
   return 'source segment';
 }
 
@@ -487,8 +488,8 @@ export default function CourseGenerationWizard({ onClose, onCommitted, taxonomyO
             </div>
             <label>Course description suggestion<textarea value={metadata.description} onChange={(event) => setMetadata({ ...metadata, description: event.target.value })} maxLength={5000} placeholder="Optional; AI can suggest a description from the source" /></label>
             <div className="cg-upload">
-              <div className="cg-upload-heading"><div><Upload size={18} /><span><b>Upload course source files</b><small>PDF, DOCX, PPTX, TXT/Markdown, PNG/JPEG/WebP, and common audio/video · max {Math.round((capabilities?.maxFileSize || 100 * 1024 * 1024) / (1024 * 1024))} MB each, {capabilities?.maxFiles || 30} files, {capabilities?.maxPages || 500} pages/slides or segments, and {(capabilities?.maxTextCharacters || 500000).toLocaleString()} extracted characters.</small></span></div>
-                <label className="cg-secondary cg-file-button">Choose files<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.pptx,.txt,.md,.mp4,.webm,.mov,.mkv,.avi,.mpeg,.mpg,.3gp,.mp3,.wav,.m4a,.aac,.ogg,.flac,.weba,application/pdf,image/png,image/jpeg,image/webp,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/markdown,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/mpeg,video/3gpp,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,audio/webm" multiple onChange={handleFiles} disabled={busy || !capabilities?.enabled} /></label>
+              <div className="cg-upload-heading"><div><Upload size={18} /><span><b>Upload course source files</b><small>PDF, DOCX, PPTX, CSV, TXT/Markdown, PNG/JPEG/WebP, and common audio/video · max {Math.round((capabilities?.maxFileSize || 100 * 1024 * 1024) / (1024 * 1024))} MB each, {capabilities?.maxFiles || 30} files, {capabilities?.maxPages || 500} pages/slides or segments, and {(capabilities?.maxTextCharacters || 500000).toLocaleString()} extracted characters.</small></span></div>
+                <label className="cg-secondary cg-file-button">Choose files<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.pptx,.csv,.txt,.md,.mp4,.webm,.mov,.mkv,.avi,.mpeg,.mpg,.3gp,.mp3,.wav,.m4a,.aac,.ogg,.flac,.weba,application/pdf,image/png,image/jpeg,image/webp,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/csv,application/csv,application/vnd.ms-excel,application/x-csv,text/plain,text/markdown,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/mpeg,video/3gpp,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,audio/webm" multiple onChange={handleFiles} disabled={busy || !capabilities?.enabled} /></label>
               </div>
               {sourceFiles.length > 0 && (
                 <div className="cg-file-list">

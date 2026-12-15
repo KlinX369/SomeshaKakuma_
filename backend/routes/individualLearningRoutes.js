@@ -75,6 +75,7 @@ router.post('/courses/:courseId/assistant', courseAssistantLimiter, controller.a
 router.get('/courses/:courseId', controller.getCourse);
 router.post('/courses/:courseId/lessons/:lessonId/complete', lessonCompletionLimiter, controller.completeLesson);
 router.get('/courses/:courseId/lessons/:lessonId/file', controller.downloadLesson);
+router.head('/courses/:courseId/lessons/:lessonId/file', controller.downloadLesson);
 router.post('/courses/:courseId/assignments/:assignmentId/submit', assignmentSubmissionLimiter, controller.submitAssignment);
 router.post('/courses/:courseId/certificate-payment', paymentLimiter, controller.startCertificatePayment);
 router.get('/certificate-payments/:paymentId/status', controller.getCertificatePaymentStatus);

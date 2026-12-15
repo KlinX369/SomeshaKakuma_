@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CheckCircle2, LogOut, PlayCircle, Award, X, Search, ArrowLeft, ArrowRight, FileText, Image, Video, ClipboardCheck, Trophy, Bot, LockKeyhole, Menu, Settings, PartyPopper } from 'lucide-react';
 import QRCode from 'qrcode';
-import { secureFetch } from '../../auth/authApi';
+import { BACKEND_URL, secureFetch } from '../../auth/authApi';
 import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
+import PdfCourseViewer from '../../components/PdfCourseViewer';
 import IndividualCourseAssistant from './IndividualCourseAssistant';
 import IndividualCourseLeaderboard from './IndividualCourseLeaderboard';
 
@@ -466,11 +467,14 @@ export default function IndividualDashboard() {
   const enrolledCourses = courses.filter((item) => item.enrollmentId);
   const completedCourses = enrolledCourses.filter((item) => item.progressPercent === 100).length;
   const fileUrl = fileAsset.lessonId === selectedLesson?.id ? fileAsset.url : '';
+  const pdfUrl = selectedLesson?.fileUrl
+    ? new URL(selectedLesson.fileUrl, BACKEND_URL).toString()
+    : '';
 
   useEffect(() => {
     let active = true;
     let objectUrl = '';
-    if (!selectedLesson?.fileUrl) return () => { active = false; };
+    if (!selectedLesson?.fileUrl || selectedLesson.kind === 'pdf') return () => { active = false; };
     secureFetch(selectedLesson.fileUrl)
       .then(async (response) => {
         if (!response.ok) throw new Error('Course file could not be loaded.');
@@ -487,7 +491,7 @@ export default function IndividualDashboard() {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [selectedLesson?.fileUrl, selectedLesson?.id]);
+  }, [selectedLesson?.fileUrl, selectedLesson?.id, selectedLesson?.kind]);
 
   const paymentId = payment?.paymentId;
   useEffect(() => {
@@ -946,7 +950,9 @@ export default function IndividualDashboard() {
                         <div className="individual-lesson-title"><span>{selectedLesson.chapterTitle}{selectedLesson.subtopicTitle ? ` · ${selectedLesson.subtopicTitle}` : ''}</span><h3>{selectedLesson.title}</h3><p>{selectedLesson.description}</p></div>
                         {selectedLesson.kind === 'text' && <article className="individual-text-content">{selectedLesson.content}</article>}
                         {selectedLesson.kind === 'link' && <a className="individual-button" href={selectedLesson.externalUrl} target="_blank" rel="noreferrer">Open lesson resource</a>}
-                        {selectedLesson.kind === 'pdf' && (fileUrl ? <iframe className="individual-pdf" title={selectedLesson.title} src={fileUrl} /> : <p>Loading PDF…</p>)}
+                        {selectedLesson.kind === 'pdf' && (pdfUrl
+                          ? <PdfCourseViewer url={pdfUrl} title={selectedLesson.title} />
+                          : <p>PDF is unavailable.</p>)}
                         {selectedLesson.kind === 'image' && (fileUrl ? <img className="individual-image" src={fileUrl} alt={selectedLesson.description || selectedLesson.title} /> : <p>Loading image…</p>)}
                         {selectedLesson.kind === 'video' && (fileUrl ? <video className="individual-video" controls src={fileUrl} /> : <p>Loading video…</p>)}
                         {selectedLesson.completionQuestion ? (

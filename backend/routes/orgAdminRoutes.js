@@ -11,6 +11,8 @@ router.get('/stats', orgAdminController.getNetworkStats);
 // Schools
 router.get('/schools', orgAdminController.getSchools);
 router.post('/schools', orgAdminController.createSchool);
+router.patch('/schools/:schoolId', orgAdminController.updateSchool);
+router.post('/schools/:schoolId/resend-credentials', orgAdminController.resendSchoolAdminCredentials);
 router.post('/impersonate/:schoolId', orgAdminController.impersonateAdmin);
 
 // Announcements (list, create, edit, delete)

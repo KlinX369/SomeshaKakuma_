@@ -10,6 +10,11 @@ const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const mongoose = require('mongoose');
 const PlatformCourseGenerationDraft = require('../models/PlatformCourseGenerationDraft');
 const { isCourseGenerationFilePath } = require('./platformCourseFiles');
+const {
+  MAX_CSV_BYTES,
+  parseCsvText,
+  csvRecordsToText,
+} = require('./csvSourceParser');
 
 const activeJobs = new Set();
 const DEFAULT_MAX_PAGES = 500;
@@ -390,6 +395,40 @@ async function extractPlainTextSource(source, globalStartPage, config, remaining
   return splitTextIntoSourcePages(text, source, globalStartPage, remainingPageCount);
 }
 
+async function extractCsvSource(source, globalStartPage, config, remainingPageCount) {
+  const buffer = await fs.promises.readFile(source.filePath);
+  if (buffer.length > MAX_CSV_BYTES) {
+    const error = new Error(`The CSV source exceeds the ${Math.round(MAX_CSV_BYTES / (1024 * 1024))} MB extraction limit.`);
+    error.statusCode = 413;
+    error.code = 'COURSE_CSV_SIZE_LIMIT';
+    throw error;
+  }
+  if (buffer.includes(0)) {
+    const error = new Error(`The CSV source "${source.fileName}" contains binary data and cannot be decoded as UTF-8.`);
+    error.statusCode = 400;
+    error.code = 'COURSE_CSV_INVALID';
+    throw error;
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch (_error) {
+    const error = new Error(`The CSV source "${source.fileName}" is not valid UTF-8.`);
+    error.statusCode = 400;
+    error.code = 'COURSE_CSV_INVALID';
+    throw error;
+  }
+  const parsed = parseCsvText(text);
+  const extracted = csvRecordsToText(parsed);
+  if (extracted.length > config.maxTextCharacters) {
+    const error = new Error(`The extracted CSV content exceeds the configured text limit of ${config.maxTextCharacters} characters.`);
+    error.statusCode = 413;
+    error.code = 'COURSE_SOURCE_TEXT_LIMIT';
+    throw error;
+  }
+  return splitTextIntoSourcePages(extracted, source, globalStartPage, remainingPageCount);
+}
+
 async function transcribeMediaSegment(config, filePath) {
   try {
     const response = await config.client.audio.transcriptions.create({
@@ -675,6 +714,8 @@ async function analyzeDraft(draftId) {
           ? await extractImageSource(source, globalPage, config, remainingPageCount)
           : source.mimeType === 'text/plain' || source.mimeType === 'text/markdown'
             ? await extractPlainTextSource(source, globalPage, config, remainingPageCount)
+            : ['text/csv', 'application/csv', 'application/vnd.ms-excel', 'application/x-csv'].includes(source.mimeType)
+              ? await extractCsvSource(source, globalPage, config, remainingPageCount)
             : source.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
                 source.mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
               ? await extractOfficeSource(source, globalPage, config, remainingPageCount)
@@ -948,6 +989,7 @@ module.exports = {
   splitTextIntoSourcePages,
   extractOfficeSource,
   extractPlainTextSource,
+  extractCsvSource,
   extractMediaSource,
   requestChapterContent,
   extractPresentationPages,

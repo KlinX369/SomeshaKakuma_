@@ -71,6 +71,24 @@ const fmtBytes = (b) => {
   return `${(b / 1024 / 1024).toFixed(1)} MB`;
 };
 
+const emptySchoolEditForm = {
+  name: '',
+  code: '',
+  address: '',
+  phone: '',
+  logo: '',
+  emailDomain: '',
+  adminName: '',
+  adminEmail: '',
+  settings: {
+    academicYear: '',
+    currentTerm: '',
+    termStartDate: '',
+    termEndDate: '',
+    timezone: 'Africa/Nairobi',
+  },
+};
+
 const isImage = (mimeType) => typeof mimeType === 'string' && mimeType.startsWith('image/');
 
 // =========================================================
@@ -142,6 +160,15 @@ export default function OrgAdminDashboard() {
   const [createError, setCreateError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // School editing and credential recovery
+  const [editingSchool, setEditingSchool] = useState(null);
+  const [schoolEditForm, setSchoolEditForm] = useState(emptySchoolEditForm);
+  const [schoolEditError, setSchoolEditError] = useState('');
+  const [schoolSaving, setSchoolSaving] = useState(false);
+  const [confirmCodeChange, setConfirmCodeChange] = useState(false);
+  const [credentialBusy, setCredentialBusy] = useState('');
+  const [credentialResult, setCredentialResult] = useState(null);
+
   // Impersonation
   const [isImpersonateModalOpen, setIsImpersonateModalOpen] = useState(false);
   const [impersonateSchoolId, setImpersonateSchoolId] = useState(null);
@@ -210,6 +237,108 @@ export default function OrgAdminDashboard() {
       alert('School created. Credentials have been emailed to the School Admin.');
     } catch (err) { setCreateError(err.message); }
     finally { setIsSubmitting(false); }
+  };
+
+  const openSchoolEditor = (school) => {
+    setEditingSchool(school);
+    setSchoolEditForm({
+      ...emptySchoolEditForm,
+      name: school.name || '',
+      code: school.code || '',
+      address: school.address || '',
+      phone: school.phone || '',
+      logo: school.logo || '',
+      emailDomain: school.emailDomain || '',
+      adminName: school.admin?.name || '',
+      adminEmail: school.admin?.email || '',
+      settings: { ...emptySchoolEditForm.settings, ...(school.settings || {}) },
+    });
+    setConfirmCodeChange(false);
+    setSchoolEditError('');
+  };
+
+  const updateSchoolEdit = (field, value) => {
+    setSchoolEditForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const updateSchoolSetting = (field, value) => {
+    setSchoolEditForm((current) => ({
+      ...current,
+      settings: { ...current.settings, [field]: value },
+    }));
+  };
+
+  const handleUpdateSchool = async (event) => {
+    event.preventDefault();
+    if (!editingSchool) return;
+    const codeChanged = schoolEditForm.code.trim().toUpperCase() !== editingSchool.code;
+    if (codeChanged && !confirmCodeChange) {
+      setSchoolEditError('Confirm the school code change before saving.');
+      return;
+    }
+    setSchoolSaving(true);
+    setSchoolEditError('');
+    try {
+      const payload = {
+        ...schoolEditForm,
+        code: schoolEditForm.code.trim().toUpperCase(),
+        confirmCodeChange: codeChanged,
+      };
+      if (!editingSchool.admin) {
+        delete payload.adminName;
+        delete payload.adminEmail;
+      }
+      const response = await secureFetch(`/api/org-admin/schools/${editingSchool.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Unable to update the school.');
+      setEditingSchool(null);
+      setConfirmCodeChange(false);
+      await loadData();
+      alert('School details updated.');
+    } catch (error) {
+      setSchoolEditError(error.message || 'Unable to update the school.');
+    } finally {
+      setSchoolSaving(false);
+    }
+  };
+
+  const handleResendCredentials = async (school) => {
+    if (!school.admin) {
+      alert('This school does not have a school administrator account.');
+      return;
+    }
+    if (!window.confirm(`Re-issue credentials for ${school.admin.email || school.name}?`)) return;
+    setCredentialBusy(school.id);
+    setSchoolEditError('');
+    try {
+      const response = await secureFetch(`/api/org-admin/schools/${school.id}/resend-credentials`, { method: 'POST' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok && !data.credentials) throw new Error(data.message || 'Unable to re-issue credentials.');
+      setCredentialResult({
+        schoolName: school.name,
+        ...data,
+      });
+      await loadData();
+    } catch (error) {
+      setSchoolEditError(error.message || 'Unable to re-issue credentials.');
+      if (editingSchool) alert(error.message || 'Unable to re-issue credentials.');
+    } finally {
+      setCredentialBusy('');
+    }
+  };
+
+  const copyCredentials = async () => {
+    if (!credentialResult?.credentials) return;
+    const text = `Login: ${credentialResult.credentials.loginEmail}\nPassword: ${credentialResult.credentials.password}`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      alert('Clipboard access was blocked. Select and copy the credentials manually.');
+    }
   };
 
   /* ===== Impersonation ===== */
@@ -528,12 +657,24 @@ export default function OrgAdminDashboard() {
                           <td>{s.students}</td>
                           <td>{s.staff}</td>
                           <td style={{ textAlign: 'right' }}>
-                            <button
-                              className="oa-btn outline small"
-                              onClick={() => { setImpersonateSchoolId(s.id); setIsImpersonateModalOpen(true); }}
-                            >
-                              <ShieldCheck size={14} /> Login as Admin
-                            </button>
+                            <div className="oa-school-actions">
+                              <button className="oa-btn outline small" onClick={() => openSchoolEditor(s)}>
+                                <Pencil size={14} /> Edit
+                              </button>
+                              <button
+                                className="oa-btn outline small"
+                                disabled={!s.admin || credentialBusy === s.id}
+                                onClick={() => void handleResendCredentials(s)}
+                              >
+                                <RefreshCw size={14} /> {credentialBusy === s.id ? 'Sending…' : 'Resend credentials'}
+                              </button>
+                              <button
+                                className="oa-btn outline small"
+                                onClick={() => { setImpersonateSchoolId(s.id); setIsImpersonateModalOpen(true); }}
+                              >
+                                <ShieldCheck size={14} /> Login as Admin
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -780,6 +921,81 @@ export default function OrgAdminDashboard() {
               <button type="submit" className="oa-btn primary" disabled={isSubmitting}>{isSubmitting ? 'Creating…' : 'Create & Email Admin'}</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ============ EDIT SCHOOL MODAL ============ */}
+      {editingSchool && (
+        <div className="oa-modal-backdrop">
+          <form className="oa-modal oa-modal-lg" onSubmit={handleUpdateSchool}>
+            <div className="oa-modal-header">
+              <div><div className="oa-eyebrow">SCHOOL MANAGEMENT</div><h2>Edit {editingSchool.name}</h2></div>
+              <button type="button" onClick={() => setEditingSchool(null)} className="oa-icon-btn"><X size={20} /></button>
+            </div>
+            {schoolEditError && <div className="oa-alert"><AlertCircle size={14} /> {schoolEditError}</div>}
+            <div className="oa-form-section-label">School Details</div>
+            <div className="oa-form-grid">
+              <div className="oa-form-group"><label>School name</label><input required maxLength={120} value={schoolEditForm.name} onChange={(event) => updateSchoolEdit('name', event.target.value)} /></div>
+              <div className="oa-form-group"><label>School code</label><input required maxLength={40} value={schoolEditForm.code} onChange={(event) => updateSchoolEdit('code', event.target.value.toUpperCase())} /></div>
+              <div className="oa-form-group oa-form-wide"><label>Address</label><textarea rows={2} maxLength={500} value={schoolEditForm.address} onChange={(event) => updateSchoolEdit('address', event.target.value)} /></div>
+              <div className="oa-form-group"><label>Contact phone</label><input maxLength={40} value={schoolEditForm.phone} onChange={(event) => updateSchoolEdit('phone', event.target.value)} /></div>
+              <div className="oa-form-group"><label>Student email domain</label><input maxLength={120} value={schoolEditForm.emailDomain} onChange={(event) => updateSchoolEdit('emailDomain', event.target.value)} placeholder="school.example" /></div>
+              <div className="oa-form-group oa-form-wide"><label>Logo URL</label><input type="url" maxLength={2048} value={schoolEditForm.logo} onChange={(event) => updateSchoolEdit('logo', event.target.value)} placeholder="https://…" /></div>
+            </div>
+            {schoolEditForm.code.trim().toUpperCase() !== editingSchool.code && (
+              <label className="oa-confirm-checkbox">
+                <input type="checkbox" checked={confirmCodeChange} onChange={(event) => setConfirmCodeChange(event.target.checked)} />
+                <span>I confirm that changing this code may affect external references and future generated student usernames.</span>
+              </label>
+            )}
+            <div className="oa-form-section-label">School Administrator</div>
+            <div className="oa-form-grid">
+              <div className="oa-form-group"><label>Administrator name</label><input maxLength={120} disabled={!editingSchool.admin} value={schoolEditForm.adminName} onChange={(event) => updateSchoolEdit('adminName', event.target.value)} /></div>
+              <div className="oa-form-group"><label>Administrator email</label><input type="email" maxLength={254} disabled={!editingSchool.admin} value={schoolEditForm.adminEmail} onChange={(event) => updateSchoolEdit('adminEmail', event.target.value)} /></div>
+            </div>
+            <p className="oa-form-note"><Key size={14} /> Changing the administrator email does not reset the password. Use Resend credentials to issue a new password.</p>
+            <div className="oa-form-section-label">Academic Calendar</div>
+            <div className="oa-form-grid">
+              <div className="oa-form-group"><label>Academic year</label><input maxLength={20} value={schoolEditForm.settings.academicYear} onChange={(event) => updateSchoolSetting('academicYear', event.target.value)} placeholder="2026 or 2026-2027" /></div>
+              <div className="oa-form-group"><label>Current term</label><select value={schoolEditForm.settings.currentTerm} onChange={(event) => updateSchoolSetting('currentTerm', event.target.value)}><option value="">Not set</option><option value="term1">Term 1</option><option value="term2">Term 2</option><option value="term3">Term 3</option></select></div>
+              <div className="oa-form-group"><label>Term start date</label><input type="date" value={schoolEditForm.settings.termStartDate} onChange={(event) => updateSchoolSetting('termStartDate', event.target.value)} /></div>
+              <div className="oa-form-group"><label>Term end date</label><input type="date" value={schoolEditForm.settings.termEndDate} onChange={(event) => updateSchoolSetting('termEndDate', event.target.value)} /></div>
+              <div className="oa-form-group oa-form-wide"><label>Timezone</label><input maxLength={64} value={schoolEditForm.settings.timezone} onChange={(event) => updateSchoolSetting('timezone', event.target.value)} /></div>
+            </div>
+            <div className="oa-modal-footer">
+              <button type="button" className="oa-btn secondary" onClick={() => void handleResendCredentials(editingSchool)} disabled={!editingSchool.admin || credentialBusy === editingSchool.id}>
+                <RefreshCw size={15} /> {credentialBusy === editingSchool.id ? 'Re-issuing…' : 'Resend credentials'}
+              </button>
+              <div>
+                <button type="button" className="oa-btn secondary" onClick={() => setEditingSchool(null)}>Cancel</button>
+                <button type="submit" className="oa-btn primary" disabled={schoolSaving}>{schoolSaving ? 'Saving…' : 'Save changes'}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ============ CREDENTIAL RESULT MODAL ============ */}
+      {credentialResult?.credentials && (
+        <div className="oa-modal-backdrop">
+          <div className="oa-modal">
+            <div className="oa-modal-header">
+              <div><div className="oa-eyebrow">CREDENTIALS RE-ISSUED</div><h2>{credentialResult.schoolName}</h2></div>
+              <button type="button" onClick={() => setCredentialResult(null)} className="oa-icon-btn"><X size={20} /></button>
+            </div>
+            <div className={`oa-credential-status ${credentialResult.delivery?.status === 'failed' ? 'failed' : ''}`}>
+              {credentialResult.delivery?.status === 'failed' ? 'The password was reset, but email delivery failed.' : 'The new credentials were sent successfully.'}
+            </div>
+            <div className="oa-credential-box">
+              <div><span>Login</span><strong>{credentialResult.credentials.loginEmail}</strong></div>
+              <div><span>Password</span><strong>{credentialResult.credentials.password}</strong></div>
+            </div>
+            <p className="oa-form-note"><AlertCircle size={14} /> Copy these credentials now. The password is shown once and cannot be retrieved later.</p>
+            <div className="oa-modal-footer">
+              <button type="button" className="oa-btn secondary" onClick={() => setCredentialResult(null)}>Close</button>
+              <button type="button" className="oa-btn primary" onClick={() => void copyCredentials()}>Copy credentials</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1242,6 +1458,17 @@ const css = `
   .oa-modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 100; padding: 20px; overflow-y: auto; }
   .oa-modal { background: var(--oa-surface); border-radius: var(--oa-radius); padding: 28px; width: 100%; max-width: 480px; max-height: calc(100vh - 40px); overflow-y: auto; box-shadow: var(--oa-shadow-lg); animation: modalIn 0.2s ease; }
   .oa-modal.oa-modal-lg { max-width: 620px; }
+  .oa-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .oa-form-wide { grid-column: 1 / -1; }
+  .oa-confirm-checkbox { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; margin: 0 0 18px; border: 1px solid #f59e0b; border-radius: 8px; background: #fffbeb; color: #92400e; font-size: 12px; line-height: 1.45; }
+  .oa-confirm-checkbox input { margin-top: 2px; }
+  .oa-school-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+  .oa-credential-status { padding: 10px 12px; border: 1px solid #86efac; border-radius: 8px; background: #f0fdf4; color: #166534; font-size: 12px; }
+  .oa-credential-status.failed { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
+  .oa-credential-box { display: grid; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid var(--oa-border); border-radius: 10px; background: var(--oa-bg); }
+  .oa-credential-box div { display: grid; gap: 4px; }
+  .oa-credential-box span { color: var(--oa-muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+  .oa-credential-box strong { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   @keyframes modalIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
   .oa-modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 22px; gap: 12px; }
   .oa-modal-header h2 { font-size: 20px; font-weight: 800; margin: 0; letter-spacing: -0.02em; }
@@ -1292,6 +1519,8 @@ const css = `
     .oa-kpi-grid { grid-template-columns: 1fr 1fr; }
     .oa-rank-progress { display: none; }
     .oa-school-chips { grid-template-columns: 1fr 1fr; }
+    .oa-form-grid { grid-template-columns: 1fr; }
+    .oa-form-wide { grid-column: auto; }
     .oa-modal { padding: 20px; }
     .oa-ann-header { flex-direction: column; align-items: stretch; }
     .oa-ann-actions { justify-content: flex-end; }

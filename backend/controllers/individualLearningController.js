@@ -12,7 +12,12 @@ const PlatformCourseCertificate = require('../models/PlatformCourseCertificate')
 const PlatformCertificateTemplate = require('../models/PlatformCertificateTemplate');
 const Staff = require('../models/Schema');
 const { initiateCourseCertificateStkPush, isDarajaConfigured } = require('./mpesaController');
-const { storeCourseFile, isCourseFilePath } = require('../services/platformCourseFiles');
+const {
+  storeCourseFile,
+  resolveCourseFilePath,
+  deleteCourseFile,
+} = require('../services/platformCourseFiles');
+const { sendCourseFile } = require('../services/courseFileResponse');
 const {
   decryptCode,
   getCourseProgress,
@@ -379,6 +384,8 @@ exports.createLesson = async (req, res) => {
     });
     const safeLesson = lesson.toObject();
     delete safeLesson.filePath;
+    delete safeLesson.storageProvider;
+    delete safeLesson.storageKey;
     delete safeLesson.completionAnswerHash;
     delete safeLesson.completionAnswerSalt;
     return res.status(201).json({ lesson: safeLesson });
@@ -388,8 +395,8 @@ exports.createLesson = async (req, res) => {
         if (cleanupError.code !== 'ENOENT') console.error('[PLATFORM COURSE STAGING CLEANUP ERROR]', cleanupError);
       });
     }
-    if (storedFile?.filePath) {
-      await fs.promises.unlink(storedFile.filePath).catch((cleanupError) => {
+    if (storedFile) {
+      await deleteCourseFile(storedFile, req.params.courseId).catch((cleanupError) => {
         if (cleanupError.code !== 'ENOENT') console.error('[PLATFORM COURSE FILE CLEANUP ERROR]', cleanupError);
       });
     }
@@ -471,13 +478,11 @@ exports.deleteLesson = async (req, res) => {
     const lesson = await PlatformCourseLesson.findOneAndDelete({
       _id: req.params.lessonId,
       courseId: req.params.courseId,
-    }).select('+filePath');
+    }).select('+filePath +storageProvider +storageKey');
     if (!lesson) return res.status(404).json({ message: 'Course lesson not found.' });
-    if (lesson.filePath && isCourseFilePath(lesson.filePath, lesson.courseId)) {
-      await fs.promises.unlink(lesson.filePath).catch((error) => {
-        if (error.code !== 'ENOENT') console.error('[PLATFORM COURSE FILE DELETE ERROR]', error);
-      });
-    }
+    await deleteCourseFile(lesson, lesson.courseId).catch((error) => {
+      console.error('[PLATFORM COURSE FILE DELETE ERROR]', error);
+    });
     return res.json({ message: 'Course lesson deleted.' });
   } catch (error) {
     return respondError(res, error, 'Unable to delete course lesson.', '[PLATFORM COURSE LESSON DELETE ERROR]');
@@ -1134,18 +1139,12 @@ exports.downloadLesson = async (req, res) => {
       _id: req.params.lessonId,
       courseId: course._id,
       isPublished: true,
-    }).select('+filePath');
-    if (!lesson?.filePath || !isCourseFilePath(lesson.filePath, course._id)) {
+    }).select('+filePath +storageProvider +storageKey');
+    if (!lesson) {
       return res.status(404).json({ message: 'Course file not found.' });
     }
-    const stat = await fs.promises.stat(lesson.filePath);
-    if (!stat.isFile()) return res.status(404).json({ message: 'Course file not found.' });
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('Content-Type', lesson.mimeType);
-    res.setHeader('Content-Disposition', 'inline');
-    return res.sendFile(lesson.filePath);
+    const filePath = resolveCourseFilePath(lesson, course._id);
+    return sendCourseFile(req, res, filePath, lesson.mimeType, lesson.fileName);
   } catch (error) {
     if (error.code === 'ENOENT') return res.status(404).json({ message: 'Course file not found.' });
     return respondError(res, error, 'Unable to load course file.', '[INDIVIDUAL COURSE FILE ERROR]');

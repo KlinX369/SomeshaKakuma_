@@ -6,6 +6,8 @@ const platformCourseLessonSchema = new mongoose.Schema({
   description: { type: String, default: '', trim: true, maxlength: 2000 },
   kind: { type: String, enum: ['pdf', 'image', 'video', 'text', 'link'], required: true },
   filePath: { type: String, default: '', select: false },
+  storageProvider: { type: String, enum: ['', 'local'], default: '', select: false },
+  storageKey: { type: String, default: '', maxlength: 512, select: false },
   fileName: { type: String, default: '', maxlength: 255 },
   mimeType: { type: String, default: '', maxlength: 120 },
   externalUrl: { type: String, default: '', maxlength: 2048 },

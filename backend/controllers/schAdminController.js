@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const fs = require('fs');
 const Schema = require('../models/Schema');
 const School = require('../models/School');
 const Class = require('../models/Class');
@@ -12,6 +13,14 @@ const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const { sendSecurityEmail } = require('../utils/sendEmail');
 const { sendSMS } = require('../utils/sendSMS');
+const {
+  fieldsForType,
+  headersFromRows,
+  parseImportFile,
+  prepareImportRows,
+  suggestMapping,
+  validateMapping,
+} = require('../services/studentImportService');
 
 const getSchoolId = (req) => {
   if (!req.user.schoolId) {
@@ -56,6 +65,63 @@ function generateStrongPassword() {
     [parts[i], parts[j]] = [parts[j], parts[i]];
   }
   return parts.join('');
+}
+
+async function createStaffUser(schoolId, body) {
+  const { name, email, role, classId } = body;
+  const allowedRoles = ['student', 'instructor', 'finance', 'librarian', 'academic'];
+  if (!allowedRoles.includes(role)) {
+    const error = new Error('You cannot assign this role.');
+    error.statusCode = 403;
+    throw error;
+  }
+  const normalizedEmail = String(email || '').toLowerCase().trim();
+  if (!name || !normalizedEmail) {
+    const error = new Error('Name and email are required.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const existing = await Schema.findOne({ email: normalizedEmail });
+  if (existing) {
+    const error = new Error('User already exists.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const rawPassword = generatePassword();
+  const hashedPassword = await bcrypt.hash(rawPassword, 12);
+  const newUser = new Schema({
+    name: String(name).trim(),
+    email: normalizedEmail,
+    password: hashedPassword,
+    role,
+    schoolId,
+    classId: role === 'student' ? classId : null,
+    department: role === 'student' ? undefined : (body.department || role.toUpperCase()),
+    departmentId: role === 'student' ? null : (body.departmentId || null),
+    phone: body.phone || '',
+    location: body.location || '',
+    bio: body.bio || '',
+    isActive: true,
+    isVerified: true,
+    authMethods: ['password'],
+  });
+  await newUser.save();
+  let delivery = { status: 'sent', provider: 'brevo' };
+  try {
+    await sendSecurityEmail(
+      normalizedEmail,
+      'Welcome to SomeshaKakuma - Your Login Credentials',
+      `Hello ${name},\n\nYour account has been created at your institution.\n\nLogin Details:\nEmail: ${normalizedEmail}\nPassword: ${rawPassword}\n\nPlease log in at http://localhost:5173/login to access your portal.\n\nIf you wish, you can change your password after logging in.`
+    );
+  } catch (emailError) {
+    delivery = { status: 'failed', provider: 'brevo', error: emailError.message };
+    console.error('[EMAIL FAILED] Could not send credentials to', normalizedEmail, emailError.message);
+  }
+  return {
+    user: newUser,
+    credentials: { loginEmail: normalizedEmail, password: rawPassword },
+    delivery,
+  };
 }
 
 function parseOptionalDate(value, label) {
@@ -188,39 +254,13 @@ exports.getSchoolUsers = async (req, res) => {
 exports.createUser = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
-    const { name, email, role, classId } = req.body;
-    const allowedRoles = ['student', 'instructor', 'finance', 'librarian', 'academic'];
-    if (!allowedRoles.includes(role)) {
-      return res.status(403).json({ message: 'You cannot assign this role.' });
-    }
-    const existing = await Schema.findOne({ email: email.toLowerCase().trim() });
-    if (existing) return res.status(400).json({ message: 'User already exists.' });
-    const rawPassword = generatePassword();
-    const hashedPassword = await bcrypt.hash(rawPassword, 12);
-    const newUser = new Schema({
-      name,
-      email: email.toLowerCase().trim(),
-      password: hashedPassword,
-      role,
-      schoolId,
-      classId: role === 'student' ? classId : null,
-      department: role === 'student' ? undefined : (req.body.department || role.toUpperCase()),
-      departmentId: role === 'student' ? null : (req.body.departmentId || null),
-      isActive: true,
-      isVerified: true,
-      authMethods: ['password'],
+    const result = await createStaffUser(schoolId, req.body || {});
+    res.status(201).json({
+      message: result.delivery.status === 'sent' ? 'User created and credentials emailed.' : 'User created, but credential email failed.',
+      user: result.user,
+      credentials: result.credentials,
+      delivery: result.delivery,
     });
-    await newUser.save();
-    try {
-      await sendSecurityEmail(
-        email,
-        'Welcome to SomeshaKakuma - Your Login Credentials',
-        `Hello ${name},\n\nYour account has been created at your institution.\n\nLogin Details:\nEmail: ${email}\nPassword: ${rawPassword}\n\nPlease log in at http://localhost:5173/login to access your portal.\n\nIf you wish, you can change your password after logging in.`
-      );
-    } catch (emailErr) {
-      console.error('[EMAIL FAILED] Could not send credentials to', email, emailErr.message);
-    }
-    res.status(201).json({ message: 'User created and credentials emailed.', user: newUser });
   } catch (error) {
     respondError(res, error, 'Failed to create user.', '[SCH-ADMIN CREATE USER ERROR]');
   }
@@ -338,163 +378,178 @@ exports.deleteUser = async (req, res) => {
 // =========================================================
 // CREATE STUDENT — seeds enrolledSubjectIds from Subject.isCompulsory
 // =========================================================
+async function createStudentRecord(schoolId, body) {
+  const schoolDoc = await School.findById(schoolId);
+  if (!schoolDoc) {
+    const error = new Error('School not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+  const {
+    name, admissionNumber, dateOfBirth, gender, nationality,
+    classId, streamId, admissionDate,
+    guardianName, guardianPhone, guardianEmail, guardianRelationship,
+    studentPhone, personalEmail,
+    medicalCondition, medicalRecommendation, photoUrl,
+  } = body || {};
+  if (!name || !admissionNumber || !classId || !streamId || !guardianName || !guardianPhone) {
+    const error = new Error('Name, admission number, class, stream, guardian name and guardian phone are required.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const dupAdmission = await Schema.findOne({
+    schoolId, role: 'student', studentId: String(admissionNumber).trim(),
+  });
+  if (dupAdmission) {
+    const error = new Error('Admission number already exists in this school.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const parentClass = await Class.findOne({ _id: classId, schoolId });
+  if (!parentClass) {
+    const error = new Error('Class not found in your school.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const stream = await ClassStream.findOne({ _id: streamId, classId, schoolId });
+  if (!stream) {
+    const error = new Error('Stream not found in the selected class.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const nameSlug = sanitizeNameForUsername(name);
+  const schoolDomain = (
+    schoolDoc.emailDomain ||
+    `${sanitizeCodeForSlug(schoolDoc.code)}.somesha.app`
+  ).replace(/^@/, '').trim().toLowerCase();
+  const baseUser = `${nameSlug}${String(admissionNumber).trim()}@${schoolDomain}`;
+  let loginEmail = baseUser;
+  let suffix = 1;
+  while (await Schema.findOne({ email: loginEmail })) {
+    loginEmail = baseUser.replace('@', `${suffix}@`);
+    suffix += 1;
+    if (suffix > 99) {
+      const error = new Error('Could not generate a unique username.');
+      error.statusCode = 500;
+      throw error;
+    }
+  }
+
+  const rawPassword = generateStrongPassword();
+  const hashedPassword = await bcrypt.hash(rawPassword, 12);
+  const newStudent = new Schema({
+    name: String(name).trim(),
+    email: loginEmail,
+    password: hashedPassword,
+    role: 'student',
+    schoolId,
+    classId,
+    streamId,
+    studentId: String(admissionNumber).trim(),
+    dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null,
+    gender: gender || null,
+    nationality: nationality || '',
+    studentPhone: studentPhone || '',
+    personalEmail: personalEmail ? String(personalEmail).toLowerCase().trim() : '',
+    guardianName: guardianName || '',
+    guardianPhone: guardianPhone || '',
+    guardianEmail: guardianEmail ? String(guardianEmail).toLowerCase().trim() : '',
+    guardianRelationship: guardianRelationship || 'Guardian',
+    admissionDate: admissionDate ? new Date(admissionDate) : new Date(),
+    medicalCondition: medicalCondition || '',
+    medicalRecommendation: medicalRecommendation || '',
+    photoUrl: photoUrl || '',
+    isActive: true,
+    isVerified: true,
+    authMethods: ['password'],
+    hasCompletedEnrollment: true,
+    isSystemGeneratedEmail: true,
+  });
+  await newStudent.save();
+
+  let mandatoryCount = 0;
+  try {
+    const compulsorySubjects = await Subject.find({ schoolId, isCompulsory: true })
+      .select('_id').lean();
+    const legacyMandatory = await ClassSubject.find({
+      schoolId, classStreamId: streamId, isMandatory: true,
+    }).select('_id').lean();
+    mandatoryCount = compulsorySubjects.length;
+    await Enrollment.findOneAndUpdate(
+      { studentId: newStudent._id },
+      {
+        $set: {
+          schoolId, classId, streamId,
+          enrolledSubjectIds: compulsorySubjects.map((s) => s._id),
+          enrolledClassSubjectIds: legacyMandatory.map((m) => m._id),
+          clusterChoices: [],
+          status: 'complete',
+        },
+      },
+      { upsert: true, returnDocument: 'after' }
+    );
+  } catch (enrollErr) {
+    console.warn('[STUDENT ENROLLMENT WARN]', enrollErr.message);
+  }
+
+  const credLines = `Login: ${loginEmail}\nPassword: ${rawPassword}`;
+  const smsBody = `SOMESHAKAKUMA: ${name}. User: ${loginEmail} Pass: ${rawPassword}`;
+  const emailBody =
+    `Dear ${guardianName},\n\n` +
+    `${name} has been enrolled at ${schoolDoc.name}.\n\n` +
+    `${credLines}\n\n` +
+    `Class: ${parentClass.name} ${stream.name}\n` +
+    `Admission No: ${admissionNumber}\n\n` +
+    `Please have the student log in and change their password after first login.\n\n` +
+    `— SomeshaKakuma`;
+
+  const dispatch = [];
+  if (guardianPhone) {
+    dispatch.push(sendSMS(guardianPhone, smsBody).then((r) => ({ channel: 'guardian-sms', ...r })));
+  }
+  if (studentPhone) {
+    dispatch.push(sendSMS(studentPhone, smsBody).then((r) => ({ channel: 'student-sms', ...r })));
+  }
+  if (process.env.NODE_ENV !== 'test') {
+    if (personalEmail) {
+      dispatch.push(
+        sendSecurityEmail(personalEmail, `Your SomeshaKakuma login — ${name}`, emailBody)
+          .then(() => ({ channel: 'student-email', ok: true }))
+          .catch(() => ({ channel: 'student-email', ok: false }))
+      );
+    }
+    if (guardianEmail) {
+      dispatch.push(
+        sendSecurityEmail(guardianEmail, `Your child's SomeshaKakuma login — ${name}`, emailBody)
+          .then(() => ({ channel: 'guardian-email', ok: true }))
+          .catch(() => ({ channel: 'guardian-email', ok: false }))
+      );
+    }
+  }
+  const dispatchResults = await Promise.all(dispatch);
+  return {
+    student: {
+      id: newStudent._id,
+      name: newStudent.name,
+      admissionNumber: newStudent.studentId,
+      loginEmail,
+      class: parentClass.name,
+      stream: stream.name,
+      mandatorySubjectsAssigned: mandatoryCount,
+    },
+    credentials: { loginEmail, password: rawPassword },
+    dispatch: dispatchResults,
+  };
+}
+
 exports.createStudent = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
-    const schoolDoc = await School.findById(schoolId);
-    if (!schoolDoc) return res.status(404).json({ message: 'School not found.' });
-
-    const {
-      name, admissionNumber, dateOfBirth, gender, nationality,
-      classId, streamId, admissionDate,
-      guardianName, guardianPhone, guardianEmail, guardianRelationship,
-      studentPhone, personalEmail,
-      medicalCondition, medicalRecommendation, photoUrl,
-    } = req.body || {};
-
-    if (!name || !admissionNumber || !classId || !streamId || !guardianName || !guardianPhone) {
-      return res.status(400).json({
-        message: 'Name, admission number, class, stream, guardian name and guardian phone are required.',
-      });
-    }
-
-    const dupAdmission = await Schema.findOne({
-      schoolId, role: 'student', studentId: String(admissionNumber).trim(),
-    });
-    if (dupAdmission) {
-      return res.status(400).json({ message: 'Admission number already exists in this school.' });
-    }
-
-    const parentClass = await Class.findOne({ _id: classId, schoolId });
-    if (!parentClass) return res.status(400).json({ message: 'Class not found in your school.' });
-
-    const stream = await ClassStream.findOne({ _id: streamId, classId, schoolId });
-    if (!stream) return res.status(400).json({ message: 'Stream not found in the selected class.' });
-
-    const nameSlug = sanitizeNameForUsername(name);
-    const schoolDomain = (
-      schoolDoc.emailDomain ||
-      `${sanitizeCodeForSlug(schoolDoc.code)}.somesha.app`
-    ).replace(/^@/, '').trim().toLowerCase();
-    const baseUser = `${nameSlug}${String(admissionNumber).trim()}@${schoolDomain}`;
-    let loginEmail = baseUser;
-    let suffix = 1;
-    while (await Schema.findOne({ email: loginEmail })) {
-      loginEmail = baseUser.replace('@', `${suffix}@`);
-      suffix += 1;
-      if (suffix > 99) {
-        return res.status(500).json({ message: 'Could not generate a unique username.' });
-      }
-    }
-
-    const rawPassword = generateStrongPassword();
-    const hashedPassword = await bcrypt.hash(rawPassword, 12);
-
-    const newStudent = new Schema({
-      name: String(name).trim(),
-      email: loginEmail,
-      password: hashedPassword,
-      role: 'student',
-      schoolId,
-      classId,
-      streamId,
-      studentId: String(admissionNumber).trim(),
-      dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null,
-      gender: gender || null,
-      nationality: nationality || '',
-      studentPhone: studentPhone || '',
-      personalEmail: personalEmail ? String(personalEmail).toLowerCase().trim() : '',
-      guardianName: guardianName || '',
-      guardianPhone: guardianPhone || '',
-      guardianEmail: guardianEmail ? String(guardianEmail).toLowerCase().trim() : '',
-      guardianRelationship: guardianRelationship || 'Guardian',
-      admissionDate: admissionDate ? new Date(admissionDate) : new Date(),
-      medicalCondition: medicalCondition || '',
-      medicalRecommendation: medicalRecommendation || '',
-      photoUrl: photoUrl || '',
-      isActive: true,
-      isVerified: true,
-      authMethods: ['password'],
-      hasCompletedEnrollment: true,
-      isSystemGeneratedEmail: true,
-    });
-    await newStudent.save();
-
-    // Seed initial enrollment (compulsory subjects from Subject.isCompulsory)
-    let mandatoryCount = 0;
-    try {
-      const compulsorySubjects = await Subject.find({ schoolId, isCompulsory: true })
-        .select('_id').lean();
-      const legacyMandatory = await ClassSubject.find({
-        schoolId, classStreamId: streamId, isMandatory: true,
-      }).select('_id').lean();
-      mandatoryCount = compulsorySubjects.length;
-      await Enrollment.findOneAndUpdate(
-        { studentId: newStudent._id },
-        {
-          $set: {
-            schoolId, classId, streamId,
-            enrolledSubjectIds: compulsorySubjects.map((s) => s._id),
-            enrolledClassSubjectIds: legacyMandatory.map((m) => m._id),
-            clusterChoices: [],
-            status: 'complete',
-          },
-        },
-        { upsert: true, returnDocument: 'after' }
-      );
-    } catch (enrollErr) {
-      console.warn('[STUDENT ENROLLMENT WARN]', enrollErr.message);
-    }
-
-    const credLines = `Login: ${loginEmail}\nPassword: ${rawPassword}`;
-    const smsBody = `SOMESHAKAKUMA: ${name}. User: ${loginEmail} Pass: ${rawPassword}`;
-    const emailBody =
-      `Dear ${guardianName},\n\n` +
-      `${name} has been enrolled at ${schoolDoc.name}.\n\n` +
-      `${credLines}\n\n` +
-      `Class: ${parentClass.name} ${stream.name}\n` +
-      `Admission No: ${admissionNumber}\n\n` +
-      `Please have the student log in and change their password after first login.\n\n` +
-      `— SomeshaKakuma`;
-
-    const dispatch = [];
-    if (guardianPhone) {
-      dispatch.push(sendSMS(guardianPhone, smsBody).then((r) => ({ channel: 'guardian-sms', ...r })));
-    }
-    if (studentPhone) {
-      dispatch.push(sendSMS(studentPhone, smsBody).then((r) => ({ channel: 'student-sms', ...r })));
-    }
-    if (process.env.NODE_ENV !== 'test') {
-      if (personalEmail) {
-        dispatch.push(
-          sendSecurityEmail(personalEmail, `Your SomeshaKakuma login — ${name}`, emailBody)
-            .then(() => ({ channel: 'student-email', ok: true }))
-            .catch(() => ({ channel: 'student-email', ok: false }))
-        );
-      }
-      if (guardianEmail) {
-        dispatch.push(
-          sendSecurityEmail(guardianEmail, `Your child's SomeshaKakuma login — ${name}`, emailBody)
-            .then(() => ({ channel: 'guardian-email', ok: true }))
-            .catch(() => ({ channel: 'guardian-email', ok: false }))
-        );
-      }
-    }
-    const dispatchResults = await Promise.all(dispatch);
-
+    const result = await createStudentRecord(schoolId, req.body || {});
     return res.status(201).json({
       message: 'Student enrolled. Credentials dispatched.',
-      student: {
-        id: newStudent._id,
-        name: newStudent.name,
-        admissionNumber: newStudent.studentId,
-        loginEmail,
-        class: parentClass.name,
-        stream: stream.name,
-        mandatorySubjectsAssigned: mandatoryCount,
-      },
-      credentials: { loginEmail, password: rawPassword },
-      dispatch: dispatchResults,
+      ...result,
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -505,6 +560,189 @@ exports.createStudent = async (req, res) => {
     }
     console.error('[CREATE STUDENT ERROR]', error.message);
     return res.status(500).json({ message: 'Failed to create student.', detail: error.message });
+  }
+};
+
+function importType(value) {
+  const normalized = String(value || 'student').toLowerCase();
+  if (['student', 'students'].includes(normalized)) return 'student';
+  if (['staff', 'user', 'users'].includes(normalized)) return 'staff';
+  const error = new Error('Choose student or staff import.');
+  error.statusCode = 400;
+  throw error;
+}
+
+function parseMapping(value) {
+  if (!value) return null;
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch (_error) {
+    const error = new Error('The field mapping is not valid JSON.');
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+async function removeImportFile(file) {
+  if (!file?.path) return;
+  try {
+    await fs.promises.unlink(file.path);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('[STUDENT IMPORT CLEANUP ERROR]', error);
+  }
+}
+
+function deliverySummary(dispatch = []) {
+  if (!dispatch.length) return { status: 'none', channels: [] };
+  const failed = dispatch.filter((item) => item.ok === false);
+  return {
+    status: failed.length === 0 ? 'sent' : (failed.length === dispatch.length ? 'failed' : 'partial'),
+    channels: dispatch,
+  };
+}
+
+exports.previewUserImport = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    if (!req.file) return res.status(400).json({ message: 'Upload an Excel (.xlsx) or CSV file.' });
+    const type = importType(req.body?.type);
+    const rows = await parseImportFile(req.file);
+    const headers = headersFromRows(rows);
+    if (!headers.length) return res.status(400).json({ message: 'The import file does not contain a header row.' });
+    const suggestedMapping = suggestMapping(headers, type);
+    const fields = fieldsForType(type);
+    return res.json({
+      type,
+      rowCount: rows.length,
+      headers,
+      fields,
+      suggestedMapping,
+      previewRows: rows.slice(0, 10),
+      limits: { maxRows: 5000, maxColumns: 100, maxCellCharacters: 5000 },
+    });
+  } catch (error) {
+    const statusCode = error.statusCode || 400;
+    if (statusCode >= 500) console.error('[STUDENT IMPORT PREVIEW ERROR]', error);
+    return res.status(statusCode).json({
+      message: statusCode < 500 ? error.message : 'Unable to read the import file.',
+    });
+  } finally {
+    await removeImportFile(req.file);
+  }
+};
+
+exports.importUsers = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    if (!req.file) return res.status(400).json({ message: 'Upload an Excel (.xlsx) or CSV file.' });
+    const type = importType(req.body?.type);
+    const dryRun = String(req.body?.dryRun || 'false').toLowerCase() === 'true';
+    const rows = await parseImportFile(req.file);
+    const headers = headersFromRows(rows);
+    const mapping = validateMapping(parseMapping(req.body?.mapping), headers, type);
+
+    const [classes, streams] = type === 'student'
+      ? await Promise.all([
+        Class.find({ schoolId }).select('_id name').lean(),
+        ClassStream.find({ schoolId }).select('_id name classId').lean(),
+      ])
+      : [[], []];
+    const admissionNumbers = type === 'student'
+      ? [...new Set(rows.map((row) => String(row.values[mapping.admissionNumber] || '').trim()).filter(Boolean))]
+      : [];
+    const emails = type === 'staff'
+      ? [...new Set(rows.map((row) => String(row.values[mapping.email] || '').trim().toLowerCase()).filter(Boolean))]
+      : [];
+    const [existingAdmissions, existingEmails] = await Promise.all([
+      admissionNumbers.length
+        ? Schema.find({
+          schoolId,
+          role: 'student',
+          studentId: { $in: admissionNumbers },
+        }).select('studentId').lean()
+        : [],
+      emails.length
+        ? Schema.find({ schoolId, email: { $in: emails } }).select('email').lean()
+        : [],
+    ]);
+    const prepared = prepareImportRows({
+      type,
+      rows,
+      mapping,
+      classes,
+      streams,
+      existingAdmissionNumbers: new Set(existingAdmissions.map((item) => item.studentId)),
+      existingEmails: new Set(existingEmails.map((item) => String(item.email).toLowerCase())),
+    });
+    const invalid = prepared.filter((row) => row.status === 'invalid');
+    const valid = prepared.filter((row) => row.status === 'valid');
+    const summary = {
+      total: prepared.length,
+      valid: valid.length,
+      invalid: invalid.length,
+      created: 0,
+      failed: 0,
+    };
+    if (dryRun) {
+      return res.json({
+        dryRun: true,
+        summary,
+        results: prepared,
+      });
+    }
+
+    const results = [...invalid];
+    const credentials = [];
+    for (let index = 0; index < valid.length; index += 5) {
+      const batch = valid.slice(index, index + 5);
+      const batchResults = await Promise.all(batch.map(async (row) => {
+        try {
+          const result = type === 'student'
+            ? await createStudentRecord(schoolId, row.payload)
+            : await createStaffUser(schoolId, row.payload);
+          const delivery = type === 'student'
+            ? deliverySummary(result.dispatch)
+            : result.delivery;
+          credentials.push({ rowNumber: row.rowNumber, ...result.credentials });
+          return {
+            rowNumber: row.rowNumber,
+            status: 'created',
+            name: result.student?.name || result.user?.name,
+            credentials: result.credentials,
+            delivery,
+          };
+        } catch (error) {
+          const message = error.code === 11000
+            ? 'Admission number or email already exists.'
+            : (error.statusCode ? error.message : 'Unable to create this account.');
+          return {
+            rowNumber: row.rowNumber,
+            status: 'failed',
+            errors: [message],
+          };
+        }
+      }));
+      results.push(...batchResults);
+      summary.created += batchResults.filter((item) => item.status === 'created').length;
+      summary.failed += batchResults.filter((item) => item.status === 'failed').length;
+    }
+    results.sort((left, right) => left.rowNumber - right.rowNumber);
+    const statusCode = summary.created ? 201 : (valid.length ? 422 : 200);
+    return res.status(statusCode).json({
+      dryRun: false,
+      summary,
+      results,
+      credentials,
+    });
+  } catch (error) {
+    const statusCode = error.statusCode || 400;
+    if (statusCode >= 500) console.error('[STUDENT IMPORT ERROR]', error);
+    return res.status(statusCode).json({
+      message: statusCode < 500 ? error.message : 'Unable to import users.',
+    });
+  } finally {
+    await removeImportFile(req.file);
   }
 };
 

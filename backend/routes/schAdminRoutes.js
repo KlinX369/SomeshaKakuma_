@@ -4,6 +4,7 @@ const schAdminController = require('../controllers/schAdminController');
 const schoolSettingsController = require('../controllers/schoolSettingsController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 const { imageUpload } = require('../middleware/upload');
+const { upload: studentImportUpload } = require('../middleware/studentImportUpload');
 
 router.use(protect, authorize('sch-admin', 'system-admin'));
 
@@ -19,6 +20,13 @@ router.post('/settings/logo', (req, res, next) => {
 router.get('/stats', schAdminController.getDashboardStats);
 router.get('/users', schAdminController.getSchoolUsers);
 router.post('/users', schAdminController.createUser);
+const handleStudentImportUpload = (req, res, next) => studentImportUpload.single('file')(req, res, (error) => {
+  if (!error) return next();
+  const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : (error.statusCode || 400);
+  return res.status(status).json({ message: error.message || 'User import upload failed.' });
+});
+router.post('/users/import/preview', handleStudentImportUpload, schAdminController.previewUserImport);
+router.post('/users/import', handleStudentImportUpload, schAdminController.importUsers);
 router.post('/admins/invitations', schAdminController.inviteSchoolAdmin);
 router.patch('/users/:id/role', schAdminController.updateUserRole);
 router.patch('/users/:id/status', schAdminController.toggleUserStatus);

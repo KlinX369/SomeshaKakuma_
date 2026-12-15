@@ -10,6 +10,7 @@ const { OfficeGenerator } = require('officeparser');
 const { createCanvas } = require('@napi-rs/canvas');
 const {
   extractImageSource,
+  extractCsvSource,
   extractMediaSource,
   extractOfficeSource,
   extractPresentationPages,
@@ -184,6 +185,53 @@ test('plain text sources are UTF-8 decoded and bounded into source pages', async
   assert.ok(result.pageCount > 1);
   assert.ok(result.pages.every((page) => page.text.length <= 3000));
   assert.match(result.pages.map((page) => page.text).join(' '), /Chapter 1/);
+});
+
+test('CSV sources preserve quoted fields and escaped quotes as reviewable records', async (t) => {
+  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'course-generation-csv-'));
+  t.after(() => fs.promises.rm(directory, { recursive: true, force: true }));
+  const filePath = path.join(directory, 'mock-course.csv');
+  await fs.promises.writeFile(filePath, '\uFEFFname,topic,note\r\n"Amina, N.","Fractions","She said ""hello""."\r\nMusa,Algebra,Ready\r\n', 'utf8');
+
+  const result = await extractCsvSource({
+    sourceId: 'mock-csv-source',
+    fileName: 'mock-course.csv',
+    filePath,
+  }, 7, { maxTextCharacters: 500000 }, 500);
+
+  assert.equal(result.pageCount, 1);
+  assert.equal(result.pages[0].globalPage, 7);
+  assert.equal(result.pages[0].sourcePage, 1);
+  assert.match(result.pages[0].text, /Record 1/);
+  assert.match(result.pages[0].text, /name: Amina, N\./);
+  assert.match(result.pages[0].text, /note: She said "hello"\./);
+  assert.match(result.pages[0].text, /Record 2/);
+});
+
+test('CSV sources reject malformed quoting and ambiguous headers', async (t) => {
+  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'course-generation-csv-'));
+  t.after(() => fs.promises.rm(directory, { recursive: true, force: true }));
+  const malformedPath = path.join(directory, 'malformed.csv');
+  const duplicatePath = path.join(directory, 'duplicate.csv');
+  await fs.promises.writeFile(malformedPath, 'name,topic\n"Unclosed,Topic\n', 'utf8');
+  await fs.promises.writeFile(duplicatePath, 'name,name\nAmina,Musa\n', 'utf8');
+
+  await assert.rejects(
+    extractCsvSource({
+      sourceId: 'malformed',
+      fileName: 'malformed.csv',
+      filePath: malformedPath,
+    }, 1, { maxTextCharacters: 500000 }, 500),
+    (error) => error.statusCode === 400 && error.code === 'COURSE_CSV_INVALID'
+  );
+  await assert.rejects(
+    extractCsvSource({
+      sourceId: 'duplicate',
+      fileName: 'duplicate.csv',
+      filePath: duplicatePath,
+    }, 1, { maxTextCharacters: 500000 }, 500),
+    (error) => error.statusCode === 400 && error.code === 'COURSE_CSV_INVALID'
+  );
 });
 
 test('source text splitting rejects content beyond the remaining page capacity', () => {

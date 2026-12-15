@@ -1,0 +1,111 @@
+.pdf-course-viewer {
+  width: 100%;
+  margin: 12px 0;
+  overflow: hidden;
+  border: 1px solid #dce5de;
+  border-radius: 10px;
+  background: #eef2ef;
+}
+
+.pdf-course-viewer-status,
+.pdf-course-viewer-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 180px;
+  padding: 20px;
+  box-sizing: border-box;
+  color: #53685a;
+  font-size: 13px;
+}
+
+.pdf-course-viewer-status svg {
+  animation: pdf-viewer-spin 1s linear infinite;
+}
+
+.pdf-course-viewer-error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.pdf-course-viewer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #dce5de;
+  background: #fff;
+  color: #32483a;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pdf-course-viewer-toolbar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-course-viewer-toolbar > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pdf-course-viewer-toolbar button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid #cfdad2;
+  border-radius: 7px;
+  background: #fff;
+  color: #285d3b;
+  cursor: pointer;
+}
+
+.pdf-course-viewer-toolbar button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.pdf-course-viewer-page {
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  max-height: 72vh;
+  padding: 16px;
+}
+
+.pdf-course-viewer-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto !important;
+  box-shadow: 0 4px 18px rgba(20, 45, 29, .16);
+  background: #fff;
+}
+
+@keyframes pdf-viewer-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 480px) {
+  .pdf-course-viewer-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .pdf-course-viewer-toolbar > div {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .pdf-course-viewer-page {
+    max-height: 66vh;
+    padding: 8px;
+  }
+}

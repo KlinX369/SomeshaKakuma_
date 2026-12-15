@@ -8,10 +8,185 @@ const Result = require('../models/Result');
 const Exam = require('../models/Exam');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
-const { sendSecurityEmail } = require('../utils/sendEmail');
+const mongoose = require('mongoose');
+const sendEmail = require('../utils/sendEmail');
 const jwt = require('jsonwebtoken');
 
-const generatePassword = () => crypto.randomBytes(5).toString('hex') + '!A';
+const generatePassword = () => {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*';
+  const pick = (characters) => characters[Math.floor(Math.random() * characters.length)];
+  const parts = [pick(upper), pick(upper), pick(lower), pick(lower), pick(digits), pick(digits), pick(symbols)];
+  const all = upper + lower + digits + symbols;
+  while (parts.length < 12) parts.push(pick(all));
+  for (let index = parts.length - 1; index > 0; index -= 1) {
+    const target = Math.floor(Math.random() * (index + 1));
+    [parts[index], parts[target]] = [parts[target], parts[index]];
+  }
+  return parts.join('');
+};
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_DOMAIN_PATTERN = /^(?=.{1,120}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const SCHOOL_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,39}$/;
+const ACADEMIC_YEAR_PATTERN = /^\d{4}(?:-\d{4})?$/;
+const TERM_VALUES = new Set(['', 'term1', 'term2', 'term3']);
+
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function cleanText(value, maximum) {
+  if (typeof value !== 'string' || value.length > maximum) {
+    throw httpError(400, `A text field exceeds ${maximum} characters.`);
+  }
+  return value.trim();
+}
+
+function parseSchoolDate(value, label) {
+  if (value === '' || value === null) return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw httpError(400, `${label} must use YYYY-MM-DD format.`);
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw httpError(400, `${label} is not a valid date.`);
+  }
+  return date;
+}
+
+function validateSchoolSettings(settings) {
+  if (settings === undefined) return null;
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw httpError(400, 'School operational settings must be an object.');
+  }
+  const allowed = new Set(['academicYear', 'currentTerm', 'termStartDate', 'termEndDate', 'timezone']);
+  const unexpected = Object.keys(settings).find((field) => !allowed.has(field));
+  if (unexpected) throw httpError(400, `Unsupported operational setting: ${unexpected}.`);
+
+  const updates = {};
+  if (settings.academicYear !== undefined) {
+    const academicYear = cleanText(settings.academicYear, 20);
+    if (academicYear && !ACADEMIC_YEAR_PATTERN.test(academicYear)) {
+      throw httpError(400, 'Academic year must be a year such as 2026 or 2026-2027.');
+    }
+    updates.academicYear = academicYear;
+  }
+  if (settings.currentTerm !== undefined) {
+    if (!TERM_VALUES.has(settings.currentTerm)) throw httpError(400, 'Choose a valid current term.');
+    updates.currentTerm = settings.currentTerm;
+  }
+  if (settings.timezone !== undefined) {
+    const timezone = cleanText(settings.timezone, 64);
+    if (!timezone) throw httpError(400, 'Choose a valid IANA timezone.');
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone });
+    } catch (_error) {
+      throw httpError(400, 'Choose a valid IANA timezone.');
+    }
+    updates.timezone = timezone;
+  }
+  if (settings.termStartDate !== undefined) updates.termStartDate = parseSchoolDate(settings.termStartDate, 'Term start date');
+  if (settings.termEndDate !== undefined) updates.termEndDate = parseSchoolDate(settings.termEndDate, 'Term end date');
+  return updates;
+}
+
+function validateSchoolUpdates(body, currentSchool) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw httpError(400, 'A school update object is required.');
+  }
+  const allowed = new Set([
+    'name', 'code', 'address', 'phone', 'logo', 'emailDomain', 'settings',
+    'adminName', 'adminEmail', 'confirmCodeChange',
+  ]);
+  const unexpected = Object.keys(body).find((field) => !allowed.has(field));
+  if (unexpected) throw httpError(400, `Unsupported school field: ${unexpected}.`);
+
+  const updates = {};
+  for (const [field, maximum] of [
+    ['name', 120], ['code', 40], ['address', 500], ['phone', 40],
+    ['logo', 2048], ['emailDomain', 120], ['adminName', 120], ['adminEmail', 254],
+  ]) {
+    if (body[field] === undefined) continue;
+    updates[field] = cleanText(body[field], maximum);
+  }
+  if (updates.name !== undefined && !updates.name) throw httpError(400, 'School name cannot be empty.');
+  if (updates.code !== undefined) {
+    updates.code = updates.code.toUpperCase();
+    if (!SCHOOL_CODE_PATTERN.test(updates.code)) {
+      throw httpError(400, 'School code must be 2 to 40 letters, numbers, dots, hyphens, or underscores.');
+    }
+    if (updates.code !== currentSchool.code && body.confirmCodeChange !== true) {
+      throw httpError(400, 'Confirm the school code change before saving.');
+    }
+  }
+  if (updates.phone && !/^[+0-9()\-\s]{6,40}$/.test(updates.phone)) {
+    throw httpError(400, 'Enter a valid school phone number.');
+  }
+  if (updates.logo) {
+    try {
+      const logoUrl = new URL(updates.logo);
+      if (logoUrl.protocol !== 'https:') throw new Error('not https');
+    } catch (_error) {
+      throw httpError(400, 'Logo must be an HTTPS image URL.');
+    }
+  }
+  if (updates.emailDomain) {
+    updates.emailDomain = updates.emailDomain.toLowerCase();
+    if (!EMAIL_DOMAIN_PATTERN.test(updates.emailDomain)) {
+      throw httpError(400, 'Enter a valid email domain, such as school.example.');
+    }
+  }
+  if (updates.adminName !== undefined && !updates.adminName) {
+    throw httpError(400, 'School administrator name cannot be empty.');
+  }
+  if (updates.adminEmail !== undefined) {
+    updates.adminEmail = updates.adminEmail.toLowerCase();
+    if (!EMAIL_PATTERN.test(updates.adminEmail)) throw httpError(400, 'Enter a valid school administrator email.');
+  }
+
+  const settingsUpdates = validateSchoolSettings(body.settings);
+  if (settingsUpdates) {
+    const currentStart = settingsUpdates.termStartDate !== undefined
+      ? settingsUpdates.termStartDate
+      : currentSchool.settings?.termStartDate;
+    const currentEnd = settingsUpdates.termEndDate !== undefined
+      ? settingsUpdates.termEndDate
+      : currentSchool.settings?.termEndDate;
+    if (currentStart && currentEnd && currentStart > currentEnd) {
+      throw httpError(400, 'Term start date must be on or before the term end date.');
+    }
+  }
+  return { updates, settingsUpdates };
+}
+
+function serializeSchool(school, admin) {
+  return {
+    id: String(school._id),
+    name: school.name,
+    code: school.code,
+    address: school.address || '',
+    phone: school.phone || '',
+    logo: school.logo || '',
+    emailDomain: school.emailDomain || '',
+    settings: {
+      academicYear: school.settings?.academicYear || '',
+      currentTerm: school.settings?.currentTerm || '',
+      termStartDate: school.settings?.termStartDate ? school.settings.termStartDate.toISOString().slice(0, 10) : '',
+      termEndDate: school.settings?.termEndDate ? school.settings.termEndDate.toISOString().slice(0, 10) : '',
+      timezone: school.settings?.timezone || 'Africa/Nairobi',
+    },
+    admin: admin ? {
+      id: String(admin._id),
+      name: admin.name,
+      email: admin.email,
+      isActive: admin.isActive !== false,
+    } : null,
+  };
+}
 
 async function getSchoolAccountCounts(schoolIds) {
   if (!schoolIds.length) return new Map();
@@ -101,16 +276,24 @@ exports.getSchools = async (req, res) => {
   try {
     const orgId = req.user.orgId || req.user._id;
     const schools = await School.find({ orgId })
-      .select('_id name code address')
+      .select('_id name code address phone logo emailDomain settings')
       .lean();
     const accountCounts = await getSchoolAccountCounts(schools.map((school) => school._id));
+    const admins = schools.length
+      ? await Schema.find({ schoolId: { $in: schools.map((school) => school._id) }, role: 'sch-admin' })
+        .select('_id name email isActive schoolId')
+        .sort({ createdAt: 1 })
+        .lean()
+      : [];
+    const adminBySchool = new Map();
+    for (const admin of admins) {
+      const key = String(admin.schoolId);
+      if (!adminBySchool.has(key)) adminBySchool.set(key, admin);
+    }
     const schoolsWithStats = schools.map((school) => {
       const counts = accountCounts.get(String(school._id)) || { students: 0, staff: 0 };
       return {
-        id: school._id,
-        name: school.name,
-        code: school.code,
-        address: school.address,
+        ...serializeSchool(school, adminBySchool.get(String(school._id))),
         students: counts.students,
         staff: counts.staff,
       };
@@ -119,6 +302,145 @@ exports.getSchools = async (req, res) => {
     res.status(200).json(schoolsWithStats);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch schools.' });
+  }
+};
+
+exports.updateSchool = async (req, res) => {
+  let session;
+  try {
+    session = await mongoose.startSession();
+    const orgId = req.user.orgId || req.user._id;
+    if (!mongoose.isValidObjectId(req.params.schoolId)) {
+      throw httpError(404, 'School not found.');
+    }
+    const school = await School.findOne({ _id: req.params.schoolId, orgId });
+    if (!school) throw httpError(404, 'School not found.');
+    const { updates, settingsUpdates } = validateSchoolUpdates(req.body, school);
+
+    const schoolFields = {};
+    for (const field of ['name', 'code', 'address', 'phone', 'logo', 'emailDomain']) {
+      if (updates[field] !== undefined) schoolFields[field] = updates[field];
+    }
+    if (updates.code !== undefined && updates.code !== school.code) {
+      const duplicateCode = await School.findOne({
+        code: updates.code,
+        _id: { $ne: school._id },
+      }).select('_id').lean();
+      if (duplicateCode) throw httpError(409, 'School code already in use.');
+    }
+
+    const adminFields = {};
+    if (updates.adminName !== undefined) adminFields.name = updates.adminName;
+    if (updates.adminEmail !== undefined) adminFields.email = updates.adminEmail;
+    let admin = null;
+    if (Object.keys(adminFields).length) {
+      admin = await Schema.findOne({ schoolId: school._id, role: 'sch-admin' })
+        .select('+sessionVersion')
+        .sort({ createdAt: 1 });
+      if (!admin) throw httpError(409, 'This school does not have a school administrator account.');
+      if (adminFields.email) {
+        const duplicateEmail = await Schema.findOne({
+          email: adminFields.email,
+          _id: { $ne: admin._id },
+        }).select('_id').lean();
+        if (duplicateEmail) throw httpError(409, 'A user already uses that email address.');
+      }
+    }
+
+    await session.withTransaction(async () => {
+      Object.assign(school, schoolFields);
+      if (settingsUpdates) {
+        school.settings = { ...(school.settings?.toObject?.() || school.settings || {}), ...settingsUpdates };
+      }
+      await school.save({ session });
+      if (admin) {
+        Object.assign(admin, adminFields);
+        if (adminFields.email) {
+          admin.isVerified = true;
+          admin.sessionVersion = Number(admin.sessionVersion || 0) + 1;
+        }
+        await admin.save({ session });
+      }
+    });
+
+    console.info('[ORG ADMIN SCHOOL UPDATE]', {
+      orgId: String(orgId),
+      schoolId: String(school._id),
+      actorId: String(req.user._id || ''),
+      fields: Object.keys({ ...schoolFields, ...settingsUpdates, ...adminFields }),
+    });
+    return res.json({ school: serializeSchool(school, admin) });
+  } catch (error) {
+    const statusCode = error.statusCode || 500;
+    if (statusCode >= 500) console.error('[ORG ADMIN SCHOOL UPDATE ERROR]', error);
+    return res.status(statusCode).json({
+      message: statusCode < 500 ? error.message : 'Unable to update the school.',
+    });
+  } finally {
+    if (session) await session.endSession();
+  }
+};
+
+exports.resendSchoolAdminCredentials = async (req, res) => {
+  try {
+    const orgId = req.user.orgId || req.user._id;
+    if (!mongoose.isValidObjectId(req.params.schoolId)) {
+      return res.status(404).json({ message: 'School not found.' });
+    }
+    const school = await School.findOne({ _id: req.params.schoolId, orgId }).select('_id name');
+    if (!school) return res.status(404).json({ message: 'School not found.' });
+    const admin = await Schema.findOne({ schoolId: school._id, role: 'sch-admin' })
+      .select('+password +sessionVersion')
+      .sort({ createdAt: 1 });
+    if (!admin) return res.status(409).json({ message: 'This school does not have a school administrator account.' });
+    if (admin.isActive === false) return res.status(409).json({ message: 'Activate the school administrator account before reissuing credentials.' });
+
+    const rawPassword = generatePassword();
+    admin.password = await bcrypt.hash(rawPassword, 12);
+    admin.sessionVersion = Number(admin.sessionVersion || 0) + 1;
+    admin.passwordChangedAt = null;
+    await admin.save();
+
+    const credentials = { loginEmail: admin.email, password: rawPassword };
+    const message =
+      `Hello ${admin.name},\n\n` +
+      `Your SomeshaKakuma school administrator credentials have been re-issued for ${school.name}.\n\n` +
+      `Login: ${admin.email}\nPassword: ${rawPassword}\n\n` +
+      `Please log in and change this password immediately.\n\n— SomeshaKakuma`;
+
+    if (process.env.NODE_ENV === 'test') {
+      return res.json({
+        message: 'Credentials re-issued.',
+        credentials,
+        delivery: { status: 'sent', provider: 'test' },
+      });
+    }
+    try {
+      await sendEmail.sendSecurityEmail(admin.email, `Your ${school.name} SomeshaKakuma credentials`, message);
+      return res.json({
+        message: 'Credentials re-issued and emailed.',
+        credentials,
+        delivery: { status: 'sent', provider: 'brevo' },
+      });
+    } catch (emailError) {
+      console.error('[ORG ADMIN CREDENTIAL RESEND ERROR]', {
+        orgId: String(orgId),
+        schoolId: String(school._id),
+        adminId: String(admin._id),
+        error: emailError.message,
+      });
+      return res.status(502).json({
+        message: 'Credentials were reset but the email could not be delivered. Copy the credentials below and retry delivery later.',
+        credentials,
+        delivery: { status: 'failed', provider: 'brevo' },
+      });
+    }
+  } catch (error) {
+    const statusCode = error.statusCode || 500;
+    if (statusCode >= 500) console.error('[ORG ADMIN CREDENTIAL RESEND ERROR]', error);
+    return res.status(statusCode).json({
+      message: statusCode < 500 ? error.message : 'Unable to re-issue school administrator credentials.',
+    });
   }
 };
 
@@ -153,7 +475,7 @@ exports.createSchool = async (req, res) => {
     await schAdmin.save();
 
     if (process.env.NODE_ENV !== 'test') {
-      sendSecurityEmail(
+      sendEmail.sendSecurityEmail(
         adminEmail,
         'Your SomeshaKakuma School Admin Account',
         `Welcome to SomeshaKakuma!\n\nYou have been assigned as the Administrator for ${schoolName}.\n\nLogin Details:\nEmail: ${adminEmail}\nPassword: ${rawPassword}\n\nPlease log in and change your password immediately.`
@@ -180,7 +502,9 @@ exports.impersonateAdmin = async (req, res) => {
     const isMatch = await bcrypt.compare(orgAdminPassword, orgAdmin.password);
     if (!isMatch) return res.status(401).json({ message: 'Incorrect Org Admin password.' });
 
-    const schAdmin = await Schema.findOne({ schoolId, role: 'sch-admin' });
+    const ownedSchool = await School.findOne({ _id: schoolId, orgId }).select('_id');
+    if (!ownedSchool) return res.status(404).json({ message: 'School not found.' });
+    const schAdmin = await Schema.findOne({ schoolId: ownedSchool._id, role: 'sch-admin' });
     if (!schAdmin) return res.status(404).json({ message: 'No Sch-Admin found for this school.' });
 
     const token = jwt.sign(

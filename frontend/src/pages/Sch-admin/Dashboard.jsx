@@ -18,6 +18,7 @@ import AccountAvatar from '../../components/AccountAvatar';
 import BrandLogo from '../../components/BrandLogo';
 import useDashboardTheme from '../../hooks/useDashboardTheme';
 import StudentCreateModal from './StudentCreateModal';
+import UserImportPanel from './UserImportPanel';
 import StudentProfile from '../Students/StudentProfile';
 import InstructorProfile from '../Instructors/InstructorProfile';
 import NotificationBell from '../../components/NotificationBell';
@@ -349,6 +350,7 @@ export default function SchAdminDashboard() {
   const [modalType, setModalType] = useState(''); 
   const [editingId, setEditingId] = useState(null);
   const [studentModalOpen, setStudentModalOpen] = useState(false);
+  const [userImportOpen, setUserImportOpen] = useState(false);
   
   // Profile overlays
   const [profileOpen, setProfileOpen] = useState(false);
@@ -1392,9 +1394,13 @@ export default function SchAdminDashboard() {
                   <button className="sa-btn secondary" onClick={() => setStudentModalOpen(true)}>
                     <Plus size={16} /> Enroll Student
                   </button>
+                  <button className="sa-btn secondary" onClick={() => setUserImportOpen((open) => !open)}>
+                    <Upload size={16} /> Import spreadsheet
+                  </button>
                   <button className="sa-btn primary" onClick={() => openModal('user')}><Plus size={16} /> Create User</button>
                 </div>
               </div>
+              {userImportOpen && <UserImportPanel onClose={() => setUserImportOpen(false)} />}
               <div className="user-cat-tabs">
                 {userCategoryTabs.map(tab => {
                   const Icon = tab.icon;

@@ -159,9 +159,9 @@ app.use(cors({
     return callback(new Error('CORS origin not allowed.'));
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Reset-Token', 'X-Purchase-Token', 'X-Donation-Token', 'X-Request-Id'],
-  exposedHeaders: ['X-Request-Id'],
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-CSRF-Token', 'X-Reset-Token', 'X-Purchase-Token', 'X-Donation-Token', 'X-Request-Id'],
+  exposedHeaders: ['X-Request-Id', 'Accept-Ranges', 'Content-Length', 'Content-Range'],
   optionsSuccessStatus: 204,
 }));
 

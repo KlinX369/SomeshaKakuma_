@@ -6,8 +6,13 @@ const {
   courseGenerationTypes,
   hasCourseGenerationSignature,
 } = require('./courseGenerationFileTypes');
+const {
+  COURSE_ROOT,
+  resolveCourseFilePath,
+  storeLocalCourseFile,
+  deleteCourseFile,
+} = require('./platformCourseFileStorage');
 
-const COURSE_ROOT = path.join(__dirname, '..', 'private-uploads', 'platform-courses');
 const COURSE_GENERATION_ROOT = path.join(__dirname, '..', 'private-uploads', 'course-generation');
 
 const hasValidSignature = async (filePath, mimeType) => {
@@ -42,15 +47,12 @@ async function storeCourseFile(file, courseId) {
     throw error;
   }
 
-  const directory = path.join(COURSE_ROOT, String(courseId));
-  await fs.promises.mkdir(directory, { recursive: true });
   const fileName = `${Date.now()}-${crypto.randomBytes(12).toString('hex')}${type.extension}`;
-  const destination = path.join(directory, fileName);
-  await fs.promises.rename(file.path, destination);
+  const stored = await storeLocalCourseFile(file, courseId, fileName);
   return {
-    filePath: destination,
     fileName: path.basename(file.originalname || fileName).slice(0, 255),
     mimeType: type.mime,
+    ...stored,
   };
 }
 
@@ -94,6 +96,8 @@ function isCourseGenerationFilePath(filePath, draftId) {
 
 module.exports = {
   COURSE_ROOT,
+  resolveCourseFilePath,
+  deleteCourseFile,
   COURSE_GENERATION_ROOT,
   hasValidSignature,
   storeCourseFile,

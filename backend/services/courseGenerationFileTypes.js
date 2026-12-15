@@ -14,6 +14,10 @@ const courseGenerationTypes = {
   },
   '.txt': { extension: '.txt', mimeTypes: ['text/plain'] },
   '.md': { extension: '.md', mimeTypes: ['text/markdown'] },
+  '.csv': {
+    extension: '.csv',
+    mimeTypes: ['text/csv', 'application/csv', 'application/vnd.ms-excel', 'application/x-csv', 'text/plain'],
+  },
   '.mp4': { extension: '.mp4', mimeTypes: ['video/mp4'] },
   '.webm': { extension: '.webm', mimeTypes: ['video/webm'] },
   '.mov': { extension: '.mov', mimeTypes: ['video/quicktime'] },
@@ -47,6 +51,11 @@ function hasCourseGenerationSignature(bytes, mimeType) {
     return bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   }
   if (mimeType === 'text/plain' || mimeType === 'text/markdown') {
+    if (bytes.includes(0)) return false;
+    const text = bytes.toString('utf8');
+    return Buffer.from(text, 'utf8').equals(bytes);
+  }
+  if (['text/csv', 'application/csv', 'application/vnd.ms-excel', 'application/x-csv'].includes(mimeType)) {
     if (bytes.includes(0)) return false;
     const text = bytes.toString('utf8');
     return Buffer.from(text, 'utf8').equals(bytes);
