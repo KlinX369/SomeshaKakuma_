@@ -573,8 +573,8 @@ const css = `
   * { box-sizing: border-box; }
   .ac-wrapper { display: flex; min-height: 100vh; background: var(--ac-bg); color: var(--ac-text); font-family: 'Inter', system-ui, sans-serif; transition: background 0.3s, color 0.3s; }
   
-  .ac-sidebar { width: 260px; background: var(--ac-surface); border-right: 1px solid var(--ac-border); display: flex; flex-direction: column; position: fixed; inset-y: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
-  @media (min-width: 1024px) { .ac-sidebar { position: static; transform: translateX(0); } }
+  .ac-sidebar { width: 260px; background: var(--ac-surface); border-right: 1px solid var(--ac-border); display: flex; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; height: 100vh; height: 100dvh; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
+  @media (min-width: 1024px) { .ac-sidebar { position: static; height: auto; transform: translateX(0); } }
   .ac-sidebar.open { transform: translateX(0); }
   .ac-brand { display: flex; align-items: center; gap: 12px; padding: 24px; border-bottom: 1px solid var(--ac-border); }
   .ac-logo { width: 40px; height: 40px; background: var(--ac-primary); color: #fff; display: grid; place-items: center; border-radius: 12px; font-weight: 800; font-size: 20px; }

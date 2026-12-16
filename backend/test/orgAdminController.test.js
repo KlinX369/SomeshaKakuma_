@@ -22,10 +22,14 @@ test('organization school dashboards aggregate staff counts once instead of quer
     { _id: 'school-2', name: 'South', code: 'S', address: 'B', settings: { timezone: 'Africa/Nairobi' } },
   ];
   const aggregateCalls = [];
-  School.find = () => ({
-    select() { return this; },
-    lean: async () => schools,
-  });
+  let schoolQuery;
+  School.find = (query) => {
+    schoolQuery = query;
+    return {
+      select() { return this; },
+      lean: async () => schools,
+    };
+  };
   Schema.aggregate = async (pipeline) => {
     aggregateCalls.push(pipeline);
     return [
@@ -51,9 +55,12 @@ test('organization school dashboards aggregate staff counts once instead of quer
     json(body) { this.body = body; return this; },
   };
 
-  await controller.getSchools({ user: { orgId: 'org-1' } }, res);
+  await controller.getSchools({
+    user: { _id: 'org-1', orgId: 'unrelated-org-id', role: 'org-admin' },
+  }, res);
 
   assert.equal(res.statusCode, 200);
+  assert.deepEqual(schoolQuery, { orgId: 'org-1' });
   assert.deepEqual(res.body.map((school) => ({
     id: school.id,
     name: school.name,

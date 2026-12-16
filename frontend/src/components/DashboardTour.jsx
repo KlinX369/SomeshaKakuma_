@@ -110,12 +110,26 @@ export default function DashboardTour() {
   const [message, setMessage] = useState('');
   const tourCardRef = useRef(null);
   const launcherRef = useRef(null);
+  const automaticStartRequestedRef = useRef(false);
 
-  const startTour = useCallback(() => {
+  const startTour = useCallback(async (options = {}) => {
     const navigationSteps = getNavigationSteps();
     if (!navigationSteps.length) {
       setMessage('The dashboard navigation is still loading. Try Show me around again in a moment.');
       return;
+    }
+
+    if (options.automatic) {
+      try {
+        const response = await secureFetch('/api/auth/dashboard-tour/start', { method: 'POST' });
+        const data = await readJson(response);
+        if (!response.ok) throw new Error(data.message || 'Could not save your tour preference.');
+        if (!data.started) return;
+      } catch (error) {
+        console.error('[DASHBOARD TOUR START ERROR]', error);
+        setMessage(error.message || 'Could not save your tour preference. You can start the tour manually.');
+        return;
+      }
     }
 
     if (!isSidebarVisible(navigationSteps[0].element)) {
@@ -154,10 +168,10 @@ export default function DashboardTour() {
     let observer;
     let navigationTimeout;
 
-    const waitForNavigation = () => {
+    const waitForNavigation = (userId) => {
       if (!active) return;
       if (getNavigationSteps().length) {
-        startTour();
+        void startTour({ automatic: true, userId });
         return;
       }
 
@@ -165,7 +179,7 @@ export default function DashboardTour() {
         if (!getNavigationSteps().length) return;
         observer.disconnect();
         window.clearTimeout(navigationTimeout);
-        startTour();
+        void startTour({ automatic: true, userId });
       });
       observer.observe(document.body, { childList: true, subtree: true });
       navigationTimeout = window.setTimeout(() => {
@@ -179,8 +193,14 @@ export default function DashboardTour() {
         const response = await secureFetch('/api/auth/me');
         const data = await readJson(response);
         if (!response.ok) throw new Error(data.message || 'Could not load your tour status.');
-        if (!active || data.user?.dashboardTourCompletedAt) return;
-        waitForNavigation();
+        if (
+          !active
+          || data.user?.dashboardTourSeenAt
+          || data.user?.dashboardTourCompletedAt
+          || automaticStartRequestedRef.current
+        ) return;
+        automaticStartRequestedRef.current = true;
+        waitForNavigation(data.user?.id);
       } catch (error) {
         if (active) {
           setMessage(error.message || 'Could not check your tour status. You can start the tour manually.');

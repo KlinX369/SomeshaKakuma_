@@ -75,6 +75,7 @@ test('dashboard tour completion is saved once and returned for the authenticated
     _id: 'individual-user-id',
     isActive: true,
     dashboardTourCompletedAt: null,
+    dashboardTourSeenAt: null,
     save: async () => { saveCount += 1; },
   };
   Schema.findById = async (id) => {
@@ -94,7 +95,54 @@ test('dashboard tour completion is saved once and returned for the authenticated
   assert.equal(secondResponse.statusCode, 200);
   assert.ok(completedAt instanceof Date);
   assert.equal(secondResponse.body.dashboardTourCompletedAt, completedAt);
+  assert.equal(user.dashboardTourSeenAt, completedAt);
   assert.equal(saveCount, 1);
+});
+
+test('dashboard tour starts automatically for only the first request per account', async (context) => {
+  const originalFindOneAndUpdate = Schema.findOneAndUpdate;
+  const originalFindById = Schema.findById;
+  let seenAt = null;
+  let claimFilter;
+  Schema.findOneAndUpdate = (filter, update) => {
+    claimFilter = filter;
+    return {
+      select() { return this; },
+      lean: async () => {
+        if (seenAt) return null;
+        seenAt = update.$set.dashboardTourSeenAt;
+        return { _id: 'individual-user-id', dashboardTourSeenAt: seenAt };
+      },
+    };
+  };
+  Schema.findById = () => ({
+    select() { return this; },
+    lean: async () => ({
+      _id: 'individual-user-id',
+      isActive: true,
+      dashboardTourSeenAt: seenAt,
+      dashboardTourCompletedAt: null,
+    }),
+  });
+  context.after(() => {
+    Schema.findOneAndUpdate = originalFindOneAndUpdate;
+    Schema.findById = originalFindById;
+  });
+
+  const firstResponse = response();
+  await authController.startDashboardTour({ user: { _id: 'individual-user-id' } }, firstResponse);
+  const secondResponse = response();
+  await authController.startDashboardTour({ user: { _id: 'individual-user-id' } }, secondResponse);
+
+  assert.deepEqual(claimFilter, {
+    _id: 'individual-user-id',
+    isActive: true,
+    dashboardTourSeenAt: null,
+    dashboardTourCompletedAt: null,
+  });
+  assert.equal(firstResponse.body.started, true);
+  assert.equal(secondResponse.body.started, false);
+  assert.ok(firstResponse.body.dashboardTourSeenAt instanceof Date);
 });
 
 test('dashboard tour completion rejects unavailable accounts', async (context) => {
@@ -116,7 +164,9 @@ test('sanitized current user data includes dashboard tour completion status', ()
     role: 'individual',
     isActive: true,
     dashboardTourCompletedAt: completedAt,
+    dashboardTourSeenAt: completedAt,
   });
 
   assert.equal(user.dashboardTourCompletedAt, completedAt);
+  assert.equal(user.dashboardTourSeenAt, completedAt);
 });

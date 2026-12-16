@@ -1306,8 +1306,8 @@ const css = `
   .oa-wrapper { display: flex; min-height: 100vh; background: var(--oa-bg-grad); color: var(--oa-text); font-family: 'Inter', -apple-system, system-ui, sans-serif; transition: background 0.3s, color 0.3s; }
   
   /* SIDEBAR */
-  .oa-sidebar { width: 260px; background: var(--oa-surface); border-right: 1px solid var(--oa-border); display: flex; flex-direction: column; position: fixed; inset-y: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
-  @media (min-width: 1024px) { .oa-sidebar { position: static; transform: translateX(0); } }
+  .oa-sidebar { width: 260px; background: var(--oa-surface); border-right: 1px solid var(--oa-border); display: flex; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; height: 100vh; height: 100dvh; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
+  @media (min-width: 1024px) { .oa-sidebar { position: static; height: auto; transform: translateX(0); } }
   .oa-sidebar.open { transform: translateX(0); }
   .oa-brand { display: flex; align-items: center; gap: 12px; padding: 22px 24px; border-bottom: 1px solid var(--oa-border); }
   .oa-logo { width: 40px; height: 40px; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; display: grid; place-items: center; border-radius: 11px; font-weight: 800; font-size: 18px; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3); }

@@ -39,6 +39,10 @@ function httpError(statusCode, message) {
   return error;
 }
 
+function getOrganizationId(user) {
+  return user.role === 'org-admin' ? user._id : user.orgId || user._id;
+}
+
 function cleanText(value, maximum) {
   if (typeof value !== 'string' || value.length > maximum) {
     throw httpError(400, `A text field exceeds ${maximum} characters.`);
@@ -255,7 +259,7 @@ async function dispatchAnnouncementNotifications({ announcement, orgId }) {
    ========================================================= */
 exports.getNetworkStats = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const schools = await School.find({ orgId }).select('_id').lean();
     const schoolIds = schools.map((s) => s._id);
     const accountCounts = await getSchoolAccountCounts(schoolIds);
@@ -280,7 +284,7 @@ exports.getNetworkStats = async (req, res) => {
    ========================================================= */
 exports.getSchools = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const schools = await School.find({ orgId })
       .select('_id name code address phone logo emailDomain settings')
       .lean();
@@ -316,7 +320,7 @@ exports.updateSchool = async (req, res) => {
   let session;
   try {
     session = await mongoose.startSession();
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     if (!mongoose.isValidObjectId(req.params.schoolId)) {
       throw httpError(404, 'School not found.');
     }
@@ -390,7 +394,7 @@ exports.updateSchool = async (req, res) => {
 
 exports.resendSchoolAdminCredentials = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     if (!mongoose.isValidObjectId(req.params.schoolId)) {
       return res.status(404).json({ message: 'School not found.' });
     }
@@ -456,7 +460,7 @@ exports.resendSchoolAdminCredentials = async (req, res) => {
    ========================================================= */
 exports.createSchool = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const { schoolName, schoolCode, adminName, adminEmail } = req.body;
 
     const existing = await School.findOne({ code: schoolCode });
@@ -503,7 +507,7 @@ exports.impersonateAdmin = async (req, res) => {
   try {
     const { schoolId } = req.params;
     const { orgAdminPassword } = req.body;
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
 
     const orgAdmin = await Schema.findById(orgId).select('+password');
     const isMatch = await bcrypt.compare(orgAdminPassword, orgAdmin.password);
@@ -537,7 +541,7 @@ exports.impersonateAdmin = async (req, res) => {
    ========================================================= */
 exports.getAnnouncements = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const limit = Math.min(Number(req.query.limit) || 50, 100);
     const skip = Number(req.query.skip) || 0;
 
@@ -564,7 +568,7 @@ exports.getAnnouncements = async (req, res) => {
    ========================================================= */
 exports.createAnnouncement = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const { title, content, targetSchools, priority, attachments } = req.body;
 
     if (!title || !String(title).trim()) return res.status(400).json({ message: 'Title is required.' });
@@ -619,7 +623,7 @@ exports.createAnnouncement = async (req, res) => {
    ========================================================= */
 exports.updateAnnouncement = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const { id } = req.params;
     const { title, content, targetSchools, priority, attachments } = req.body || {};
 
@@ -690,7 +694,7 @@ exports.updateAnnouncement = async (req, res) => {
    ========================================================= */
 exports.deleteAnnouncement = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const { id } = req.params;
     const ann = await Announcement.findOneAndDelete({ _id: id, orgId, schoolId: null });
     if (!ann) return res.status(404).json({ message: 'Announcement not found.' });
@@ -710,7 +714,7 @@ exports.deleteAnnouncement = async (req, res) => {
    ========================================================= */
 exports.getFinanceOverview = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const schools = await School.find({ orgId }).select('name code').lean();
     const schoolIds = schools.map((s) => s._id);
     const schoolById = new Map(schools.map((s) => [String(s._id), s]));
@@ -766,7 +770,7 @@ exports.getFinanceOverview = async (req, res) => {
    ========================================================= */
 exports.getPerformanceOverview = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const schools = await School.find({ orgId }).select('name code').lean();
     const schoolIds = schools.map((s) => s._id);
     const schoolById = new Map(schools.map((s) => [String(s._id), s]));
@@ -851,7 +855,7 @@ exports.getPerformanceOverview = async (req, res) => {
    ========================================================= */
 exports.getRankings = async (req, res) => {
   try {
-    const orgId = req.user.orgId || req.user._id;
+    const orgId = getOrganizationId(req.user);
     const { schoolId } = req.query;
 
     let schoolFilter = { orgId };

@@ -82,3 +82,48 @@ test('database outages during authentication return 503 instead of invalid-token
   assert.equal(res.statusCode, 503);
   assert.match(res.body.message, /temporarily unavailable/i);
 });
+
+test('authentication includes dashboard tour status for current-user responses', async (t) => {
+  const originalFindById = Schema.findById;
+  const originalJwtSecret = process.env.JWT_SECRET;
+  const seenAt = new Date('2026-01-02T03:04:05.000Z');
+  let selectedFields = '';
+  process.env.JWT_SECRET = 'test-auth-middleware-secret';
+  Schema.findById = () => ({
+    select(fields) {
+      selectedFields = fields;
+      return this;
+    },
+    lean: async () => ({
+      _id: 'user-id',
+      role: 'individual',
+      isActive: true,
+      isVerified: true,
+      dashboardTourSeenAt: seenAt,
+      dashboardTourCompletedAt: null,
+    }),
+  });
+  t.after(() => {
+    Schema.findById = originalFindById;
+    if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalJwtSecret;
+  });
+
+  const req = {
+    header: () => `Bearer ${jwt.sign({ id: 'user-id' }, process.env.JWT_SECRET)}`,
+    headers: {},
+  };
+  const res = {
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  let nextCalled = false;
+
+  await protect(req, res, () => { nextCalled = true; });
+
+  assert.equal(nextCalled, true);
+  assert.match(selectedFields, /\bdashboardTourSeenAt\b/);
+  assert.equal(req.user.dashboardTourSeenAt, seenAt);
+});

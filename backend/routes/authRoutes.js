@@ -8,7 +8,7 @@ const { avatarUpload } = require('../middleware/upload');
 const {
   registerStaff, loginStaff, verifyOTP, resendOTP,
   forgotPassword, verifyResetOTP, resetPassword, acceptInvite, changePassword,
-  logout, getCurrentUser, completeDashboardTour, activityHeartbeat,
+  logout, getCurrentUser, startDashboardTour, completeDashboardTour, activityHeartbeat,
   updateProfile, updateSessionPreferences, listTrustedDevices, revokeTrustedDevice,
   getAdminUsers, updateUserRole, updateUserStatus, revokeUserSessions,
 } = require('../controllers/authController');
@@ -111,6 +111,7 @@ router.post(
    AUTHENTICATED
    ========================================================= */
 router.get('/me', protect, getCurrentUser);
+router.post('/dashboard-tour/start', protect, startDashboardTour);
 router.post('/dashboard-tour/complete', protect, completeDashboardTour);
 router.patch('/profile', protect, updateProfile);
 router.post(

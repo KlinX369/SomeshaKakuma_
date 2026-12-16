@@ -185,7 +185,7 @@ exports.protect = async (req, res, next) => {
 
   try {
     const currentUser = await Schema.findById(decoded.id).select(
-      '_id email name role department schoolId orgId avatar photoUrl bio phone location sessionIdleTimeoutMinutes lastSeenAt lastVisitAt firstSeenAt totalTimeSeconds sessionVersion isActive isVerified passwordChangedAt'
+      '_id email name role department schoolId orgId avatar photoUrl bio phone location sessionIdleTimeoutMinutes lastSeenAt lastVisitAt firstSeenAt totalTimeSeconds sessionVersion isActive isVerified passwordChangedAt dashboardTourSeenAt dashboardTourCompletedAt'
     ).lean();
 
     if (!currentUser) return res.status(401).json({ message: 'Not authorized.' });

@@ -42,3 +42,15 @@ test('AI provider errors are mapped to safe, actionable responses', () => {
   assert.equal(controller.providerFailure({ status: 429 }).status, 429);
   assert.equal(controller.providerFailure({ status: 404 }).code, 'AI_MODEL_UNAVAILABLE');
 });
+
+test('AI credit exhaustion is distinguished from temporary provider rate limits', () => {
+  const failure = controller.providerFailure({
+    status: 429,
+    code: 'insufficient_quota',
+    message: 'You exceeded your current quota.',
+  });
+
+  assert.equal(failure.status, 503);
+  assert.equal(failure.code, 'AI_CREDITS_EXHAUSTED');
+  assert.match(failure.message, /restore billing|provider account/i);
+});

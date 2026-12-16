@@ -62,6 +62,7 @@ function sanitizeUser(user) {
     isActive: Boolean(user.isActive),
     safeguardingOfficer: Boolean(user.safeguardingOfficer),
     dashboardTourCompletedAt: user.dashboardTourCompletedAt || null,
+    dashboardTourSeenAt: user.dashboardTourSeenAt || user.dashboardTourCompletedAt || null,
     // NEW: enrollment + placement (needed by frontend gate and dashboards)
     hasCompletedEnrollment: Boolean(user.hasCompletedEnrollment),
     classId: user.classId ? String(user.classId) : null,
@@ -917,13 +918,47 @@ exports.getCurrentUser = (req, res) => {
   return res.status(200).json({ authenticated: true, user: sanitizeUser(req.user) });
 };
 
+exports.startDashboardTour = async (req, res) => {
+  try {
+    const seenAt = new Date();
+    const claimed = await Schema.findOneAndUpdate(
+      {
+        _id: req.user._id,
+        isActive: true,
+        dashboardTourSeenAt: null,
+        dashboardTourCompletedAt: null,
+      },
+      { $set: { dashboardTourSeenAt: seenAt } },
+      { new: true }
+    ).select('_id dashboardTourSeenAt').lean();
+
+    if (claimed) {
+      return res.status(200).json({ started: true, dashboardTourSeenAt: claimed.dashboardTourSeenAt });
+    }
+
+    const user = await Schema.findById(req.user._id)
+      .select('_id isActive dashboardTourSeenAt dashboardTourCompletedAt')
+      .lean();
+    if (!user || !user.isActive) return res.status(401).json({ message: 'Account not available.' });
+    return res.status(200).json({
+      started: false,
+      dashboardTourSeenAt: user.dashboardTourSeenAt || user.dashboardTourCompletedAt || null,
+    });
+  } catch (error) {
+    console.error('[DASHBOARD_TOUR_START_ERROR]', error);
+    return res.status(500).json({ message: 'Could not save your dashboard tour preference.' });
+  }
+};
+
 exports.completeDashboardTour = async (req, res) => {
   try {
     const user = await Schema.findById(req.user._id);
     if (!user || !user.isActive) return res.status(401).json({ message: 'Account not available.' });
 
-    if (!user.dashboardTourCompletedAt) {
-      user.dashboardTourCompletedAt = new Date();
+    if (!user.dashboardTourSeenAt || !user.dashboardTourCompletedAt) {
+      const completedAt = user.dashboardTourCompletedAt || new Date();
+      user.dashboardTourSeenAt = user.dashboardTourSeenAt || completedAt;
+      user.dashboardTourCompletedAt = completedAt;
       await user.save();
     }
 

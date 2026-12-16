@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { secureFetch } from '../auth/authApi';
 import VerifiedDocumentCopy from '../components/VerifiedDocumentCopy';
 import BrandLogo from '../components/BrandLogo';
-import { Building2, Check, CheckCircle2, HeartHandshake, Layers3, Network } from 'lucide-react';
+import { Building2, Check, CheckCircle2, HeartHandshake, Layers3, Network, X } from 'lucide-react';
 
 const fetchDocumentVerification = async (code) => {
   const response = await secureFetch(`/api/document-verification/public/${encodeURIComponent(String(code || '').trim().toUpperCase())}`);
@@ -156,20 +156,26 @@ export default function LandingPage() {
           </div>
         </div>
 
-        <div className={`mobile-drawer ${isMenuOpen ? 'open' : ''}`}>
-          <div className="drawer-label">Explore SomeshaKakuma</div>
-          <a href="#about" onClick={() => setIsMenuOpen(false)}>About <span>01</span></a>
-          <a href="#platform" onClick={() => setIsMenuOpen(false)}>Platform <span>02</span></a>
-          <a href="#verify" onClick={() => setIsMenuOpen(false)}>Verify documents <span>03</span></a>
-          <a href="#pricing" onClick={() => setIsMenuOpen(false)}>Pricing <span>04</span></a>
-          <a href="#donate" onClick={() => setIsMenuOpen(false)}>Donate <span>05</span></a>
-          <div className="drawer-actions">
-            <button type="button" className="button button-outline" onClick={goToLogin}>Sign in</button>
-            <button type="button" className="button button-green" onClick={() => goToRegister()}>Get started <span>↗</span></button>
-          </div>
-        </div>
-        {isMenuOpen && <button type="button" className="drawer-backdrop" aria-label="Close navigation menu" onClick={() => setIsMenuOpen(false)} />}
       </header>
+
+      <div className={`mobile-drawer ${isMenuOpen ? 'open' : ''}`} aria-hidden={!isMenuOpen} inert={!isMenuOpen}>
+        <div className="drawer-heading">
+          <div className="drawer-label">Explore SomeshaKakuma</div>
+          <button type="button" className="drawer-close" aria-label="Close menu" onClick={() => setIsMenuOpen(false)}>
+            <X size={20} />
+          </button>
+        </div>
+        <a href="#about" onClick={() => setIsMenuOpen(false)}>About <span>01</span></a>
+        <a href="#platform" onClick={() => setIsMenuOpen(false)}>Platform <span>02</span></a>
+        <a href="#verify" onClick={() => setIsMenuOpen(false)}>Verify documents <span>03</span></a>
+        <a href="#pricing" onClick={() => setIsMenuOpen(false)}>Pricing <span>04</span></a>
+        <a href="#donate" onClick={() => setIsMenuOpen(false)}>Donate <span>05</span></a>
+        <div className="drawer-actions">
+          <button type="button" className="button button-outline" onClick={goToLogin}>Sign in</button>
+          <button type="button" className="button button-green" onClick={() => goToRegister()}>Get started <span>↗</span></button>
+        </div>
+      </div>
+      {isMenuOpen && <button type="button" className="drawer-backdrop" aria-label="Close navigation menu" onClick={() => setIsMenuOpen(false)} />}
 
       <main>
         {/* HERO */}
@@ -743,11 +749,12 @@ const css = `
     html, body { overflow-x: clip; }
     :root { --nav-height: 70px; }
     .desktop-nav, .nav-login, .nav-start { display: none; }.menu-toggle { display: block; }
-    .mobile-drawer { position: fixed; z-index: 102; top: var(--nav-height); right: 0; width: min(370px, 90vw); height: calc(100dvh - var(--nav-height)); display: flex; flex-direction: column; padding: 22px; border-left: 1px solid #e2eae3; background: #fff; box-shadow: -20px 20px 50px rgba(9,41,28,.12); transform: translateX(105%); transition: transform .28s cubic-bezier(.2,.8,.2,1); overflow-y: auto; }
-    .mobile-drawer.open { transform: translateX(0); }.drawer-label { padding: 4px 12px 14px; color: #91a097; font-size: .64rem; font-weight: 850; letter-spacing: .13em; text-transform: uppercase; }
+    .mobile-drawer { position: fixed; z-index: 102; inset: 0 0 0 auto; width: min(370px, 100vw); height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 22px; border-left: 1px solid #e2eae3; background: #fff; box-shadow: -20px 20px 50px rgba(9,41,28,.12); transform: translateX(105%); transition: transform .28s cubic-bezier(.2,.8,.2,1); overflow-y: auto; }
+    .mobile-drawer.open { transform: translateX(0); }.drawer-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 14px 12px; }.drawer-label { color: #91a097; font-size: .64rem; font-weight: 850; letter-spacing: .13em; text-transform: uppercase; }
+    .drawer-close { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: 10px; color: var(--green-900); background: #fff; }
     .mobile-drawer > a { display: flex; justify-content: space-between; align-items: center; padding: 13px 12px; border-radius: 9px; color: #2d4336; font-size: .95rem; font-weight: 680; }.mobile-drawer > a:hover { background: #f1f7f1; }.mobile-drawer > a span { color: #a1b0a4; font-size: .65rem; }
     .drawer-actions { display: grid; gap: 9px; margin-top: auto; padding-top: 22px; }.drawer-actions .button { width: 100%; min-height: 47px; }
-    .drawer-backdrop { position: fixed; z-index: 101; inset: var(--nav-height) 0 0; display: block; width: 100%; height: calc(100dvh - var(--nav-height)); padding: 0; border: 0; background: rgba(5,22,16,.42); }
+    .drawer-backdrop { position: fixed; z-index: 101; inset: 0; display: block; width: 100%; height: 100vh; height: 100dvh; padding: 0; border: 0; background: rgba(5,22,16,.42); }
     .hero { min-height: auto; padding: 75px 0 88px; }.hero-inner { grid-template-columns: 1fr; gap: 55px; }.hero-copy { max-width: 690px; }.hero-visual { width: min(680px, 100%); margin: 0 auto; }.dashboard-card { transform: none; }.dashboard-card:hover { transform: none; }
     .about-grid { grid-template-columns: 1fr; gap: 45px; }.about-copy { max-width: 720px; }.insight-panel { min-height: auto; }
     .section { padding: 82px 0; }.section-heading-row { align-items: flex-start; flex-direction: column; gap: 17px; }.section-side-copy { max-width: 620px; }

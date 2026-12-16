@@ -460,8 +460,8 @@ const css = `
   * { box-sizing: border-box; }
   .fn-wrapper { display: flex; min-height: 100vh; background: var(--fn-bg); color: var(--fn-text); font-family: 'Inter', system-ui, sans-serif; transition: background 0.3s, color 0.3s; }
   
-  .fn-sidebar { width: 260px; background: var(--fn-surface); border-right: 1px solid var(--fn-border); display: flex; flex-direction: column; position: fixed; inset-y: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
-  @media (min-width: 1024px) { .fn-sidebar { position: static; transform: translateX(0); } }
+  .fn-sidebar { width: 260px; background: var(--fn-surface); border-right: 1px solid var(--fn-border); display: flex; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; height: 100vh; height: 100dvh; z-index: 50; transform: translateX(-100%); transition: transform 0.3s ease; }
+  @media (min-width: 1024px) { .fn-sidebar { position: static; height: auto; transform: translateX(0); } }
   .fn-sidebar.open { transform: translateX(0); }
   .fn-brand { display: flex; align-items: center; gap: 12px; padding: 24px; border-bottom: 1px solid var(--fn-border); }
   .fn-logo { width: 40px; height: 40px; background: var(--fn-primary); color: #fff; display: grid; place-items: center; border-radius: 12px; font-weight: 800; font-size: 20px; }

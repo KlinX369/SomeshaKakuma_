@@ -55,11 +55,31 @@ function getChatConfig() {
 
 function providerFailure(error) {
   const status = Number(error?.status || error?.response?.status);
+  const providerCode = String(
+    error?.code
+      || error?.error?.code
+      || error?.response?.data?.error?.code
+      || error?.response?.data?.code
+      || ''
+  ).toLowerCase();
+  const providerMessage = [
+    error?.message,
+    error?.error?.message,
+    error?.response?.data?.error?.message,
+  ].filter(Boolean).join(' ').toLowerCase();
+  if (
+    status === 402
+    || ['credit_balance_exhausted', 'insufficient_quota'].includes(providerCode)
+    || /no credits remaining|credit balance exhausted|insufficient quota|billing hard limit/.test(providerMessage)
+  ) {
+    return {
+      status: 503,
+      code: 'AI_CREDITS_EXHAUSTED',
+      message: 'AI provider credits are depleted. Restore billing or configure a provider account with available credits.',
+    };
+  }
   if (status === 401 || status === 403) {
     return { status: 502, code: 'AI_AUTH_ERROR', message: 'The AI provider rejected the configured credentials. Check the backend API key and provider URL.' };
-  }
-  if (status === 402) {
-    return { status: 502, code: 'AI_CREDITS_ERROR', message: 'The AI provider account needs billing or available credits.' };
   }
   if (status === 404) {
     return { status: 503, code: 'AI_MODEL_UNAVAILABLE', message: 'The configured AI model or API endpoint was not found. Check AI_BASE_URL and AI_CHAT_MODEL.' };

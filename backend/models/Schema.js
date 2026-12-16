@@ -73,6 +73,7 @@ const staffSchema = new mongoose.Schema(
       index: true,
     },
     dashboardTourCompletedAt: { type: Date, default: null },
+    dashboardTourSeenAt: { type: Date, default: null },
 
     // =========================================================
     // NEW: INSTRUCTOR — CLASS TEACHER
