@@ -41,6 +41,7 @@ async function sendCourseFile(req, res, filePath, mimeType, fileName) {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Content-Type', mimeType || 'application/octet-stream');
   res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${safeInlineFileName(fileName)}`);

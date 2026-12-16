@@ -63,6 +63,7 @@ const learningAssistantLimiter = rateLimit({
 });
 
 router.get('/certificates/verify/:code', verificationLimiter, controller.verifyCertificate);
+router.get('/courses/:courseId/lessons/:lessonId/file/stream', controller.streamLessonMedia);
 router.use(protect, authorize('individual'));
 router.get('/courses', controller.listCourses);
 router.get('/grades', controller.listLearnerGrades);
@@ -76,6 +77,7 @@ router.get('/courses/:courseId', controller.getCourse);
 router.post('/courses/:courseId/lessons/:lessonId/complete', lessonCompletionLimiter, controller.completeLesson);
 router.get('/courses/:courseId/lessons/:lessonId/file', controller.downloadLesson);
 router.head('/courses/:courseId/lessons/:lessonId/file', controller.downloadLesson);
+router.post('/courses/:courseId/lessons/:lessonId/file-access', controller.createLessonFileAccess);
 router.post('/courses/:courseId/assignments/:assignmentId/submit', assignmentSubmissionLimiter, controller.submitAssignment);
 router.post('/courses/:courseId/certificate-payment', paymentLimiter, controller.startCertificatePayment);
 router.get('/certificate-payments/:paymentId/status', controller.getCertificatePaymentStatus);

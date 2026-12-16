@@ -25,9 +25,20 @@
 }
 
 .pdf-course-viewer-error {
+  flex-direction: column;
   border-color: #fecaca;
   background: #fef2f2;
   color: #991b1b;
+}
+
+.pdf-course-viewer-error button {
+  padding: 8px 12px;
+  border: 1px solid #991b1b;
+  border-radius: 6px;
+  background: #fff;
+  color: #991b1b;
+  cursor: pointer;
+  font: inherit;
 }
 
 .pdf-course-viewer-toolbar {
@@ -75,6 +86,7 @@
 
 .pdf-course-viewer-page {
   display: flex;
+  align-items: flex-start;
   justify-content: center;
   overflow: auto;
   max-height: 72vh;

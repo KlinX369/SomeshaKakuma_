@@ -19,6 +19,10 @@ const {
 } = require('../services/platformCourseFiles');
 const { sendCourseFile } = require('../services/courseFileResponse');
 const {
+  createCourseLessonMediaToken,
+  verifyCourseLessonMediaToken,
+} = require('../services/courseLessonMediaAccess');
+const {
   decryptCode,
   getCourseProgress,
   getCourseProgressMany,
@@ -169,6 +173,26 @@ function courseView(course, enrollment = null, progress = null) {
 async function findPublishedCourse(courseId) {
   if (!validId(courseId)) return null;
   return PlatformCourse.findOne({ _id: courseId, status: 'published' });
+}
+
+async function findAccessibleLessonFile(courseId, lessonId, user) {
+  const course = await findPublishedCourse(courseId);
+  if (!course || !validId(lessonId)) return null;
+
+  if (user.role !== 'system-admin') {
+    const progress = await getCourseProgress(course._id, user._id);
+    if (!progress) return null;
+    const requestedLesson = progress.lessons.find((item) => String(item._id) === String(lessonId));
+    const unit = requestedLesson && getCourseUnits(progress).find((item) => item.id === getChapter(requestedLesson).key);
+    if (!requestedLesson || unit?.locked) return null;
+  }
+
+  const lesson = await PlatformCourseLesson.findOne({
+    _id: lessonId,
+    courseId: course._id,
+    isPublished: true,
+  }).select('+filePath +storageProvider +storageKey');
+  return lesson ? { course, lesson } : null;
 }
 
 async function findEnrolledProgress(courseId, learnerId) {
@@ -1124,30 +1148,67 @@ exports.submitAssignment = async (req, res) => {
 
 exports.downloadLesson = async (req, res) => {
   try {
-    const course = await findPublishedCourse(req.params.courseId);
-    if (!course) return res.status(404).json({ message: 'Course lesson not found.' });
-    if (req.user.role !== 'system-admin') {
-      const progress = await getCourseProgress(course._id, req.user._id);
-      if (!progress) return res.status(404).json({ message: 'Course lesson not found.' });
-      const requestedLesson = progress.lessons.find((item) => String(item._id) === String(req.params.lessonId));
-      const unit = requestedLesson && getCourseUnits(progress).find((item) => item.id === getChapter(requestedLesson).key);
-      if (!requestedLesson || unit?.locked) {
-        return res.status(404).json({ message: 'Course lesson not found.' });
-      }
+    const accessibleFile = await findAccessibleLessonFile(
+      req.params.courseId,
+      req.params.lessonId,
+      req.user
+    );
+    if (!accessibleFile) return res.status(404).json({ message: 'Course lesson or file not found.' });
+    const { course, lesson } = accessibleFile;
+    const filePath = resolveCourseFilePath(lesson, course._id);
+    return await sendCourseFile(req, res, filePath, lesson.mimeType, lesson.fileName);
+  } catch (error) {
+    if (error.code === 'ENOENT') return res.status(404).json({ message: 'Course file not found.' });
+    return respondError(res, error, 'Unable to load course file.', '[INDIVIDUAL COURSE FILE ERROR]');
+  }
+};
+
+exports.createLessonFileAccess = async (req, res) => {
+  try {
+    const accessibleFile = await findAccessibleLessonFile(
+      req.params.courseId,
+      req.params.lessonId,
+      req.user
+    );
+    if (!accessibleFile || !['image', 'video'].includes(accessibleFile.lesson.kind)) {
+      return res.status(404).json({ message: 'Course lesson or file not found.' });
     }
+
+    const { course, lesson } = accessibleFile;
+    const accessToken = createCourseLessonMediaToken({
+      userId: req.user._id,
+      courseId: course._id,
+      lessonId: lesson._id,
+    });
+    const fileUrl = `/api/individual-learning/courses/${encodeURIComponent(course._id)}/lessons/${encodeURIComponent(lesson._id)}/file/stream?accessToken=${encodeURIComponent(accessToken)}`;
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ fileUrl });
+  } catch (error) {
+    return respondError(res, error, 'Unable to prepare course media.', '[INDIVIDUAL COURSE MEDIA ACCESS ERROR]');
+  }
+};
+
+exports.streamLessonMedia = async (req, res) => {
+  const ticket = verifyCourseLessonMediaToken(req.query.accessToken, req.params);
+  if (!ticket) return res.status(401).json({ message: 'This media link is invalid or has expired. Retry loading the resource.' });
+
+  try {
+    const course = await findPublishedCourse(req.params.courseId);
+    if (!course) return res.status(404).json({ message: 'Course file not found.' });
     const lesson = await PlatformCourseLesson.findOne({
       _id: req.params.lessonId,
       courseId: course._id,
       isPublished: true,
+      kind: { $in: ['image', 'video'] },
     }).select('+filePath +storageProvider +storageKey');
-    if (!lesson) {
-      return res.status(404).json({ message: 'Course file not found.' });
-    }
+    if (!lesson) return res.status(404).json({ message: 'Course file not found.' });
+
+    res.setHeader('Referrer-Policy', 'no-referrer');
     const filePath = resolveCourseFilePath(lesson, course._id);
-    return sendCourseFile(req, res, filePath, lesson.mimeType, lesson.fileName);
+    return await sendCourseFile(req, res, filePath, lesson.mimeType, lesson.fileName);
   } catch (error) {
     if (error.code === 'ENOENT') return res.status(404).json({ message: 'Course file not found.' });
-    return respondError(res, error, 'Unable to load course file.', '[INDIVIDUAL COURSE FILE ERROR]');
+    return respondError(res, error, 'Unable to load course media.', '[INDIVIDUAL COURSE MEDIA STREAM ERROR]');
   }
 };
 

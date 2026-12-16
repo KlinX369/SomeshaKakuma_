@@ -15,6 +15,13 @@ async function requestJson(path, options) {
   return data;
 }
 
+function courseMediaErrorMessage(status) {
+  if (status === 404) return 'This resource is missing or is no longer published. Ask the course administrator to check the uploaded file.';
+  if (status === 401 || status === 403) return 'Your access to this resource has expired. Sign in again, then retry.';
+  if (status >= 500) return 'The server could not read this resource. Please retry; if the problem continues, contact support.';
+  return 'This resource could not be loaded. Check your connection and retry.';
+}
+
 function createActivityId() {
   if (window.crypto?.randomUUID) return window.crypto.randomUUID();
   const bytes = new Uint8Array(16);
@@ -196,7 +203,8 @@ export default function IndividualDashboard() {
   const [selectedAssignmentId, setSelectedAssignmentId] = useState('');
   const [activeLessonId, setActiveLessonId] = useState('');
   const [lessonAnswer, setLessonAnswer] = useState('');
-  const [fileAsset, setFileAsset] = useState({ lessonId: '', url: '' });
+  const [fileLoad, setFileLoad] = useState({ lessonId: '', attempt: -1, url: '', status: 'idle', message: '' });
+  const [fileLoadAttempt, setFileLoadAttempt] = useState(0);
   const [payment, setPayment] = useState(null);
   const [phone, setPhone] = useState('');
   const [notice, setNotice] = useState('');
@@ -466,32 +474,72 @@ export default function IndividualDashboard() {
   );
   const enrolledCourses = courses.filter((item) => item.enrollmentId);
   const completedCourses = enrolledCourses.filter((item) => item.progressPercent === 100).length;
-  const fileUrl = fileAsset.lessonId === selectedLesson?.id ? fileAsset.url : '';
+  const fileLoadIsCurrent = fileLoad.lessonId === selectedLesson?.id && fileLoad.attempt === fileLoadAttempt;
+  const fileUrl = fileLoadIsCurrent ? fileLoad.url : '';
+  const fileLoadStatus = fileLoadIsCurrent ? fileLoad.status : 'loading';
   const pdfUrl = selectedLesson?.fileUrl
     ? new URL(selectedLesson.fileUrl, BACKEND_URL).toString()
     : '';
 
   useEffect(() => {
     let active = true;
-    let objectUrl = '';
-    if (!selectedLesson?.fileUrl || selectedLesson.kind === 'pdf') return () => { active = false; };
-    secureFetch(selectedLesson.fileUrl)
+    const controller = new AbortController();
+    if (!selectedLesson?.fileUrl || !['image', 'video'].includes(selectedLesson.kind)) {
+      return () => { active = false; };
+    }
+
+    const accessPath = `/api/individual-learning/courses/${encodeURIComponent(course.course.id)}/lessons/${encodeURIComponent(selectedLesson.id)}/file-access`;
+    secureFetch(accessPath, { method: 'POST', signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error('Course file could not be loaded.');
-        return response.blob();
+        const data = await response.json();
+        if (!response.ok) {
+          const error = new Error(data.message || 'Course media could not be prepared.');
+          error.status = response.status;
+          throw error;
+        }
+        if (typeof data.fileUrl !== 'string' || !data.fileUrl) {
+          throw new Error('The server did not provide a media URL.');
+        }
+        return new URL(data.fileUrl, BACKEND_URL).toString();
       })
-      .then((blob) => {
-        objectUrl = URL.createObjectURL(blob);
-        if (active) setFileAsset({ lessonId: selectedLesson.id, url: objectUrl });
+      .then((url) => {
+        if (active) {
+          setFileLoad({
+            lessonId: selectedLesson.id,
+            attempt: fileLoadAttempt,
+            url,
+            status: 'loading',
+            message: '',
+          });
+        }
       })
       .catch((fileError) => {
-        if (active) setError(fileError.message);
+        if (active && fileError.name !== 'AbortError') {
+          setFileLoad({
+            lessonId: selectedLesson.id,
+            attempt: fileLoadAttempt,
+            status: 'error',
+            message: courseMediaErrorMessage(fileError.status),
+          });
+        }
       });
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      controller.abort();
     };
-  }, [selectedLesson?.fileUrl, selectedLesson?.id, selectedLesson?.kind]);
+  }, [course?.course?.id, selectedLesson?.fileUrl, selectedLesson?.id, selectedLesson?.kind, fileLoadAttempt]);
+
+  const retryCourseMedia = () => setFileLoadAttempt((attempt) => attempt + 1);
+  const markCourseMediaLoaded = () => setFileLoad((current) => (
+    current.lessonId === selectedLesson?.id && current.attempt === fileLoadAttempt
+      ? { ...current, status: 'ready', message: '' }
+      : current
+  ));
+  const markCourseMediaFailed = () => setFileLoad((current) => (
+    current.lessonId === selectedLesson?.id && current.attempt === fileLoadAttempt
+      ? { ...current, status: 'error', message: courseMediaErrorMessage(0) }
+      : current
+  ));
 
   const paymentId = payment?.paymentId;
   useEffect(() => {
@@ -954,8 +1002,20 @@ export default function IndividualDashboard() {
                         {selectedLesson.kind === 'pdf' && (pdfUrl
                           ? <PdfCourseViewer url={pdfUrl} title={selectedLesson.title} />
                           : <p>PDF is unavailable.</p>)}
-                        {selectedLesson.kind === 'image' && (fileUrl ? <img className="individual-image" src={fileUrl} alt={selectedLesson.description || selectedLesson.title} /> : <p>Loading image…</p>)}
-                        {selectedLesson.kind === 'video' && (fileUrl ? <video className="individual-video" controls src={fileUrl} /> : <p>Loading video…</p>)}
+                        {selectedLesson.kind === 'image' && (
+                          <>
+                            {fileUrl && fileLoadStatus !== 'error' && <img className="individual-image" src={fileUrl} alt={selectedLesson.description || selectedLesson.title} referrerPolicy="no-referrer" onLoad={markCourseMediaLoaded} onError={markCourseMediaFailed} />}
+                            {fileLoadStatus === 'loading' && <p role="status">Loading image…</p>}
+                            {fileLoadStatus === 'error' && <div role="alert"><p>{fileLoad.message}</p><button className="individual-button secondary" type="button" onClick={retryCourseMedia}>Retry loading image</button></div>}
+                          </>
+                        )}
+                        {selectedLesson.kind === 'video' && (
+                          <>
+                            {fileUrl && fileLoadStatus !== 'error' && <video className="individual-video" controls preload="metadata" src={fileUrl} referrerPolicy="no-referrer" onLoadedMetadata={markCourseMediaLoaded} onError={markCourseMediaFailed} />}
+                            {fileLoadStatus === 'loading' && <p role="status">Preparing video…</p>}
+                            {fileLoadStatus === 'error' && <div role="alert"><p>{fileLoad.message}</p><button className="individual-button secondary" type="button" onClick={retryCourseMedia}>Retry loading video</button></div>}
+                          </>
+                        )}
                         {selectedLesson.completionQuestion ? (
                           <div className="individual-completion-check">
                             <label>{selectedLesson.completionQuestion}

@@ -8,10 +8,20 @@ export default function PdfCourseViewer({ url, title }) {
   const documentRef = useRef(null);
   const renderTaskRef = useRef(null);
   const [pageNumber, setPageNumber] = useState(1);
-  const [pageCount, setPageCount] = useState(0);
-  const [progress, setProgress] = useState(0);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [documentState, setDocumentState] = useState({
+    key: '',
+    loading: true,
+    pageCount: 0,
+    progress: 0,
+    error: '',
+  });
+  const loadKey = `${url}:${loadAttempt}`;
+  const stateIsCurrent = documentState.key === loadKey;
+  const pageCount = stateIsCurrent ? documentState.pageCount : 0;
+  const progress = stateIsCurrent ? documentState.progress : 0;
+  const error = stateIsCurrent ? documentState.error : '';
+  const loading = !stateIsCurrent || documentState.loading;
 
   useEffect(() => {
     let active = true;
@@ -30,7 +40,11 @@ export default function PdfCourseViewer({ url, title }) {
           disableStream: false,
         });
         loadingTask.onProgress = ({ loaded, total }) => {
-          if (active && total) setProgress(Math.min(100, Math.round((loaded / total) * 100)));
+          if (active && total) {
+            setDocumentState((current) => current.key === loadKey
+              ? { ...current, progress: Math.min(100, Math.round((loaded / total) * 100)) }
+              : current);
+          }
         };
         return loadingTask.promise;
       })
@@ -41,14 +55,35 @@ export default function PdfCourseViewer({ url, title }) {
           return;
         }
         documentRef.current = pdfDocument;
-        setPageCount(pdfDocument.numPages);
+        setDocumentState({
+          key: loadKey,
+          loading: false,
+          pageCount: pdfDocument.numPages,
+          progress: 100,
+          error: '',
+        });
         setPageNumber(1);
-        setLoading(false);
       })
       .catch((loadError) => {
         if (active && loadError?.name !== 'AbortException') {
-          setError(loadError?.message || 'The PDF could not be loaded.');
-          setLoading(false);
+          const status = Number(loadError?.status);
+          let message;
+          if (status === 404) {
+            message = 'This PDF is missing or is no longer published. Ask the course administrator to check the uploaded file.';
+          } else if (status === 401 || status === 403) {
+            message = 'Your access to this PDF has expired. Sign in again, then retry.';
+          } else if (status >= 500) {
+            message = 'The server could not read this PDF. Please retry; if the problem continues, contact support.';
+          } else {
+            message = 'The PDF could not be loaded or rendered. Check your connection and retry.';
+          }
+          setDocumentState({
+            key: loadKey,
+            loading: false,
+            pageCount: 0,
+            progress: 0,
+            error: message,
+          });
         }
       });
 
@@ -57,7 +92,7 @@ export default function PdfCourseViewer({ url, title }) {
       if (loadingTask) void loadingTask.destroy();
       documentRef.current = null;
     };
-  }, [url]);
+  }, [url, loadAttempt, loadKey]);
 
   useEffect(() => {
     const pdfDocument = documentRef.current;
@@ -93,7 +128,9 @@ export default function PdfCourseViewer({ url, title }) {
       })
       .catch((renderError) => {
         if (active && renderError?.name !== 'RenderingCancelledException') {
-          setError(renderError?.message || 'The PDF page could not be rendered.');
+          setDocumentState((current) => current.key === loadKey
+            ? { ...current, error: 'The PDF page could not be rendered. Retry loading the document.' }
+            : current);
         }
       });
 
@@ -102,7 +139,7 @@ export default function PdfCourseViewer({ url, title }) {
       if (renderTaskRef.current) renderTaskRef.current.cancel();
       renderTaskRef.current = null;
     };
-  }, [pageCount, pageNumber]);
+  }, [loadKey, pageCount, pageNumber]);
 
   if (loading) {
     return (
@@ -114,7 +151,12 @@ export default function PdfCourseViewer({ url, title }) {
   }
 
   if (error) {
-    return <div className="pdf-course-viewer pdf-course-viewer-error" role="alert">{error}</div>;
+    return (
+      <div className="pdf-course-viewer pdf-course-viewer-error" role="alert">
+        <span>{error}</span>
+        <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading PDF</button>
+      </div>
+    );
   }
 
   return (

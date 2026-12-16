@@ -11,6 +11,7 @@ services:
       - 8.8.8.8
       - 1.1.1.1
     volumes:
+      - ./backend/uploads:/app/uploads
       - huggingface_cache:/root/.cache/huggingface
       - ./backend/private-uploads:/app/private-uploads
     restart: unless-stopped
