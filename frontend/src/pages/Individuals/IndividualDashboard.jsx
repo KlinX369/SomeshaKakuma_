@@ -1085,7 +1085,7 @@ export default function IndividualDashboard() {
             )}
             {activeCourseTab === 'grades' && <CourseGradebook course={course} />}
             {activeCourseTab === 'leaderboard' && <IndividualCourseLeaderboard courseId={course.course.id} />}
-            {activeCourseTab === 'assistant' && <IndividualCourseAssistant courseId={course.course.id} />}
+            {activeCourseTab === 'assistant' && <IndividualCourseAssistant key={`course-${course.course.id}`} courseId={course.course.id} />}
           </section>
         )}
 
@@ -1170,7 +1170,7 @@ export default function IndividualDashboard() {
           </section>
         )}
 
-        {section === 'assistant' && <IndividualCourseAssistant />}
+        {section === 'assistant' && <IndividualCourseAssistant key="learning-assistant" />}
 
         {section === 'certificates' && (
           <section className="individual-course-catalog">

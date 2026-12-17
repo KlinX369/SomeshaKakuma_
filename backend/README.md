@@ -18,6 +18,25 @@ AI_TRANSCRIPTION_MODEL=whisper-1
 
 `AI_API_KEY` may instead be supplied as `OPENAI_API_KEY` or `OPENROUTER_API_KEY`. OpenAI is used at its standard API endpoint unless `AI_BASE_URL` is set; when only an OpenRouter key is configured, the service selects its OpenAI-compatible base URL. Set `AI_EMBEDDING_DIMENSIONS` to the exact output dimension of the selected embedding model. AutoLessons needs chat configuration only; material indexing and school-material vector Q&A also need embeddings.
 
+For OpenRouter with DeepSeek chat, obtain an OpenRouter API key and configure it only in the backend environment (never in frontend variables):
+
+```env
+AI_API_KEY=<OpenRouter API key>
+AI_BASE_URL=https://openrouter.ai/api/v1
+AI_CHAT_MODEL=deepseek/deepseek-v3.2
+AI_CHAT_FALLBACK_MODELS=openrouter/free
+AI_EMBEDDING_MODEL=openai/text-embedding-3-small
+AI_EMBEDDING_DIMENSIONS=1536
+```
+
+For local Docker Compose, these values belong in `backend/.env`, which Compose loads for the backend container. For a hosted deployment, add them to the backend service's secret/environment settings.
+
+When `AI_BASE_URL` points to OpenRouter, `OPENROUTER_API_KEY` takes precedence over the generic and OpenAI key variables. `AI_CHAT_FALLBACK_MODELS` is optional and defaults to `openrouter/free`; configured fallbacks must be OpenRouter's `openrouter/free` router or model IDs ending in `:free`. If you want all chat calls to stay free rather than only failing over to a free model, set `AI_CHAT_MODEL=openrouter/free` as well. If DeepSeek remains the primary model, successful primary calls may still be billed.
+
+OpenRouter's embedding model ID is `openai/text-embedding-3-small` (1536 dimensions); the service also recognizes the unprefixed legacy alias for this model. If embeddings fail, learner/course RAG logs the failure and continues with lexical lesson retrieval so chat generation can still run, with lower retrieval quality. Free model availability, rate limits, context limits, and answer quality can vary, so this is best-effort failover rather than a production uptime guarantee. The Atlas vector index must still match the dimensions used by any vector embeddings. Never paste API keys into source control, frontend configuration, or chat.
+
+Individual learner Ask AI conversations are stored in MongoDB under the authenticated learner account. Conversation history is scoped to the learner and, for course assistants, to the enrolled course; deleting a chat removes its stored messages.
+
 ### Setup and credential locations
 
 1. Create an API project at [OpenAI Platform](https://platform.openai.com/) or an OpenAI-compatible provider. Create a server-side API key in that provider's API-key settings, enable billing/usage limits, then set it as `AI_API_KEY` in the backend deployment environment. Choose an embedding model and chat model that your key can access; AutoLessons, summaries, flashcards, and image extraction use the chat model. Keep keys out of frontend variables, source files, browser storage, and logs.

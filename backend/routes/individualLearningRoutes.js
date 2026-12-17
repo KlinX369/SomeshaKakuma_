@@ -1,6 +1,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const controller = require('../controllers/individualLearningController');
+const assistantConversations = require('../controllers/individualAIConversationController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 const router = express.Router();
@@ -67,6 +68,11 @@ router.get('/courses/:courseId/lessons/:lessonId/file/stream', controller.stream
 router.use(protect, authorize('individual'));
 router.get('/courses', controller.listCourses);
 router.get('/grades', controller.listLearnerGrades);
+router.get('/assistant/conversations', assistantConversations.list);
+router.post('/assistant/conversations', assistantConversations.create);
+router.get('/assistant/conversations/:conversationId', assistantConversations.get);
+router.delete('/assistant/conversations/:conversationId', assistantConversations.remove);
+router.post('/assistant/conversations/:conversationId/messages', learningAssistantLimiter, assistantConversations.send);
 router.post('/assistant', learningAssistantLimiter, controller.askLearningAssistant);
 router.post('/courses/:courseId/enroll', controller.enroll);
 router.post('/courses/:courseId/activity/visit', controller.recordCourseVisit);

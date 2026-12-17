@@ -19,18 +19,54 @@ const PDF_TEXT_CACHE_LIMIT = 100;
 const embeddingCache = new Map();
 const pdfTextCache = new Map();
 
+function isOpenRouterBaseURL(baseURL) {
+  try {
+    return new URL(String(baseURL || '')).hostname.toLowerCase() === 'openrouter.ai';
+  } catch (_error) {
+    return false;
+  }
+}
+
+function selectApiKey(isOpenRouter) {
+  const candidates = isOpenRouter
+    ? [process.env.OPENROUTER_API_KEY, process.env.AI_API_KEY, process.env.OPENAI_API_KEY]
+    : [process.env.AI_API_KEY, process.env.OPENAI_API_KEY, process.env.OPENROUTER_API_KEY];
+  return candidates.map((value) => String(value || '').trim()).find(Boolean) || '';
+}
+
+function normalizeEmbeddingModel(model, isOpenRouter) {
+  const normalized = String(model || '').trim();
+  return isOpenRouter && normalized === 'text-embedding-3-small'
+    ? 'openai/text-embedding-3-small'
+    : normalized;
+}
+
+function getFreeFallbackModels(value, primaryModel) {
+  const configured = String(value || '').trim();
+  const models = configured
+    ? [...new Set(configured.split(',').map((model) => model.trim()).filter(Boolean))]
+    : ['openrouter/free'];
+  const invalidModel = models.find((model) => model !== 'openrouter/free' && !model.endsWith(':free'));
+  if (invalidModel) {
+    const error = new Error('AI_CHAT_FALLBACK_MODELS must contain only OpenRouter free models.');
+    error.statusCode = 503;
+    error.code = 'AI_FALLBACK_MODEL_NOT_FREE';
+    throw error;
+  }
+  return models.filter((model) => model !== primaryModel);
+}
+
 function getClientConfig() {
-  const apiKey = [process.env.AI_API_KEY, process.env.OPENAI_API_KEY, process.env.OPENROUTER_API_KEY]
-    .map((value) => String(value || '').trim())
-    .find(Boolean) || '';
-  const model = [process.env.AI_CHAT_MODEL, process.env.AI_MODEL]
-    .map((value) => String(value || '').trim())
-    .find(Boolean) || '';
   const configuredBaseURL = String(process.env.AI_BASE_URL || '').trim();
   const baseURL = configuredBaseURL
     || (process.env.OPENROUTER_API_KEY?.trim() && !process.env.OPENAI_API_KEY?.trim() && !process.env.AI_API_KEY?.trim()
       ? 'https://openrouter.ai/api/v1'
       : undefined);
+  const isOpenRouter = isOpenRouterBaseURL(baseURL);
+  const apiKey = selectApiKey(isOpenRouter);
+  const model = [process.env.AI_CHAT_MODEL, process.env.AI_MODEL]
+    .map((value) => String(value || '').trim())
+    .find(Boolean) || '';
   if (!apiKey || !model) {
     const error = new Error('The individual course assistant is not configured. Ask the platform administrator to configure the course AI service.');
     error.statusCode = 503;
@@ -40,17 +76,36 @@ function getClientConfig() {
   return {
     client: new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}), timeout: 45000 }),
     model,
-    embeddingModel: String(process.env.AI_EMBEDDING_MODEL || '').trim(),
+    embeddingModel: normalizeEmbeddingModel(process.env.AI_EMBEDDING_MODEL, isOpenRouter),
     dimensions: Number(process.env.AI_EMBEDDING_DIMENSIONS || 1536),
+    fallbackModels: isOpenRouter
+      ? getFreeFallbackModels(process.env.AI_CHAT_FALLBACK_MODELS, model)
+      : [],
   };
+}
+
+async function createChatCompletion(config, request) {
+  const response = await config.client.chat.completions.create({
+    ...request,
+    ...(config.fallbackModels?.length ? { models: config.fallbackModels } : {}),
+  });
+  if (response.model && response.model !== request.model) {
+    console.info('[AI MODEL FALLBACK USED]', {
+      requestedModel: request.model,
+      modelUsed: response.model,
+    });
+  }
+  return response;
 }
 
 function providerError(error) {
   const status = Number(error?.status || error?.response?.status);
   const providerCode = error?.code || error?.error?.code;
   const providerMessage = `${error?.message || ''} ${error?.error?.message || ''}`.toLowerCase();
-  const creditsExhausted = ['credit_balance_exhausted', 'insufficient_quota'].includes(providerCode)
-    || /no credits remaining|credit balance exhausted/.test(providerMessage);
+  const creditsExhausted = status === 402
+    || (status === 403 && /spend limit|spending limit|billing limit/.test(providerMessage))
+    || ['credit_balance_exhausted', 'insufficient_quota'].includes(providerCode)
+    || /no credits remaining|credit balance exhausted|insufficient credits|billing hard limit/.test(providerMessage);
   const failure = creditsExhausted
     ? { statusCode: 503, code: 'AI_CREDITS_EXHAUSTED', message: 'The AI provider account has no remaining credits. Ask the platform administrator to add credits or configure another provider.' }
     : status === 401 || status === 403
@@ -163,56 +218,75 @@ async function retrieveRelevantSources(sources, question, config) {
   const chunks = splitRagChunks(sources);
   if (!chunks.length) return [];
   if (!config.embeddingModel) return rankLessonSources(chunks, question);
-  if (!Number.isInteger(config.dimensions) || config.dimensions < 1) {
-    const error = new Error('AI_EMBEDDING_DIMENSIONS must be a positive integer.');
-    error.statusCode = 503;
-    error.code = 'COURSE_EMBEDDING_CONFIG';
-    throw error;
-  }
-  const keys = chunks.map((chunk) => `${config.embeddingModel}:${config.dimensions}:${crypto.createHash('sha1').update(chunk.text).digest('hex')}`);
-  const vectors = Array(chunks.length);
-  const missing = [];
-  keys.forEach((key, index) => {
-    const cached = getCachedEmbedding(key);
-    if (cached) vectors[index] = cached;
-    else missing.push({ key, index });
-  });
-  for (let offset = 0; offset < missing.length; offset += 64) {
-    const batch = missing.slice(offset, offset + 64);
-    const response = await config.client.embeddings.create({
-      model: config.embeddingModel,
-      input: batch.map(({ index }) => chunks[index].text),
-      dimensions: config.dimensions,
+  try {
+    if (!Number.isInteger(config.dimensions) || config.dimensions < 1) {
+      const error = new Error('AI_EMBEDDING_DIMENSIONS must be a positive integer.');
+      error.statusCode = 503;
+      error.code = 'COURSE_EMBEDDING_CONFIG';
+      throw error;
+    }
+    const keys = chunks.map((chunk) => `${config.embeddingModel}:${config.dimensions}:${crypto.createHash('sha1').update(chunk.text).digest('hex')}`);
+    const vectors = Array(chunks.length);
+    const missing = [];
+    keys.forEach((key, index) => {
+      const cached = getCachedEmbedding(key);
+      if (cached) vectors[index] = cached;
+      else missing.push({ key, index });
     });
-    const ordered = (response.data || []).slice().sort((left, right) => left.index - right.index);
-    if (ordered.length !== batch.length) throw new Error('The embedding service returned an incomplete course response.');
-    ordered.forEach((item, index) => {
-      if (!Array.isArray(item.embedding) || item.embedding.length !== config.dimensions) {
-        const error = new Error('AI_EMBEDDING_DIMENSIONS does not match the embedding provider response.');
-        error.statusCode = 503;
-        error.code = 'COURSE_EMBEDDING_CONFIG';
+    for (let offset = 0; offset < missing.length; offset += 64) {
+      const batch = missing.slice(offset, offset + 64);
+      const response = await config.client.embeddings.create({
+        model: config.embeddingModel,
+        input: batch.map(({ index }) => chunks[index].text),
+        dimensions: config.dimensions,
+      });
+      const ordered = (response.data || []).slice().sort((left, right) => left.index - right.index);
+      if (ordered.length !== batch.length) {
+        const error = new Error('The embedding service returned an incomplete course response.');
+        error.code = 'COURSE_EMBEDDING_RESPONSE';
         throw error;
       }
-      vectors[batch[index].index] = item.embedding;
-      cacheEmbedding(batch[index].key, item.embedding);
+      ordered.forEach((item, index) => {
+        if (!Array.isArray(item.embedding) || item.embedding.length !== config.dimensions) {
+          const error = new Error('AI_EMBEDDING_DIMENSIONS does not match the embedding provider response.');
+          error.statusCode = 503;
+          error.code = 'COURSE_EMBEDDING_CONFIG';
+          throw error;
+        }
+        vectors[batch[index].index] = item.embedding;
+        cacheEmbedding(batch[index].key, item.embedding);
+      });
+    }
+    const queryResponse = await config.client.embeddings.create({
+      model: config.embeddingModel,
+      input: question,
+      dimensions: config.dimensions,
     });
+    const queryVector = queryResponse.data?.[0]?.embedding;
+    if (!Array.isArray(queryVector) || queryVector.length !== config.dimensions) {
+      const error = new Error('The embedding service returned an invalid course question vector.');
+      error.statusCode = 503;
+      error.code = 'COURSE_EMBEDDING_CONFIG';
+      throw error;
+    }
+    return chunks
+      .map((chunk, index) => ({ ...chunk, score: cosineSimilarity(queryVector, vectors[index]) }))
+      .sort((left, right) => right.score - left.score)
+      .slice(0, 8);
+  } catch (error) {
+    const status = Number(error?.status || error?.response?.status || error.statusCode);
+    const code = String(error?.code || '');
+    const expectedEmbeddingFailure = status > 0
+      || code.startsWith('COURSE_EMBEDDING_')
+      || ['APIConnectionError', 'APIConnectionTimeoutError'].includes(error?.name);
+    if (!expectedEmbeddingFailure) throw error;
+    console.warn('[AI RAG EMBEDDINGS UNAVAILABLE; USING LEXICAL RETRIEVAL]', {
+      status: status || undefined,
+      code: code || undefined,
+      model: config.embeddingModel,
+    });
+    return rankLessonSources(chunks, question);
   }
-  const queryResponse = await config.client.embeddings.create({
-    model: config.embeddingModel,
-    input: question,
-    dimensions: config.dimensions,
-  });
-  const queryVector = queryResponse.data?.[0]?.embedding;
-  if (!Array.isArray(queryVector) || queryVector.length !== config.dimensions) {
-    const error = new Error('The embedding service returned an invalid course question vector.');
-    error.statusCode = 503;
-    error.code = 'COURSE_EMBEDDING_CONFIG';
-    throw error;
-  }
-  return chunks
-    .map((chunk, index) => ({ ...chunk, score: cosineSimilarity(queryVector, vectors[index]) }))
-    .sort((left, right) => right.score - left.score)
-    .slice(0, 8);
 }
 
 function rankLessonSources(sources, question) {
@@ -374,7 +448,7 @@ async function askIndividualLearnerQuestion(learnerId, message, history = []) {
   })) : [];
   let completion;
   try {
-    completion = await config.client.chat.completions.create({
+    completion = await createChatCompletion(config, {
       model: config.model,
       temperature: 0.2,
       messages: [
@@ -457,15 +531,14 @@ async function askPlatformCourseQuestion(courseId, message, history = [], availa
     if (!lessonReferences.has(id)) lessonReferences.set(id, lessonReferences.size + 1);
     return { id, title: source.title, text, reference: `[Lesson ${lessonReferences.get(id)}]` };
   }).filter((source) => source.text);
-  const { client, model } = config;
   const recentHistory = Array.isArray(history) ? history.slice(-6).map((item) => ({
     role: item?.role === 'assistant' ? 'assistant' : 'user',
     content: String(item?.content || '').slice(0, 1500),
   })) : [];
   let completion;
   try {
-    completion = await client.chat.completions.create({
-      model,
+    completion = await createChatCompletion(config, {
+      model: config.model,
       temperature: 0.2,
       messages: [
         {
@@ -494,9 +567,15 @@ module.exports = {
   askPlatformCourseQuestion,
   askIndividualLearnerQuestion,
   rankLessonSources,
+  retrieveRelevantSources,
   extractPdfText,
   splitRagChunks,
   cosineSimilarity,
+  isOpenRouterBaseURL,
+  selectApiKey,
+  normalizeEmbeddingModel,
+  getFreeFallbackModels,
+  createChatCompletion,
   providerError,
   loadPublishedPdfLessons,
   formatLearnerData,

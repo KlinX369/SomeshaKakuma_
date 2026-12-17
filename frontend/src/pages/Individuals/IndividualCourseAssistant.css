@@ -1,0 +1,251 @@
+.individual-assistant-workspace {
+  display: grid;
+  grid-template-columns: minmax(190px, 230px) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 15px;
+}
+
+.individual-assistant-history {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: 520px;
+  padding: 12px;
+  border: 1px solid #e4ebe5;
+  border-radius: 12px;
+  background: #fbfdfb;
+}
+
+.individual-assistant-history-heading,
+.individual-assistant-chat-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.individual-assistant-history-heading {
+  justify-content: space-between;
+  margin-bottom: 10px;
+  color: #355340;
+  font-size: 12px;
+}
+
+.individual-assistant-history-heading button,
+.individual-assistant-history-toggle,
+.individual-assistant-toolbar-delete,
+.individual-assistant-delete {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #55705d;
+  cursor: pointer;
+}
+
+.individual-assistant-history-heading button,
+.individual-assistant-toolbar-delete,
+.individual-assistant-delete {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+.individual-assistant-history-heading button:hover,
+.individual-assistant-history-toggle:hover {
+  background: #edf5ef;
+}
+
+.individual-assistant-new-chat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid #d5e4d8;
+  border-radius: 9px;
+  background: #fff;
+  color: #21653a;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.individual-assistant-new-chat:hover {
+  border-color: #9fc6a8;
+  background: #f2f8f3;
+}
+
+.individual-assistant-history-list {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  overflow: auto;
+  margin-top: 10px;
+}
+
+.individual-assistant-history-empty {
+  padding: 12px 4px;
+  color: #718077;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.individual-assistant-history-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 8px;
+}
+
+.individual-assistant-history-item.active,
+.individual-assistant-history-item:hover {
+  background: #edf5ef;
+}
+
+.individual-assistant-history-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px 8px 7px;
+  border: 0;
+  background: transparent;
+  color: #4a5e50;
+  text-align: left;
+  cursor: pointer;
+}
+
+.individual-assistant-history-select > svg {
+  flex: none;
+}
+
+.individual-assistant-history-select span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.individual-assistant-history-select b,
+.individual-assistant-history-select small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.individual-assistant-history-select b {
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.individual-assistant-history-select small {
+  color: #819087;
+  font-size: 9px;
+}
+
+.individual-assistant-delete:hover,
+.individual-assistant-toolbar-delete:hover {
+  background: #fff0ed;
+  color: #a03923;
+}
+
+.individual-assistant-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.individual-assistant-chat-toolbar {
+  min-height: 34px;
+  margin-bottom: 3px;
+}
+
+.individual-assistant-chat-toolbar > b {
+  overflow: hidden;
+  flex: 1;
+  color: #496052;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.individual-assistant-history-toggle {
+  display: none;
+  grid-auto-flow: column;
+  gap: 5px;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.individual-assistant-workspace .individual-assistant-messages {
+  min-height: 220px;
+  max-height: 390px;
+  margin: 0 0 12px;
+  padding: 2px;
+}
+
+.individual-assistant-workspace .individual-assistant-form {
+  margin-top: 0;
+}
+
+.individual-assistant-workspace .individual-assistant-message {
+  overflow-wrap: anywhere;
+}
+
+html.dark-theme .individual-assistant-history {
+  border-color: #2b4033;
+  background: #17271d;
+}
+
+html.dark-theme .individual-assistant-history-heading,
+html.dark-theme .individual-assistant-history-select,
+html.dark-theme .individual-assistant-chat-toolbar > b {
+  color: #c4d2c7;
+}
+
+html.dark-theme .individual-assistant-new-chat {
+  border-color: #3a5742;
+  background: #1d3124;
+  color: #b8dfc0;
+}
+
+html.dark-theme .individual-assistant-history-item.active,
+html.dark-theme .individual-assistant-history-item:hover,
+html.dark-theme .individual-assistant-history-heading button:hover,
+html.dark-theme .individual-assistant-history-toggle:hover {
+  background: #21382a;
+}
+
+html.dark-theme .individual-assistant-history-empty,
+html.dark-theme .individual-assistant-history-select small {
+  color: #9bab9f;
+}
+
+@media (max-width: 700px) {
+  .individual-assistant-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .individual-assistant-history {
+    display: none;
+    max-height: 240px;
+  }
+
+  .individual-assistant-history.open {
+    display: flex;
+  }
+
+  .individual-assistant-history-toggle {
+    display: grid;
+  }
+
+  .individual-assistant-workspace .individual-assistant-messages {
+    min-height: 190px;
+    max-height: 55vh;
+  }
+}

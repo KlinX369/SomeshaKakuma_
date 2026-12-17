@@ -7,9 +7,15 @@ const {
   askIndividualLearnerQuestion,
   cosineSimilarity,
   formatLearnerData,
+  getFreeFallbackModels,
+  isOpenRouterBaseURL,
   loadPublishedPdfLessons,
+  normalizeEmbeddingModel,
   providerError,
   rankLessonSources,
+  retrieveRelevantSources,
+  selectApiKey,
+  createChatCompletion,
   splitRagChunks,
 } = require('../services/platformCourseAssistantService');
 
@@ -115,4 +121,124 @@ test('course assistant reports exhausted provider credits as a service configura
   assert.equal(error.statusCode, 503);
   assert.equal(error.code, 'AI_CREDITS_EXHAUSTED');
   assert.match(error.message, /add credits/i);
+});
+
+test('course assistant recognizes OpenRouter insufficient-credit responses', () => {
+  const error = providerError({
+    status: 402,
+    error: { code: 402, message: 'Insufficient credits' },
+  });
+
+  assert.equal(error.statusCode, 503);
+  assert.equal(error.code, 'AI_CREDITS_EXHAUSTED');
+});
+
+test('course assistant identifies OpenRouter spend-limit responses', () => {
+  const error = providerError({
+    status: 403,
+    error: { message: 'Spend limit reached' },
+  });
+
+  assert.equal(error.statusCode, 503);
+  assert.equal(error.code, 'AI_CREDITS_EXHAUSTED');
+});
+
+test('OpenRouter credentials take precedence when using its endpoint', (t) => {
+  const names = ['AI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY'];
+  const originalValues = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  t.after(() => {
+    names.forEach((name) => {
+      if (originalValues[name] === undefined) delete process.env[name];
+      else process.env[name] = originalValues[name];
+    });
+  });
+
+  process.env.AI_API_KEY = 'generic-test-key';
+  process.env.OPENAI_API_KEY = 'openai-test-key';
+  process.env.OPENROUTER_API_KEY = 'router-test-key';
+
+  assert.equal(selectApiKey(true), 'router-test-key');
+  assert.equal(selectApiKey(false), 'generic-test-key');
+});
+
+test('OpenRouter embedding aliases and free fallback models are normalized safely', () => {
+  assert.equal(isOpenRouterBaseURL('https://openrouter.ai/api/v1'), true);
+  assert.equal(isOpenRouterBaseURL('https://api.openai.com/v1'), false);
+  assert.equal(
+    normalizeEmbeddingModel('text-embedding-3-small', true),
+    'openai/text-embedding-3-small'
+  );
+  assert.equal(normalizeEmbeddingModel('text-embedding-3-small', false), 'text-embedding-3-small');
+  assert.deepEqual(getFreeFallbackModels('', 'deepseek/deepseek-v3.2'), ['openrouter/free']);
+  assert.deepEqual(
+    getFreeFallbackModels('qwen/model:free,openrouter/free', 'deepseek/deepseek-v3.2'),
+    ['qwen/model:free', 'openrouter/free']
+  );
+  assert.throws(
+    () => getFreeFallbackModels('anthropic/claude-sonnet', 'deepseek/deepseek-v3.2'),
+    (error) => error.code === 'AI_FALLBACK_MODEL_NOT_FREE'
+  );
+});
+
+test('OpenRouter chat calls carry free-only fallbacks and preserve the original prompt', async () => {
+  let request;
+  const config = {
+    client: {
+      chat: {
+        completions: {
+          create: async (body) => {
+            request = body;
+            return { model: 'qwen/model:free' };
+          },
+        },
+      },
+    },
+    fallbackModels: ['openrouter/free'],
+  };
+  const messages = [{ role: 'system', content: 'Keep the learning assistant role.' }];
+  const originalInfo = console.info;
+  console.info = () => {};
+  try {
+    await createChatCompletion(config, {
+      model: 'deepseek/deepseek-v3.2',
+      messages,
+    });
+  } finally {
+    console.info = originalInfo;
+  }
+
+  assert.equal(request.model, 'deepseek/deepseek-v3.2');
+  assert.deepEqual(request.models, ['openrouter/free']);
+  assert.equal(request.messages, messages);
+});
+
+test('RAG falls back to logged lexical retrieval when embeddings are unavailable', async (t) => {
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  t.after(() => {
+    console.warn = originalWarn;
+  });
+
+  const sources = [
+    { id: 'lesson-1', title: 'Photosynthesis', text: 'Plants use sunlight and chlorophyll.' },
+    { id: 'lesson-2', title: 'Fractions', text: 'A numerator and denominator describe a fraction.' },
+  ];
+  const results = await retrieveRelevantSources(sources, 'How does photosynthesis use sunlight?', {
+    embeddingModel: 'openai/text-embedding-3-small',
+    dimensions: 1536,
+    client: {
+      embeddings: {
+        create: async () => {
+          const error = new Error('Insufficient credits');
+          error.status = 402;
+          throw error;
+        },
+      },
+    },
+  });
+
+  assert.equal(results[0].title, 'Photosynthesis');
+  assert.equal(warnings[0][0], '[AI RAG EMBEDDINGS UNAVAILABLE; USING LEXICAL RETRIEVAL]');
+  assert.equal(warnings[0][1].status, 402);
 });
